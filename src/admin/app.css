@@ -488,6 +488,9 @@ a.stat:hover { border-color: var(--line-2); box-shadow: var(--shadow); transform
 .live-pop .head .btn { margin-left: auto; flex: none; }
 .live-pop textarea.input { resize: vertical; min-height: 64px; line-height: 1.45; }
 .live-pop p { margin: 0; }
+.live-pop .parts { border-top: 1px solid var(--line); padding-top: 10px; }
+.live-pop .parts .row { min-width: 0; }
+.live-pop .parts select.input { width: auto; min-width: 0; max-width: 200px; padding: 5px 8px; font-size: 13px; }
 .live-pop .list { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
 @media (max-width: 640px) {
   /* On a phone the bar takes two rows: where you are and Publish, then the tools. */

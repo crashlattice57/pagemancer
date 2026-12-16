@@ -9,6 +9,9 @@ Paste the block below into the project's `AGENTS.md` or `CLAUDE.md`.
 
 - Pull before you start. The owner's edits arrive as commits on the main branch with messages like "Edit the home page" or "Change wording in Home".
 - Do not put back older wording. If the text in the files differs from what you remember or from a design file, the files are right.
+- Write repeated cards and list items either one after another in the markup or as a list of plain values that the page maps over. Owners can copy, move and remove both kinds. A list built by a function or fetched from a service can only be changed in code.
+- Give each section its own element or component on the page, next to the others. Owners can then rearrange them.
+- Keep one file per page, named in the framework's folder routes or once in the route list. Owners can then copy and delete pages.
 - Keep text the owner should be able to change as plain text: in the markup, in a string, or in a JSON, YAML or Markdown file. A sentence glued together from several values in code cannot be edited by clicking.
 - Reformatting a whole file is fine. The owner's unpublished edits are carried over to the new version.
 - Pictures the owner uploads go to the media folder named in the admin settings. Do not rename or tidy that folder without checking where the files are used.

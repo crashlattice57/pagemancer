@@ -5,6 +5,7 @@
  */
 import { matchPage } from '../../engine/live-match.ts';
 import type { PageText, SourceEntry } from '../../engine/live-types.ts';
+import { locate, perform, type PartStep, type Pin, type Pins } from './parts.ts';
 
 export interface Piece {
   /** The text node or (for alt, placeholder, link address ...) the element that carries this text. */
@@ -56,6 +57,15 @@ export interface LiveHost {
   hasComponent?(id: string): boolean;
   openComponent?(id: string): void;
   onComponentReady?(): void;
+  /** Parts copied, moved or removed and not published yet, oldest first. */
+  steps?(): PartStep[];
+  /** The entries as they were before those steps. */
+  entriesBefore?(): SourceEntry[];
+  /** Which entry this is, counted inside its own file. */
+  place?(entry: number, before?: boolean): { file: string; ord: number } | null;
+  entryFor?(file: string, ord: number): number | undefined;
+  /** The address to load for a page that does not exist on the site yet. */
+  frameFor?(url: string): string;
 }
 
 const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'TEXTAREA', 'IFRAME', 'CODE', 'PRE', 'SVG', 'svg']);
@@ -95,6 +105,13 @@ export class LiveEditor {
   private settle = 0;
   private attached: Document | null = null;
   private opening = 0;
+  private pins: Pins = new Map();
+  private made: { clones: Element[]; hidden: Element[] } = { clones: [], hidden: [] };
+  /** How many of the waiting steps are on the page now. */
+  private done = 0;
+  private settled = false;
+  private tries = 0;
+  private partBoxes: HTMLElement[] = [];
   /** The page's name and summary, when the code spells them out. */
   meta: { title: Piece | null; description: Piece | null } = { title: null, description: null };
 
@@ -127,7 +144,7 @@ export class LiveEditor {
 
   open(url: string): void {
     const previous = this.doc;
-    this.frame.src = url;
+    this.frame.src = this.host.frameFor?.(url) ?? url;
     // Start on DOM readiness instead of waiting for analytics and all images.
     clearInterval(this.opening);
     const until = Date.now() + 15000;
@@ -167,6 +184,7 @@ export class LiveEditor {
     if (href && href !== this.lastUrl && !href.startsWith('about:')) {
       const first = !this.lastUrl;
       this.lastUrl = href;
+      if (!first) this.forget();
       this.host.onLocation(href);
       if (!first) this.rescanSoon(250);
     }
@@ -179,6 +197,7 @@ export class LiveEditor {
     this.detachDoc = [];
     this.box = null;
     this.pickBox = null;
+    this.partBoxes = [];
   }
 
   private attach(): void {
@@ -188,6 +207,10 @@ export class LiveEditor {
     if (d && d === this.attached) return;
     this.detach();
     this.attached = d;
+    this.pins = new Map();
+    this.made = { clones: [], hidden: [] };
+    this.done = this.tries = 0;
+    this.settled = false;
     if (!d || !d.body) return;
     const style = d.createElement('style');
     style.setAttribute('data-sa-ui', '');
@@ -195,6 +218,7 @@ export class LiveEditor {
       [data-sa-box]{position:absolute;z-index:2147483646;pointer-events:none;border-radius:4px;box-sizing:border-box;display:none}
       [data-sa-box="hover"]{outline:1.5px dashed #3b82f6;outline-offset:3px;background:rgba(59,130,246,.06)}
       [data-sa-box="pick"]{outline:2px solid #2563eb;outline-offset:3px}
+      [data-sa-box="part"]{outline:2px solid #7c3aed;outline-offset:6px;background:rgba(124,58,237,.05);border-radius:8px}
       [data-sa-box="none"]{outline:1.5px dashed #9ca3af;outline-offset:3px}
       astro-dev-toolbar,nextjs-portal,vite-plugin-checker-error-overlay{display:none!important}
     `;
@@ -251,7 +275,10 @@ export class LiveEditor {
     // Give the page a moment to finish starting up before reading it, then read it once more when it has settled.
     this.rescanSoon(0);
     this.detachDoc.push(() => clearTimeout(this.settle));
-    this.settle = window.setTimeout(() => this.scan(), 1300);
+    this.settle = window.setTimeout(() => {
+      this.settled = true;
+      this.scan();
+    }, 1300);
   }
 
   private boxes(): void {
@@ -286,11 +313,124 @@ export class LiveEditor {
     this.scanTimer = window.setTimeout(() => this.scan(), ms);
   }
 
+  /** Take every shown step off the page again and forget which piece stands for which entry. */
+  private forget(): void {
+    for (const el of this.made.clones) el.remove();
+    for (const el of this.made.hidden) {
+      el.removeAttribute('data-sa-gone');
+      (el as HTMLElement).style.removeProperty('display');
+    }
+    this.made = { clones: [], hidden: [] };
+    this.pins = new Map();
+    this.done = 0;
+  }
+
+  /** Positions in the code were read again. Only pieces changed by a waiting step keep their place. */
+  unpin(): void {
+    if (!this.host.steps?.().length) this.pins = new Map();
+  }
+
+  /** Note the entry behind every matched piece, so it can be followed while parts move. */
+  private pinAll(before = false): void {
+    for (const p of this.pieces) {
+      if (p.entry === null || !p.node.isConnected) continue;
+      const at = this.host.place?.(p.entry, before);
+      if (!at) continue;
+      const list = this.pins.get(p.node) ?? new Map<string, Pin>();
+      if (!list.has(p.attr || '')) list.set(p.attr || '', { ...at, text: p.original, lead: p.lead, trail: p.trail, wrapped: p.wrapped });
+      this.pins.set(p.node, list);
+    }
+  }
+
+  /** Put one step on the page. False when this page does not show that part. */
+  step(step: PartStep): boolean {
+    const d = this.doc;
+    if (!d?.body) return false;
+    if (!this.host.steps?.().length) {
+      // Earlier steps were published or cancelled out, so what the page shows now is the starting point.
+      this.done = 0;
+      this.made = { clones: [], hidden: [] };
+    }
+    this.pinAll();
+    this.own = true;
+    const shown = perform(this.pins, step, d.body, this.made);
+    this.done++;
+    setTimeout(() => (this.own = false), 0);
+    return shown;
+  }
+
+  /** The elements a part made on this page. */
+  partRoots(file: string, block: PartStep['block']): Element[] {
+    const d = this.doc;
+    if (!d?.body) return [];
+    this.pinAll();
+    return locate(this.pins, { file, block }, d.body).flatMap((r) => r.roots);
+  }
+
+  /** Outline a part, or nothing. */
+  outline(roots: Element[]): void {
+    const d = this.doc;
+    if (!d?.body) return;
+    this.partBoxes.forEach((b) => b.remove());
+    this.own = true;
+    this.partBoxes = roots.slice(0, 40).map((el) => {
+      const box = d.createElement('div');
+      box.setAttribute('data-sa-box', 'part');
+      box.setAttribute('data-sa-ui', '');
+      d.body.appendChild(box);
+      this.place(box, el);
+      return box;
+    });
+    setTimeout(() => (this.own = false), 0);
+  }
+
+  /** A piece further out on the page, used to find the section around something that came from a list. */
+  outer(from: Element, skip: Element[]): { entry: number; el: Element }[] {
+    const out: { entry: number; el: Element }[] = [];
+    const seen = new Set<string>();
+    for (let el = from.parentElement; el && el !== this.doc?.body; el = el.parentElement) {
+      const hit = this.pieces.find((p) => {
+        if (p.entry === null || p.meta || p.attr || !el!.contains(p.node) || skip.some((s) => s.contains(p.node))) return false;
+        const at = this.host.place?.(p.entry);
+        return !!at && /\.(?:[cm]?[jt]sx?|astro|vue|svelte)$/i.test(at.file) && !seen.has(at.file + at.ord) && !!seen.add(at.file + at.ord);
+      });
+      if (hit) out.push({ entry: hit.entry!, el });
+      if (out.length === 3) break;
+    }
+    return out;
+  }
+
   /** Read every piece of text on the page and find where each one lives in the code. */
   scan(): void {
     const d = this.doc;
     if (!d || !d.body || this.attached !== d) return;
-    const entries = this.host.entries();
+    const steps = this.host.steps?.() ?? [];
+    if (steps.length) {
+      // The site's own start-up would undo changes made before it has finished.
+      if (!this.settled) return;
+      const lost = this.made.clones.some((el) => !el.isConnected) || this.made.hidden.some((el) => !el.isConnected);
+      if ((lost || this.done > steps.length) && this.tries < 5) {
+        this.tries++;
+        this.forget();
+      }
+      if (this.done < steps.length) {
+        if (!this.done) {
+          this.read(this.host.entriesBefore?.() ?? [], true);
+          this.pinAll(true);
+        }
+        for (const s of steps.slice(this.done)) {
+          this.own = true;
+          perform(this.pins, s, d.body, this.made);
+          this.done++;
+        }
+      }
+    }
+    this.read(this.host.entries());
+    this.host.onScan();
+  }
+
+  private read(entries: SourceEntry[], before = false): void {
+    const d = this.doc!;
     const found: { node: Text | Element; attr?: string; shown: string; meta?: 'title' | 'description' }[] = [];
     const title = d.querySelector('head > title');
     if (title && title.firstChild && title.firstChild.nodeType === 3 && title.textContent!.trim()) found.push({ node: title.firstChild as Text, shown: title.textContent!, meta: 'title' });
@@ -303,7 +443,7 @@ export class LiveEditor {
         for (const image of el.querySelectorAll('img')) walk(image);
         return;
       }
-      if (SKIP.has(el.tagName) || el.hasAttribute('data-sa-ui')) return;
+      if (SKIP.has(el.tagName) || el.hasAttribute('data-sa-ui') || el.hasAttribute('data-sa-gone')) return;
       for (const a of ATTRS) {
         const v = el.getAttribute(a);
         if (v && v.trim()) found.push({ node: el, attr: a, shown: v });
@@ -325,8 +465,8 @@ export class LiveEditor {
     walk(d.body);
 
     // Text this editor changed on the page is matched by what the code says, not by what is showing.
-    const before = this.byNode;
-    const olds = found.map((f) => (before.get(f.node) || []).find((p) => p.attr === f.attr && p.showing !== undefined && p.showing === f.shown));
+    const known = this.byNode;
+    const olds = found.map((f) => (known.get(f.node) || []).find((p) => p.attr === f.attr && p.showing !== undefined && p.showing === f.shown));
     const texts: PageText[] = found.map((f, i) => {
       const text = olds[i] ? olds[i]!.original : f.shown;
       if (f.meta === 'description') return { text, kind: 'attr', attr: 'description' };
@@ -335,14 +475,27 @@ export class LiveEditor {
     const opts = { preferFiles: this.host.preferFiles(), excludeFiles: this.host.excludeFiles?.() };
     let res = matchPage(texts, entries, opts);
     const aliased = new Set<number>();
+    // Pieces followed through a part change say which entry they are. Their words do not have to match.
+    const pinned = new Map<number, Pin>();
+    if (!before) found.forEach((f, i) => {
+      const pin = this.pins.get(f.node)?.get(f.attr || '');
+      const entry = pin && this.host.entryFor?.(pin.file, pin.ord);
+      if (!pin || entry === undefined) return;
+      pinned.set(i, pin);
+      res[i] = { entry, candidates: [] };
+      texts[i] = { ...texts[i], text: entries[entry].text };
+    });
     res.forEach((r, i) => {
-      if (r.entry !== null || r.candidates.length || olds[i]) return;
+      if (r.entry !== null || r.candidates.length || olds[i] || before) return;
       const to = this.host.alias(texts[i].text);
       if (to === undefined) return;
       texts[i] = { ...texts[i], text: to };
       aliased.add(i);
     });
-    if (aliased.size) res = matchPage(texts, entries, opts);
+    if (aliased.size) {
+      const again = matchPage(texts, entries, opts);
+      res = again.map((r, i) => (pinned.has(i) ? res[i] : r));
+    }
     // Words the page wraps in punctuation (a comma and a space before a company name, a quote in quote marks) are matched without it.
     const wraps = new Map<number, { lead: string; trail: string }>();
     res.forEach((r, i) => {
@@ -366,7 +519,7 @@ export class LiveEditor {
     found.forEach((f, i) => {
       if (f.attr !== 'src' || res[i].entry !== null || !/^data:image\//i.test(texts[i].text)) return;
       const img = f.node as HTMLImageElement;
-      const alt = before.get(img)?.find(p => p.attr === 'alt' && p.showing === img.alt)?.original ?? img.alt;
+      const alt = known.get(img)?.find(p => p.attr === 'alt' && p.showing === img.alt)?.original ?? img.alt;
       const entry = inlineImageSource(entries, alt);
       if (entry !== null && !opts.excludeFiles?.has(entries[entry].file)) res[i] = { entry, candidates: [] };
     });
@@ -376,18 +529,25 @@ export class LiveEditor {
     this.own = true;
     this.pieces = found.map((f, i) => {
       const old = olds[i];
-      const sp = old ? { lead: old.lead, trail: old.trail } : wraps.get(i) || spaces(f.shown);
+      const pin = pinned.get(i);
+      const sp = pin ? pin : old ? { lead: old.lead, trail: old.trail } : wraps.get(i) || spaces(f.shown);
       let { entry, candidates } = res[i];
       const picked = f.attr ? undefined : this.chosen.get(f.node);
       if (entry === null && picked !== undefined && candidates.includes(picked)) {
         entry = picked;
         candidates = [];
       }
-      const piece: Piece = { node: f.node, attr: f.attr, original: texts[i].text, entry, candidates, showing: old?.showing, lead: sp.lead, trail: sp.trail, wrapped: old ? old.wrapped : wraps.has(i), meta: f.meta };
+      const piece: Piece = { node: f.node, attr: f.attr, original: texts[i].text, entry, candidates, showing: old?.showing, lead: sp.lead, trail: sp.trail, wrapped: pin ? pin.wrapped : old ? old.wrapped : wraps.has(i), meta: f.meta };
       this.byNode.set(f.node, [...(this.byNode.get(f.node) || []), piece]);
       if (f.meta) this.meta[f.meta] = piece;
       const edited = piece.entry !== null ? this.host.editedText(piece.entry) : undefined;
+      if (before) return piece;
       if (edited !== undefined) this.write(piece, edited);
+      else if (pin) {
+        // A fresh copy can say something new ("Zion copy"), and an earlier edit is now what the file says.
+        if (pin.text !== piece.original || old) this.write(piece, piece.original);
+        pin.text = piece.original;
+      }
       else if (old || aliased.has(i)) {
         // The change was published or taken back: show what the code says now.
         this.write(piece, piece.original);
@@ -395,7 +555,7 @@ export class LiveEditor {
       }
       return piece;
     });
-    for (const img of Array.from(d.images)) {
+    if (!before) for (const img of Array.from(d.images)) {
       const to = this.host.pictureFor(this.sources.get(img) || img.currentSrc || img.src);
       if (to && img.getAttribute('src') !== to) {
         this.swapped.add(img);
@@ -404,8 +564,7 @@ export class LiveEditor {
       }
     }
     setTimeout(() => (this.own = false), 0);
-    this.refreshBoxes();
-    this.host.onScan();
+    if (!before) this.refreshBoxes();
   }
 
   private write(p: Piece, text: string): void {

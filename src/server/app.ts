@@ -7,6 +7,12 @@ import { classifyPath, isImagePath, isMediaPath, matcher, pageUrl, safeRelative 
 import { pageMeta, riskScore, svgProblem, type PageMeta } from './pages.ts';
 import { sectionOrder } from '../engine/section-order.ts';
 import { componentValues, type EditableComponent } from '../engine/components.ts';
+import { blockSite } from '../engine/block-site.ts';
+import { blocksAt, changeBlock, type BlockOp } from '../engine/blocks.ts';
+import { indexFile } from '../engine/live-index.ts';
+import type { SourceFile } from '../engine/live-types.ts';
+import { writeEntries } from '../engine/live-write.ts';
+import { copyPage, PageError, pageSource, removePage } from '../engine/page-copy.ts';
 import { HttpError } from './errors.ts';
 import { discoverRoutes, type RouteProvider } from './modules.ts';
 import type { Change, ChangeRequest, Env, Role, SiteConfig, StateStore, Storage, User } from './types.ts';
@@ -38,10 +44,49 @@ export interface SourceReader {
   /** Check that a write is allowed, returning a reason when it is not. */
   canWrite(path: string): boolean;
   /** The file with some of its pieces of text replaced. Throws 'source changed' when a piece is no longer where it was. */
-  apply(path: string, edits: { start: number; end: number; newText: string; was?: string }[]): Promise<{ base: string; sha: string; content: string } | null>;
+  apply(path: string, edits: { start: number; end: number; newText: string; was?: string }[], from?: string): Promise<{ base: string; sha: string | null; content: string } | null>;
   /** Which pieces of text differ between the saved file and another version of it. null edits: more than wording differs. */
-  diff(path: string, content: string): Promise<{ base: string; sha: string; edits: { start: number; end: number; newText: string }[] | null } | null>;
+  diff(path: string, content: string, from?: string): Promise<{ base: string; sha: string | null; edits: { start: number; end: number; newText: string }[] | null } | null>;
   routes(): Promise<{ url: string; file: string }[]>;
+  /** Every file the index reads, with its content. Without it, parts and pages cannot be copied, moved or removed. */
+  files?(): Promise<SourceFile[]>;
+}
+
+/** One change to a part of a page, with the wording changed before it. Replayed here to check an editor's publish. */
+export interface BlockStep {
+  texts: [number, string][];
+  at: [number, number];
+  op: BlockOp;
+}
+
+interface PageCopy {
+  from: string;
+  to: string;
+  title: string;
+  /** The date a copied post was given. */
+  day?: string;
+}
+
+interface PublishBody {
+  message: string;
+  changes: Change[];
+  copyOf?: Record<string, string>;
+  moved?: { from: string; to: string }[];
+  /** New pages in this publish, so the server can make the same copy and compare. */
+  pages?: PageCopy[];
+  steps?: Record<string, BlockStep[]>;
+}
+
+export function replayBlocks(path: string, content: string, steps: BlockStep[]): string {
+  for (const s of steps) {
+    const entries = indexFile({ path, content });
+    content = writeEntries(content, s.texts.map(([i, newText]) => {
+      if (!entries[i]) throw new Error('source changed');
+      return { entry: entries[i], newText };
+    }));
+    content = changeBlock(path, content, s.at[0], s.at[1], s.op).content;
+  }
+  return content;
 }
 
 const MAX_PAGE_BYTES = 3 * 1024 * 1024;
@@ -251,6 +296,7 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
         needsSetup: users.length === 0,
         user: me ? publicUser(me) : null,
         editor: cfg.editor,
+        parts: !!deps.source?.files,
         mode: deps.source ? 'source' : 'html',
         storage: storage.kind,
         version: deps.version,
@@ -410,7 +456,7 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
       });
     }
     if (path === 'publish' && m === 'POST') {
-      const b = await body<{ message: string; changes: Change[]; copyOf?: Record<string, string>; moved?: { from: string; to: string }[] }>(req);
+      const b = await body<PublishBody>(req);
       return publish(me, b);
     }
     if (path === 'history' && m === 'GET') {
@@ -481,13 +527,13 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
         return json({ routes: await discoverRoutes(deps.source, deps.routes, base) });
       }
       if (path === 'source/apply' && m === 'POST') {
-        const b = await body<{ path: string; edits: { start: number; end: number; newText: string; was?: string }[] }>(req);
+        const b = await body<{ path: string; from?: string; edits: { start: number; end: number; newText: string; was?: string }[] }>(req);
         const p = String(b.path || '');
         if (!safeRelative(p) || !deps.source.canWrite(p)) throw new HttpError(404, 'File not found.');
         const edits = (Array.isArray(b.edits) ? b.edits : []).map((e) => ({ start: Number(e.start), end: Number(e.end), newText: String(e.newText ?? ''), was: typeof e.was === 'string' ? e.was : undefined }));
         if (edits.some((e) => !Number.isInteger(e.start) || !Number.isInteger(e.end) || e.newText.length > 20000)) throw new HttpError(400, 'That change could not be read.');
         try {
-          const r = await deps.source.apply(p, edits);
+          const r = await deps.source.apply(p, edits, typeof b.from === 'string' ? b.from : undefined);
           if (!r) throw new HttpError(404, 'File not found.');
           return json(r);
         } catch (e) {
@@ -496,13 +542,15 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
         }
       }
       if (path === 'source/diff' && m === 'POST') {
-        const b = await body<{ path: string; content: string }>(req);
+        const b = await body<{ path: string; content: string; from?: string }>(req);
         const p = String(b.path || '');
         if (!safeRelative(p) || !deps.source.canWrite(p)) throw new HttpError(404, 'File not found.');
-        const r = await deps.source.diff(p, String(b.content ?? ''));
+        const r = await deps.source.diff(p, String(b.content ?? ''), typeof b.from === 'string' ? b.from : undefined);
         if (!r) throw new HttpError(404, 'File not found.');
         return json(r);
       }
+      const parts = /^source\/(entries|blocks|block|page-source|page-copy|page-delete)$/.exec(path);
+      if (parts && m === 'POST') return changeParts(me, parts[1], await body(req));
       if (path === 'source/file' && m === 'GET') {
         const p = url.searchParams.get('path') || '';
         if (!safeRelative(p) || !deps.source.canWrite(p)) throw new HttpError(404, 'File not found.');
@@ -515,12 +563,106 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
     throw new HttpError(404, 'Not found.');
   }
 
-  async function publish(me: User, b: { message: string; changes: Change[]; copyOf?: Record<string, string>; moved?: { from: string; to: string }[] }): Promise<Response> {
+  /** The site's files with the sender's unpublished versions laid over them. */
+  async function overlay(changed: unknown): Promise<SourceFile[]> {
+    const files = new Map((await deps.source!.files!()).map((f) => [f.path, f.content]));
+    for (const [p, content] of Object.entries((changed && typeof changed === 'object' ? changed : {}) as Record<string, unknown>)) {
+      if (typeof content === 'string' && content.length <= MAX_PAGE_BYTES && safeRelative(p) && deps.source!.canWrite(p)) files.set(p, content);
+    }
+    return [...files].map(([path, content]) => ({ path, content }));
+  }
+
+  async function changeParts(me: User, what: string, b: any): Promise<Response> {
+    if (!deps.source?.files) throw new HttpError(404, 'Not found.');
+    const p = String(b.path || '');
+    const files = await overlay(b.changed);
+    const site = blockSite(files, Array.isArray(b.prefer) ? b.prefer.map(String) : undefined);
+    try {
+      if (what === 'entries' || what === 'block' || what === 'blocks') {
+        const content = site.read(p);
+        if (content === undefined || !deps.source.canWrite(p)) throw new HttpError(404, 'File not found.');
+        if (what === 'entries') return json({ entries: indexFile({ path: p, content }) });
+        if (what === 'blocks') {
+          const list = can(me, 'structure') ? blocksAt(site, p, Number(b.entry)) : [];
+          return json({ blocks: list.filter((x) => deps.source!.canWrite(x.file) && !components.has(x.file)) });
+        }
+        if (!can(me, 'structure')) throw new HttpError(403, 'You do not have permission to move sections.');
+        if (components.has(p) || !['copy', 'remove', 'up', 'down'].includes(b.op)) throw new HttpError(400, 'That change could not be read.');
+        const f = await storage.read(p);
+        const r = changeBlock(p, content, Number(b.start), Number(b.end), b.op);
+        return json({ ...r, base: f ? new TextDecoder().decode(f.bytes) : '', sha: f ? f.sha : null, entries: indexFile({ path: p, content: r.content }) });
+      }
+      if (what === 'page-source') return json({ source: pageSource(site, files, String(b.url || '')) });
+      if (what === 'page-copy') {
+        if (!can(me, 'pages')) throw new HttpError(403, 'You do not have permission to add pages.');
+        const title = String(b.title || '').trim().slice(0, 200);
+        if (!title) throw new HttpError(400, 'Give the page a name.');
+        const page = copyPage(site, files, String(b.from || ''), String(b.to || ''), title);
+        const out = [];
+        for (const file of page.files) {
+          if (!deps.source.canWrite(file.path)) throw new HttpError(403, 'A page cannot be added at that address.');
+          const now = await storage.read(file.path);
+          if (now && file.isNew) throw new HttpError(400, 'A page with that address already exists. Change the address.');
+          out.push({ ...file, base: now ? new TextDecoder().decode(now.bytes) : '', sha: now ? now.sha : null });
+        }
+        return json({ page: { ...page, files: out } });
+      }
+      if (me.role !== 'owner') throw new HttpError(403, 'Only an owner can delete a page.');
+      const url = String(b.url || '');
+      const changes: Change[] = [];
+      for (const c of removePage(site, files, url)) {
+        const now = await storage.read(c.path);
+        if (!now || !deps.source.canWrite(c.path)) throw new HttpError(404, 'That page does not exist.');
+        changes.push({ ...c, baseSha: now.sha });
+      }
+      const r = await storage.commit({ message: `Delete the page ${url}`, author: { name: me.name || me.email, email: me.email }, changes });
+      if (r.conflicts?.length) throw new HttpError(409, 'The site changed a moment ago. Try again.');
+      hook('publish', { by: me.email, message: `Delete the page ${url}`, files: changes.map((c) => c.path), commit: r.commit });
+      return json({ commit: r.commit });
+    } catch (e) {
+      if (e instanceof HttpError) throw e;
+      if (e instanceof PageError) throw new HttpError(400, e.message);
+      const message = (e as Error).message;
+      if (message === 'source changed' || message === 'nothing to swap with') throw new HttpError(409, 'The site\'s code changed in that spot a moment ago. The page will reload so you can try again.', { stale: true });
+      throw new HttpError(400, 'This part cannot be changed here. Ask for a change instead.');
+    }
+  }
+
+  /** What the code should look like once this publish's new pages and moved parts are in place. */
+  async function expected(b: PublishBody): Promise<{ text: Map<string, string>; added: Set<string> }> {
+    const text = new Map<string, string>();
+    const added = new Set<string>();
+    const pages = Array.isArray(b.pages) ? b.pages.slice(0, 50) : [];
+    const steps = b.steps && typeof b.steps === 'object' ? Object.entries(b.steps) : [];
+    if (!deps.source?.files || (!pages.length && !steps.length)) return { text, added };
+    for (const g of pages) {
+      const files = await overlay(Object.fromEntries(text));
+      const page = copyPage(blockSite(files), files, String(g.from || ''), String(g.to || ''), String(g.title || 'New page').slice(0, 200), /^\d{4}-\d{2}-\d{2}$/.test(String(g.day)) ? g.day : undefined);
+      for (const f of page.files) {
+        // Steps are counted from the copy as it was before it got its own name.
+        text.set(f.path, f.path === page.main ? page.plain : f.content);
+        if (f.isNew) added.add(f.path);
+      }
+    }
+    for (const [p, list] of steps) {
+      if (!Array.isArray(list) || list.length > 500) continue;
+      const now = text.get(p) ?? (await deps.source.read(p))?.content;
+      if (now !== undefined) text.set(p, replayBlocks(p, now, list));
+    }
+    return { text, added };
+  }
+
+  async function publish(me: User, b: PublishBody): Promise<Response> {
     const changes = Array.isArray(b.changes) ? b.changes : [];
     if (!changes.length) throw new HttpError(400, 'There is nothing to publish.');
     if (changes.length > 400) throw new HttpError(400, 'That is too many files for one publish.');
     const seen = new Set<string>();
     const clean: Change[] = [];
+    // A step that no longer fits means the code moved on. The base check below then asks for a merge.
+    const plan = await expected(b).catch((e) => {
+      if (e instanceof PageError) throw new HttpError(400, e.message);
+      return { text: new Map<string, string>(), added: new Set<string>() };
+    });
     for (const c of changes) {
       const p = String(c.path || '');
       if (seen.has(p)) throw new HttpError(400, 'The same file is listed twice.');
@@ -547,7 +689,7 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
           throw new HttpError(400, 'Check the fields in ' + component.label + ' before publishing.');
         }
         const existing = await storage.read(p);
-        if (!existing && kind === 'source') throw new HttpError(403, 'New code files cannot be created from the admin.');
+        if (!existing && kind === 'source' && !plan.added.has(p)) throw new HttpError(403, 'New code files cannot be created from the admin.');
         if (!existing && !can(me, 'pages')) throw new HttpError(403, 'You do not have permission to add pages.');
         if (kind === 'page' && me.role !== 'owner') {
           let before = existing ? new TextDecoder().decode(existing.bytes) : '';
@@ -562,8 +704,13 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
           }
         }
         if (kind === 'source' && me.role !== 'owner') {
-          const before = new TextDecoder().decode(existing!.bytes);
-          if (codeShape(c.content) !== codeShape(before)) throw new HttpError(403, `The change to "${p}" touches more than wording. Only an owner can publish that.`);
+          const before = existing ? new TextDecoder().decode(existing.bytes) : '';
+          const planned = plan.text.get(p);
+          const stale = !!existing && !!base && base !== existing.sha;
+          const steps = b.steps?.[p]?.length;
+          if (steps && !can(me, 'structure')) throw new HttpError(403, 'You do not have permission to move sections.');
+          // An out of date base is turned away by the commit itself, which hands back the new version to combine with.
+          if (!stale && codeShape(c.content, p) !== codeShape(planned ?? before, p)) throw new HttpError(403, `The change to "${p}" touches more than wording. Only an owner can publish that.`);
         }
         clean.push({ path: p, content: c.content, baseSha: base });
       } else {
@@ -775,7 +922,18 @@ function squash(s: string): string {
  * A code file with every string and every piece of text between tags blanked out. Two versions
  * with the same shape differ only in wording, which is all an editor is allowed to change.
  */
-export function codeShape(code: string): string {
+export function codeShape(code: string, path = ''): string {
+  if (/\.(?:mdx?|mdoc|markdown|ya?ml)$/i.test(path)) {
+    // Prose has no quotes around it, so cut out what the index calls wording and compare what is left.
+    let out = '';
+    let at = 0;
+    for (const e of indexFile({ path, content: code })) {
+      if (e.start < at) continue;
+      out += code.slice(at, e.start).replace(/["'`\\]+$/, '') + '\u0000';
+      at = e.end;
+    }
+    return (out + code.slice(at)).replace(/\u0000["'`]+/g, '\u0000').replace(/\s+/g, ' ');
+  }
   return code
     .replace(/(["'`])(?:\\.|(?!\1)[^\\])*\1/gs, '$1$1')
     .replace(/>[^<>{}]*</g, '><')

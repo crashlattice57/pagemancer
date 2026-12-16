@@ -6,7 +6,7 @@ import { normalize } from '../engine/live-normalize.ts';
 import type { SourceEntry } from '../engine/live-types.ts';
 import { ApiError, post } from './api.ts';
 import { rebase } from './publish.ts';
-import { dropDraft, flushDrafts, getState, putDraft } from './store.ts';
+import { dropDraft, flushDrafts, getState, putDraft, type Draft } from './store.ts';
 
 interface Edit {
   end: number;
@@ -128,6 +128,13 @@ function schedule(file: string, wait = 350): void {
 async function apply(file: string): Promise<void> {
   const m = edits.get(file);
   const list = m ? [...m].map(([start, e]) => ({ start, end: e.end, newText: e.newText, was: e.was })) : [];
+  const draft = getState().drafts[file];
+  if (!list.length && draft?.shape !== undefined) {
+    edits.delete(file);
+    known.set(file, draft.shape);
+    putDraft({ ...draft, content: draft.shape });
+    return;
+  }
   if (!list.length) {
     edits.delete(file);
     known.delete(file);
@@ -135,9 +142,9 @@ async function apply(file: string): Promise<void> {
     return;
   }
   try {
-    const r = await post<{ base: string; sha: string; content: string }>('source/apply', { path: file, edits: list });
+    const r = await post<{ base: string; sha: string | null; content: string }>('source/apply', { path: file, edits: list, from: draft?.shape });
     known.set(file, r.content);
-    putDraft({ path: file, baseSha: r.sha, baseContent: r.base, content: r.content, updatedAt: Date.now() });
+    putDraft({ ...draft, path: file, baseSha: r.sha, baseContent: r.base, content: r.content, updatedAt: Date.now() });
     await flushDrafts();
   } catch (e) {
     if (e instanceof ApiError && e.status === 409) {
@@ -147,6 +154,28 @@ async function apply(file: string): Promise<void> {
       onStale();
     } else onError((e as Error).message);
   }
+}
+
+/** Unpublished wording in a file, as entries counted in file order. */
+export function editsIn(file: string, entries: SourceEntry[]): [number, string][] {
+  const m = edits.get(file);
+  return m ? entries.flatMap((e, i) => (m.has(e.start) ? [[i, m.get(e.start)!.newText] as [number, string]] : [])) : [];
+}
+
+/** The file now holds its wording changes in a new shape, so later ones are counted from there. */
+export function settleShape(d: Draft): void {
+  edits.delete(d.path);
+  opaque.delete(d.path);
+  known.set(d.path, d.content);
+  putDraft(d);
+}
+
+/** Go back to how a file's unpublished version was before its last part change. */
+export function restoreDraft(file: string, d: Draft | undefined): void {
+  edits.delete(file);
+  known.delete(file);
+  if (d) putDraft(d);
+  else dropDraft(file);
 }
 
 /** Save everything that is still waiting on its short delay. */
@@ -184,12 +213,12 @@ export async function syncDrafts(textAt?: (file: string, start: number) => strin
   }
 
   for (let d of Object.values(drafts)) {
-    if (d.baseSha === null || /\.html?$/i.test(d.path)) continue;
+    if ((d.baseSha === null && d.shape === undefined) || /\.html?$/i.test(d.path)) continue;
     if (timers.has(d.path) || running.has(d.path)) continue;
     if (!force && known.get(d.path) === d.content) continue;
     try {
-      let r = await post<{ base: string; sha: string; edits: { start: number; end: number; newText: string }[] | null }>('source/diff', { path: d.path, content: d.content });
-      if (r.sha !== d.baseSha) {
+      let r = await post<{ base: string; sha: string | null; edits: { start: number; end: number; newText: string }[] | null }>('source/diff', { path: d.path, content: d.content, from: d.shape });
+      if (r.sha !== null && r.sha !== d.baseSha) {
         const conflicts = rebase(d, r.base, r.sha);
         if (conflicts.length) {
           stuck.push(d.path);
@@ -205,7 +234,7 @@ export async function syncDrafts(textAt?: (file: string, start: number) => strin
           continue;
         }
         d = cur;
-        r = await post('source/diff', { path: d.path, content: d.content });
+        r = await post('source/diff', { path: d.path, content: d.content, from: d.shape });
       }
       if (!r.edits) {
         opaque.add(d.path);

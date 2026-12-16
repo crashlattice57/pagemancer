@@ -12,6 +12,34 @@ export function pagePath(url: string) {
   return url.split(/[?#]/)[0].replace(/\/+$/, '') || '/';
 }
 
+/** Files that only other pages bring in, following every use up to the page that makes it. */
+export function otherFiles(graph: ImpactMap | undefined, routes: Route[], current: string): Set<string> {
+  const exclude = new Set<string>();
+  const url = pagePath(current);
+  const pageFiles = new Map(routes.filter((r) => r.file).map((r) => [r.file, pagePath(r.url)]));
+  const here = routes.find((r) => r.file && pagePath(r.url) === url)?.file;
+  // Nothing is known about what this page is made of, so nothing can be ruled out either.
+  if (!here || !Object.values(graph || {}).some((item) => item.usedBy?.includes(here))) return exclude;
+  for (const file of Object.keys(graph || {})) {
+    const seen = new Set([file]);
+    let keep = false;
+    let others = false;
+    for (const path of seen) {
+      if (path === here) keep = true;
+      else if (pageFiles.has(path)) others = true;
+      else {
+        const users = graph![path]?.usedBy;
+        // Reached the top without passing a page: a layout, or a file nobody is known to use.
+        if (!users?.length) keep = true;
+        else users.forEach((u) => seen.add(u));
+      }
+      if (keep) break;
+    }
+    if (!keep && others) exclude.add(file);
+  }
+  return exclude;
+}
+
 /** Identical words on another standalone page aren't evidence of a match here. */
 export function otherPages(graph: ImpactMap | undefined, current: string): Set<string> {
   const exclude = new Set<string>();
@@ -52,6 +80,6 @@ export function scopeFor(file: string, graph: ImpactMap | undefined, routes: Rou
   for (const { file: source, url } of routes) if (seen.has(source)) pages.add(pagePath(url));
   const own = graph?.[file];
   const kind = generated || layout || pages.size > 1 || file === 'index.html' ? 'shared' :
-    pages.size === 1 && own?.route && !own.usedBy?.length ? 'page' : 'unknown';
+    pages.size === 1 && (own?.route ? !own.usedBy?.length : own?.usedBy?.length === 1 && routes.some((r) => r.file === file && r.file !== 'index.html')) ? 'page' : 'unknown';
   return { kind, pages: [...pages].sort(), generated };
 }

@@ -151,7 +151,7 @@ export function OverviewScreen() {
     return p ? pageName(p) : code && !/\.html?$/i.test(path) ? fileLabel(path) : path.split('/').pop() || path;
   };
   const first = (me.name || '').trim().split(/\s+/)[0];
-  const canAdd = !code && (owner || boot.editor.pages);
+  const canAdd = (!code || !!boot.parts) && (owner || boot.editor.pages);
   const collection = boot.collections.find((c) => site.pages.some((p) => p.path.startsWith(c.dir.replace(/\/+$/, '') + '/')));
   const collectionStart = collection ? collection.template || site.pages.find((p) => p.path.startsWith(collection.dir.replace(/\/+$/, '') + '/'))!.path : '';
 
@@ -177,7 +177,7 @@ export function OverviewScreen() {
           </p>
         </div>
         <div class="row wrap">
-          {canAdd ? <Btn icon="plus" onClick={addNew}>{collection ? `New in ${collection.name.toLowerCase()}` : 'New page'}</Btn> : null}
+          {canAdd ? <Btn icon="plus" onClick={code ? () => go('/pages/new') : addNew}>{collection ? `New in ${collection.name.toLowerCase()}` : 'New page'}</Btn> : null}
           {home ? <Btn kind="primary" icon="pencil" onClick={openHome}>Edit the home page</Btn> : null}
         </div>
       </div>
@@ -284,12 +284,12 @@ export function OverviewScreen() {
                 <span class="pill warn">{pending}</span>
               </div>
               <div class="list">
-                {Object.values(drafts).slice(0, 6).map((d) => (
-                  <div key={d.path} class="item tap" onClick={() => (code && !/\.html?$/i.test(d.path) ? go('/pages') : edit(d.path))}>
+                {Object.values(drafts).filter((d) => !d.listsPages).slice(0, 6).map((d) => (
+                  <div key={d.path} class="item tap" onClick={() => (d.page ? go(`/live/${encodeURIComponent(d.page.to)}`) : code && !/\.html?$/i.test(d.path) ? go('/pages') : edit(d.path))}>
                     <span class="ic warn"><Icon name="pages" size={18} /></span>
                     <div class="grow">
-                      <div class="clip" style="font-weight:560">{nameOf(d.path)}</div>
-                      <div class="small muted">{d.baseSha === null ? 'New page' : code ? 'Wording changed' : 'Edited'} {timeAgo(new Date(d.updatedAt).toISOString())}</div>
+                      <div class="clip" style="font-weight:560">{d.page ? d.page.title : nameOf(d.path)}</div>
+                      <div class="small muted">{d.baseSha === null ? 'New page' : d.steps?.length ? 'Parts and wording changed' : code ? 'Wording changed' : 'Edited'} {timeAgo(new Date(d.updatedAt).toISOString())}</div>
                     </div>
                     <Icon name="pencil" size={16} />
                   </div>
@@ -315,7 +315,7 @@ export function OverviewScreen() {
                 <Icon name="arrow" size={16} />
               </a>
               {canAdd ? (
-                <button class="action" onClick={addNew}>
+                <button class="action" onClick={code ? () => go('/pages/new') : addNew}>
                   <span class="ic indigo"><Icon name="plus" size={20} /></span>
                   <span><b>{collection ? `Add to ${collection.name.toLowerCase()}` : 'Add a page'}</b><small>Starts as a copy, so it keeps the same look</small></span>
                 </button>

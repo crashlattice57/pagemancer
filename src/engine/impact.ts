@@ -18,7 +18,7 @@ function routeFor(file: string) {
     .replaceAll('pmCatchAll', '+').replaceAll('pmRouteParam', ':');
 }
 
-function targets(from: string, ref: string, paths: Map<string, Set<string>>) {
+export function targets(from: string, ref: string, paths: Map<string, Set<string>>) {
   const roots = ref.startsWith('.') ? [from.split('/').slice(0, -1)] :
     /^[@~]\//.test(ref) ? [[], ['src']] : ref.startsWith('$lib/') ? [['src', 'lib']] :
     ref.startsWith('/') ? [[]] : [];
@@ -35,6 +35,22 @@ function targets(from: string, ref: string, paths: Map<string, Set<string>>) {
   return found;
 }
 
+/** Every way an import can name a file: in full, without its ending, or as the folder of an index file. */
+export function pathIndex(files: string[]): Map<string, Set<string>> {
+  const paths = new Map<string, Set<string>>();
+  const add = (key: string, file: string) => {
+    if (!paths.has(key)) paths.set(key, new Set());
+    paths.get(key)!.add(file);
+  };
+  for (const path of files) {
+    const stem = path.replace(/\.[^/.]+$/, '');
+    add(path, path);
+    add(stem, path);
+    if (stem.endsWith('/index')) add(stem.slice(0, -6), path);
+  }
+  return paths;
+}
+
 /** Pass the links collected by buildIndex to reuse its parser pass. */
 export function buildImpact(files: SourceFile[], links?: Map<string, string[]>): ImpactMap {
   if (!links) {
@@ -42,17 +58,10 @@ export function buildImpact(files: SourceFile[], links?: Map<string, string[]>):
     buildIndex(files, links);
   }
   const graph: ImpactMap = Object.create(null);
-  const paths = new Map<string, Set<string>>();
-  const add = (key: string, file: string) => {
-    if (!paths.has(key)) paths.set(key, new Set());
-    paths.get(key)!.add(file);
-  };
+  const paths = pathIndex(files.map(f => f.path));
   const layouts = new Map<string, string[]>();
   for (const { path } of files) {
     const stem = path.replace(/\.[^/.]+$/, '');
-    add(path, path);
-    add(stem, path);
-    if (stem.endsWith('/index')) add(stem.slice(0, -6), path);
     if (/^(?:src\/)?(?:app\/(?:.*\/)?(?:layout|template)|routes\/(?:.*\/)?\+layout|pages\/_(app|document))$/.test(stem)) {
       const dir = stem.slice(0, stem.lastIndexOf('/'));
       layouts.set(dir, [...(layouts.get(dir) || []), path]);
@@ -63,13 +72,15 @@ export function buildImpact(files: SourceFile[], links?: Map<string, string[]>):
     }
   }
   // Layouts wrap every page below their folder without an explicit import.
-  for (const { path } of files) {
+  for (const { path, content } of files) {
     const deps = new Set<string>();
     if (graph[path]?.route) {
       const dirs = path.split('/');
       while (dirs.pop() && dirs.length) for (const layout of layouts.get(dirs.join('/')) || []) deps.add(layout);
     }
-    for (const ref of links.get(path) || []) {
+    // A Markdown page names the layout around it in its header.
+    const wrap = /\.(?:md|mdx|markdown)$/i.test(path) && /^---\r?\n(?:(?!---).*\r?\n)*?layout:[ \t]*["']?([^"'\s]+)/.exec(content);
+    for (const ref of [...(links.get(path) || []), ...(wrap ? [wrap[1]] : [])]) {
       for (const target of targets(path, ref, paths)) if (target !== path) deps.add(target);
     }
     for (const dep of deps) ((graph[dep] ||= {}).usedBy ||= []).push(path);

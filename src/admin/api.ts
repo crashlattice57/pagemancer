@@ -18,6 +18,8 @@ export interface Boot {
   needsSetup: boolean;
   user: Me | null;
   editor: { structure: boolean; pages: boolean; seo: boolean; media: boolean };
+  /** Parts of a page can be copied, moved and removed, and pages added, on a site built from code. */
+  parts?: boolean;
   mode: 'html' | 'source';
   storage: string;
   /** Public sitemap path on this site. Enabled by default for sites built from code. */

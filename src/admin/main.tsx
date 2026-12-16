@@ -151,7 +151,7 @@ function App() {
   if (hash.startsWith('/live/')) {
     return (
       <>
-        <LiveScreen key="live" url={decodeURIComponent(hash.slice(6)) || '/'} onPublish={() => setPublishing(true)} />
+        <LiveScreen key="live" url={decodeURIComponent(hash.slice(6)) || '/'} publishing={publishing} onPublish={() => setPublishing(true)} />
         {publishing ? <PublishDialog onClose={() => setPublishing(false)} /> : null}
         <Toasts />
       </>

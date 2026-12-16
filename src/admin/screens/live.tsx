@@ -8,14 +8,17 @@ import { bindComponents, type BoundComponent } from '../../engine/components.ts'
 import { Arrange } from '../arrange.tsx';
 import { ComponentPanel, previewComponents } from '../component-panel.tsx';
 import { LiveEditor, type Picked, type Piece } from '../editor/live-editor.ts';
+import type { PartStep } from '../editor/parts.ts';
+import type { Block, BlockOp } from '../../engine/blocks.ts';
+import { post } from '../api.ts';
 import type { SourceEntry } from '../../engine/live-types.ts';
 import type { ImpactMap } from '../../engine/impact.ts';
-import { otherPages, scopeFor } from '../../engine/impact-scope.ts';
+import { otherFiles, otherPages, scopeFor } from '../../engine/impact-scope.ts';
 import { ScopeNotice } from '../shared-content.tsx';
 import { pageTitle, publicAddress, resolveAsset, whereLabel } from '../lib.ts';
-import { aliasFor, editedText, flushEdits, forgetPositions, isLocked, setEdit, setLiveHandlers, syncDrafts, takeStale } from '../live-store.ts';
+import { aliasFor, editedText, editsIn, flushEdits, forgetPositions, isLocked, restoreDraft, setEdit, setLiveHandlers, settleShape, syncDrafts, takeStale } from '../live-store.ts';
 import { MediaPicker, stageOver } from '../media-lib.tsx';
-import { changeCount, flushDrafts, getState, loadSite, toast, unstageFile, useStore } from '../store.ts';
+import { changeCount, flushDrafts, getState, loadSite, toast, unstageFile, useStore, type Draft, type NewPage } from '../store.ts';
 import { Btn, Field, go } from '../ui.tsx';
 
 type Device = 'desktop' | 'tablet' | 'phone';
@@ -27,7 +30,7 @@ function withSpaces(original: string, text: string): string {
   return /^\s*/.exec(original)![0] + text.trim() + /\s*$/.exec(original)![0];
 }
 
-export function LiveScreen({ url, onPublish }: { url: string; onPublish: () => void }) {
+export function LiveScreen({ url, publishing, onPublish }: { url: string; publishing: boolean; onPublish: () => void }) {
   const boot = useStore((s) => s.boot)!;
   const site = useStore((s) => s.site);
   const drafts = useStore((s) => s.drafts);
@@ -39,7 +42,18 @@ export function LiveScreen({ url, onPublish }: { url: string; onPublish: () => v
   const entries = useRef<SourceEntry[]>([]);
   const impact = useRef<ImpactMap | undefined>(undefined);
   const keys = useRef(new Map<string, number>());
-  const undo = useRef<{ key: string; prev: string }[]>([]);
+  const undo = useRef<({ key: string; prev: string } | { file: string; draft: Draft | undefined })[]>([]);
+  /** Entries as the site has them, and the same list with unpublished part changes laid over it. */
+  const published = useRef<SourceEntry[]>([]);
+  const shaped = useRef(new Map<string, SourceEntry[]>());
+  const beforeParts = useRef<SourceEntry[]>([]);
+  const places = useRef<{ now: number[]; before: number[]; byFile: Map<string, number[]> }>({ now: [], before: [], byFile: new Map() });
+  /** The unpublished page being edited, shown on top of the page it was copied from. */
+  const standing = useRef<(NewPage & { path: string }) | null>(null);
+  const [parts, setParts] = useState<{ list: Block[]; at: number } | null>(null);
+  const [partBusy, setPartBusy] = useState(false);
+  const partAsk = useRef(0);
+  const skipCache = useRef<{ graph: ImpactMap | undefined; url: string; routes: unknown; exclude: Set<string> } | null>(null);
   const session = useRef<{ key: string; start: string } | null>(null);
   const beforePick = useRef<Set<string>>(new Set());
   const lastStale = useRef(0);
@@ -60,6 +74,7 @@ export function LiveScreen({ url, onPublish }: { url: string; onPublish: () => v
   const loadedHead = useRef<string | undefined>(undefined);
   const preview = (force = false) => previewComponents(frame.current?.contentDocument ?? null, components.current, force);
   const [dialog, setDialog] = useState<'' | 'image'>('');
+  const discards = useStore((s) => s.discards);
   const [, setTick] = useState(0);
   const bump = () => setTick((n) => n + 1);
 
@@ -76,6 +91,61 @@ export function LiveScreen({ url, onPublish }: { url: string; onPublish: () => v
   const entryAt = (i: number | null | undefined) => (i === null || i === undefined ? null : entries.current[i] || null);
   const textAt = (file: string, start: number) => entryAt(keys.current.get(`${file}\n${start}`))?.text;
 
+  /** Lay unpublished part changes, and the page being made, over what the site has. */
+  function layer(): void {
+    const drafts = getState().drafts;
+    const page = standing.current;
+    const hidden = new Set(page ? Object.keys(page.stands) : []);
+    const build = (pick: (path: string, d: Draft) => SourceEntry[] | undefined) => {
+      const over = new Map<string, SourceEntry[]>();
+      for (const d of Object.values(drafts)) {
+        if (d.page && d.path !== page?.path) continue;
+        const list = pick(d.path, d);
+        if (list) over.set(d.path, list);
+      }
+      return [...published.current.filter((e) => !hidden.has(e.file) && !over.has(e.file)), ...[...over.values()].flat()];
+    };
+    entries.current = build((path, d) => (d.shape !== undefined ? shaped.current.get(path) : undefined));
+    beforeParts.current = build((path, d) => (d.page ? shaped.current.get(path + '\nplain') : undefined));
+    const count = (list: SourceEntry[]) => {
+      const seen = new Map<string, number>();
+      return list.map((e) => {
+        const n = seen.get(e.file) ?? 0;
+        seen.set(e.file, n + 1);
+        return n;
+      });
+    };
+    const byFile = new Map<string, number[]>();
+    entries.current.forEach((e, i) => (byFile.has(e.file) ? byFile.get(e.file)!.push(i) : byFile.set(e.file, [i])));
+    places.current = { now: count(entries.current), before: count(beforeParts.current), byFile };
+    keys.current = new Map(entries.current.map((e, i) => [keyOf(e), i]));
+  }
+
+  const entriesOf = (path: string, content: string) =>
+    post<{ entries: SourceEntry[] }>('source/entries', { path, changed: { [path]: content } }).then((r) => r.entries);
+
+  /** Read the entries of every file whose parts have changed. */
+  async function loadShapes(): Promise<void> {
+    const next = new Map<string, SourceEntry[]>();
+    await Promise.all(Object.values(getState().drafts).filter((d) => d.shape !== undefined).map(async (d) => {
+      next.set(d.path, await entriesOf(d.path, d.shape!));
+      if (d.page) next.set(d.path + '\nplain', d.page.plain === d.shape ? next.get(d.path)! : await entriesOf(d.path, d.page.plain));
+    }));
+    shaped.current = next;
+  }
+
+  const steps = (): PartStep[] => Object.values(getState().drafts)
+    .filter((d) => d.steps?.length && (!d.page || d.path === standing.current?.path))
+    .flatMap((d) => d.steps!)
+    .sort((a, b) => a.when - b.when);
+
+  function standFor(to: string): NewPage | null {
+    const url = to.split(/[?#]/)[0].replace(/\/+$/, '') || '/';
+    const d = Object.values(getState().drafts).find((x) => x.page?.to === url);
+    standing.current = d ? { ...d.page!, path: d.path } : null;
+    return standing.current;
+  }
+
   async function loadIndex(refresh = false): Promise<void> {
     const request = ++indexRequest.current;
     try {
@@ -85,8 +155,11 @@ export function LiveScreen({ url, onPublish }: { url: string; onPublish: () => v
       componentFiles.current = new Set(r.components?.map(spec => spec.file));
       components.current = bindComponents(r.components ?? [], r.entries);
       impact.current = r.impact;
-      entries.current = r.entries;
-      keys.current = new Map(r.entries.map((e, i) => [keyOf(e), i]));
+      published.current = r.entries;
+      await loadShapes();
+      if (indexRequest.current !== request) return;
+      layer();
+      live.current?.unpin();
       forgetPositions(componentFiles.current);
       const stuck = await syncDrafts(textAt, true);
       if (stuck.length) toast('A code change touched the same spot as one of your unpublished edits. You will be asked which to keep when you publish.', 'info');
@@ -103,6 +176,7 @@ export function LiveScreen({ url, onPublish }: { url: string; onPublish: () => v
     if (!s) return;
     const e = entryAt(keys.current.get(s.key));
     if (!e) return;
+    if (editedText(e) === undefined && s.start === e.text) return;
     const now = editedText(e) ?? e.text;
     if (now !== s.start) undo.current.push({ key: s.key, prev: s.start });
     // No reason to wait once the box is closed.
@@ -119,11 +193,20 @@ export function LiveScreen({ url, onPublish }: { url: string; onPublish: () => v
       },
       alias: aliasFor,
       excludeFiles: () => {
-        const exclude = otherPages(impact.current, f.contentWindow?.location.pathname || curRef.current);
+        const page = standing.current;
+        const url = page?.to || f.contentWindow?.location.pathname || curRef.current;
+        const was = skipCache.current;
+        if (was?.graph !== impact.current || was?.url !== url || was?.routes !== routesRef.current) {
+          const exclude = otherPages(impact.current, url);
+          for (const path of otherFiles(impact.current, routesRef.current, page?.from ?? url)) exclude.add(path);
+          skipCache.current = { graph: impact.current, url, routes: routesRef.current, exclude };
+        }
+        const exclude = new Set(skipCache.current!.exclude);
         for (const path of componentFiles.current) exclude.add(path);
         return exclude;
       },
       preferFiles: () => {
+        if (standing.current) return [standing.current.path];
         const path = curRef.current.split(/[?#]/)[0].replace(/\/+$/, '') || '/';
         return routesRef.current.filter((r) => r.url === path && r.file).map((r) => r.file);
       },
@@ -135,8 +218,24 @@ export function LiveScreen({ url, onPublish }: { url: string; onPublish: () => v
       hasComponent: id => components.current.has(id) && components.current.get(id)?.fields[0].type !== 'order',
       openComponent: id => setPanel('component:' + id),
       onComponentReady: () => preview(true),
+      steps,
+      entriesBefore: () => beforeParts.current,
+      place: (i, before) => {
+        const e = (before ? beforeParts : entries).current[i];
+        return e ? { file: e.file, ord: places.current[before ? 'before' : 'now'][i] } : null;
+      },
+      entryFor: (file, ord) => places.current.byFile.get(file)?.[ord],
+      frameFor: (to) => {
+        const was = standing.current;
+        const page = standFor(to);
+        if (was || page) layer();
+        return page ? page.from : to;
+      },
       onPick: (p) => {
         endSession();
+        partAsk.current++;
+        setParts(null);
+        ed.outline([]);
         if (p) setPanel('');
         setPick(p);
         setDialog('');
@@ -147,6 +246,12 @@ export function LiveScreen({ url, onPublish }: { url: string; onPublish: () => v
         } else setValue('');
       },
       onLocation: (u) => {
+        const page = standing.current;
+        if (page && (u.split(/[?#]/)[0].replace(/\/+$/, '') || '/') === page.from) u = page.to;
+        else if (page) {
+          standing.current = null;
+          layer();
+        }
         setCur(u);
         setPanel('');
         setActive([]);
@@ -216,6 +321,11 @@ export function LiveScreen({ url, onPublish }: { url: string; onPublish: () => v
     };
   }, []);
 
+  // Knowing which file makes which page settles words that appear on several of them.
+  useEffect(() => {
+    if (indexed) live.current?.scan();
+  }, [site?.routes]);
+
   // A publish or a code change moves text around in the files, so read the positions again.
   const head = site?.head;
   const firstHead = useRef(true);
@@ -233,15 +343,34 @@ export function LiveScreen({ url, onPublish }: { url: string; onPublish: () => v
   // Drafts changed somewhere else (published, discarded, combined with a code change): follow them.
   useEffect(() => {
     if (!indexed) return;
+    if (standing.current && !drafts[standing.current.path]) {
+      // Let the owner read how it went first.
+      if (publishing) return;
+      // Published or thrown away. The frame still holds the page it was copied from, and the site may need minutes to build the new one.
+      standing.current = null;
+      return go('/pages');
+    }
     let gone = false;
     syncDrafts(textAt).then(() => !gone && live.current?.scan());
     return () => {
       gone = true;
     };
-  }, [drafts]);
+  }, [drafts, publishing]);
   useEffect(() => {
     if (indexed) live.current?.scan();
   }, [staged]);
+
+  // Work that was thrown away is taken off the page by loading it fresh.
+  const firstDiscard = useRef(true);
+  useEffect(() => {
+    if (firstDiscard.current) {
+      firstDiscard.current = false;
+      return;
+    }
+    undo.current = [];
+    close();
+    void loadIndex().then(() => (standing.current && !getState().drafts[standing.current.path] ? go('/pages') : live.current?.reload()));
+  }, [discards]);
 
   useEffect(() => {
     live.current?.setMode(mode);
@@ -279,6 +408,13 @@ export function LiveScreen({ url, onPublish }: { url: string; onPublish: () => v
     endSession();
     const last = undo.current.pop();
     if (!last) return;
+    if ('file' in last) {
+      close();
+      restoreDraft(last.file, last.draft);
+      void loadIndex().then(() => live.current?.reload());
+      bump();
+      return;
+    }
     const i = keys.current.get(last.key);
     const e = entryAt(i);
     if (!e || i === undefined) return;
@@ -302,6 +438,96 @@ export function LiveScreen({ url, onPublish }: { url: string; onPublish: () => v
 
   function close(): void {
     ed().pick(null);
+  }
+
+  const mayMove = !!boot.parts && (boot.user?.role === 'owner' || boot.editor.structure);
+
+  /** Unpublished versions of the code files, so the server answers about what is on the screen. */
+  const unpublished = () => Object.fromEntries(Object.values(getState().drafts).filter((d) => !/\.html?$/i.test(d.path)).map((d) => [d.path, d.content]));
+
+  /** Find what can be copied, moved or removed around the thing that was clicked. */
+  async function findParts(p: Picked, entry: number): Promise<void> {
+    const ask = ++partAsk.current;
+    const el = p.image ?? (p.piece!.node.nodeType === 3 ? p.piece!.node.parentElement! : (p.piece!.node as Element));
+    try {
+      await flushEdits();
+      const changed = unpublished();
+      const prefer = standing.current ? [standing.current.path] : routesRef.current.filter((r) => r.url === (curRef.current.split(/[?#]/)[0].replace(/\/+$/, '') || '/') && r.file).map((r) => r.file);
+      const around = async (i: number) => {
+        const at = entries.current[i];
+        if (!at || isLocked(at.file)) return [];
+        const r = await post<{ blocks: Block[] }>('source/blocks', { path: at.file, entry: places.current.now[i], changed, prefer });
+        return r.blocks.filter((b) => !isLocked(b.file));
+      };
+      const list = await around(entry);
+      if (partAsk.current !== ask) return;
+      let skip = list.length ? ed().partRoots(list[list.length - 1].file, list[list.length - 1]) : [];
+      for (const o of ed().outer(el, skip.length ? skip : [el])) {
+        for (const b of await around(o.entry)) {
+          if (partAsk.current !== ask) return;
+          if (list.some((x) => x.file === b.file && x.start === b.start)) continue;
+          const roots = ed().partRoots(b.file, b);
+          if (roots.some((r) => r.contains(el)) && !skip.some((s) => roots.some((r) => s !== r && s.contains(r)))) {
+            list.push(b);
+            skip = roots;
+          }
+        }
+      }
+      if (partAsk.current !== ask || !list.length) return;
+      setParts({ list, at: 0 });
+      ed().outline(ed().partRoots(list[0].file, list[0]));
+    } catch {
+      /* the words can still be changed */
+    }
+  }
+
+  useEffect(() => {
+    if (!pick || !mayMove || mode !== 'edit') return;
+    const entry = pick.piece?.entry ?? (pick.image ? ed().attrPiece(pick.image, 'src')?.entry : null);
+    if (entry !== null && entry !== undefined) void findParts(pick, entry);
+  }, [pick]);
+
+  function choosePart(at: number): void {
+    if (!parts) return;
+    const b = parts.list[at];
+    setParts({ ...parts, at });
+    ed().outline(ed().partRoots(b.file, b));
+  }
+
+  async function changePart(op: BlockOp): Promise<void> {
+    const b = parts?.list[parts.at];
+    if (!b || partBusy) return;
+    setPartBusy(true);
+    try {
+      endSession();
+      await flushEdits();
+      const draft = getState().drafts[b.file];
+      const now = entries.current.filter((e) => e.file === b.file);
+      const texts = editsIn(b.file, now);
+      const r = await post<{ content: string; base: string; sha: string | null; entries: SourceEntry[] }>('source/block', { path: b.file, changed: unpublished(), start: b.start, end: b.end, op });
+      const said = new Map(texts);
+      const words = now.slice(...b.span).map((e, i) => said.get(b.span[0] + i) ?? e.text).filter((t, i) => !/^(?:href|src|to)$/.test(now[b.span[0] + i].attr || '') && /\s|^[A-Z]/.test(t)).slice(0, 3).join(' · ');
+      const step: PartStep = {
+        file: b.file, texts, at: [b.start, b.end], op, when: Date.now(), label: b.label, words: words.slice(0, 160),
+        block: { kind: b.kind, tag: b.tag, cls: b.cls, span: b.span, prev: b.prev, next: b.next, own: b.own, others: b.others },
+      };
+      undo.current = undo.current.filter((u) => 'file' in u || !u.key.startsWith(b.file + '\n'));
+      undo.current.push({ file: b.file, draft });
+      const shown = ed().step(step);
+      settleShape({ ...draft, path: b.file, baseSha: r.sha, baseContent: r.base, content: r.content, shape: r.content, steps: [...(draft?.steps ?? []), step], updatedAt: Date.now() });
+      shaped.current.set(b.file, r.entries);
+      layer();
+      ed().scan();
+      ed().pick(null);
+      const name = b.label.toLowerCase();
+      const done = op === 'copy' ? `Copied. Click the new ${name} to change its words.` : op === 'remove' ? `${b.label} removed.` : `${b.label} moved.`;
+      toast(shown ? done : `${done} It will show here after you publish.`, 'ok', { label: 'Undo', run: takeBack });
+      bump();
+    } catch (e) {
+      toast((e as Error).message, 'error');
+    } finally {
+      setPartBusy(false);
+    }
   }
 
   async function replacePicture(path: string): Promise<void> {
@@ -375,6 +601,7 @@ export function LiveScreen({ url, onPublish }: { url: string; onPublish: () => v
     const graph = impact.current;
     const byFile = new Map<string, ReturnType<typeof scopeFor>>();
     return (e: SourceEntry) => {
+      if (standing.current?.path === e.file) return { kind: 'page' as const, pages: [standing.current.to], generated: false };
       if (!byFile.has(e.file)) byFile.set(e.file, scopeFor(e.file, graph, routes));
       return byFile.get(e.file)!;
     };
@@ -411,7 +638,7 @@ export function LiveScreen({ url, onPublish }: { url: string; onPublish: () => v
             }
           }}
         >
-          {routes.some((r) => r.url === path) ? null : <option value="">{pageTitle(path)}</option>}
+          {routes.some((r) => r.url === path) ? null : <option value="">{pageTitle(path)}{standing.current ? ' (not published)' : ''}</option>}
           {routes.map((r) => (
             <option key={r.url} value={r.url}>{pageTitle(r.url)}</option>
           ))}
@@ -526,7 +753,7 @@ export function LiveScreen({ url, onPublish }: { url: string; onPublish: () => v
                       if (e.key === 'Escape') close();
                     }}
                   />
-                  {!value.trim() ? <p class="small muted">Type the new words. To take this text away completely, ask for a change.</p> : null}
+                  {!value.trim() ? <p class="small muted">Type the new words. {mayMove ? 'To take it away, use the remove button below.' : 'To take this text away completely, ask for a change.'}</p> : null}
                 </>
               ) : piece && piece.candidates.length ? (
                 <>
@@ -569,6 +796,23 @@ export function LiveScreen({ url, onPublish }: { url: string; onPublish: () => v
                   {linkEntry.file !== entry?.file ? <ScopeNotice scope={scope(linkEntry)} label="Link" /> : null}
                   <input class="input" value={edited(linkEntry)} onInput={(e) => setOther(linkPiece, e.currentTarget.value)} />
                 </Field>
+              ) : null}
+              {parts ? (
+                <div class="parts">
+                  <div class="row between">
+                    {parts.list.length > 1 ? (
+                      <select class="input" aria-label="Part of the page to change" value={String(parts.at)} onChange={(e) => choosePart(Number(e.currentTarget.value))}>
+                        {parts.list.map((b, i) => <option key={i} value={String(i)}>{i && b.label === parts.list[i - 1].label ? `Larger ${b.label.toLowerCase()}` : b.label} ({b.index + 1} of {b.count})</option>)}
+                      </select>
+                    ) : <b class="small">{parts.list[0].label} <span class="muted">({parts.list[0].index + 1} of {parts.list[0].count})</span></b>}
+                    <div class="row" style="gap:2px">
+                      <Btn size="sm" icon="up" label="Move earlier" disabled={partBusy || !parts.list[parts.at].index} onClick={() => changePart('up')} />
+                      <Btn size="sm" icon="down" label="Move later" disabled={partBusy || parts.list[parts.at].index === parts.list[parts.at].count - 1} onClick={() => changePart('down')} />
+                      <Btn size="sm" icon="copy" label={parts.list[parts.at].fixedWords ? 'This section always says the same thing, so a copy could not be changed on its own' : 'Copy'} disabled={partBusy || parts.list[parts.at].fixedWords} onClick={() => changePart('copy')} />
+                      <Btn size="sm" icon="trash" class="danger" label="Remove" disabled={partBusy} onClick={() => changePart('remove')} />
+                    </div>
+                  </div>
+                </div>
               ) : null}
               <div class="row" style="justify-content:space-between">
                 {pick.link && sameOrigin(pick.link) ? (

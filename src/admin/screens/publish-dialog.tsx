@@ -8,7 +8,8 @@ import { ScopeNotice } from '../shared-content.tsx';
 import type { Conflict } from '../../engine/merge.ts';
 import { applySome, changedWords, changesBetween, plainText } from '../../engine/merge.ts';
 import { describe, publish, rebase, waitUntilLive, type PendingConflict } from '../publish.ts';
-import { dropDraft, getState, unstageFile, useStore } from '../store.ts';
+import { discardDraft, getState, unstageFile, useStore, type Draft } from '../store.ts';
+import { discardPage } from '../new-page.ts';
 import { Btn, Modal, bytes, go } from '../ui.tsx';
 import { codeWords, fileLabel } from '../lib.ts';
 import { pageUrlFor } from './editor.tsx';
@@ -42,6 +43,18 @@ function codeRows(base: string, content: string, layout?: EditableComponent): Ro
     const w = codeWords(c.before, c.after);
     return { before: w.was, after: w.now, quiet: false };
   });
+}
+
+const DID = { copy: 'copied', remove: 'removed', up: 'moved earlier', down: 'moved later' } as const;
+
+/** Parts that were copied, moved or removed, then the wording changed around them. They go out together. */
+function partRows(d: Draft): Row[] {
+  const rows = (d.steps || []).map((s) => {
+    const said = `${s.label} ${DID[s.op]}${s.words ? `: ${s.words}` : ''}`;
+    return s.op === 'remove' ? { before: said, after: 'Removed', quiet: false } : { before: '', after: said, quiet: false };
+  });
+  const early = (d.steps || []).some((s) => s.texts.length) ? [{ before: '', after: 'Wording changed in the same place', quiet: false }] : [];
+  return [...rows, ...early, ...codeRows(d.shape!, d.content)];
 }
 
 const isCode = (path: string) => !/\.html?$/i.test(path);
@@ -83,7 +96,8 @@ export function PublishDialog({ onClose }: { onClose: () => void }) {
     () =>
       Object.values(drafts)
         .sort((a, b) => a.path.localeCompare(b.path))
-        .map((d) => ({ d, rows: boot.mode === 'source' && isCode(d.path) ? codeRows(d.baseContent, d.content, site?.layouts?.find(l => l.file === d.path)) : rowsFor(d.baseContent, d.content), page: pages.find((p) => p.path === d.path) })),
+        .filter((d) => !d.listsPages)
+        .map((d) => ({ d, rows: d.steps?.length && !d.page ? partRows(d) : boot.mode === 'source' && isCode(d.path) ? codeRows(d.baseContent, d.content, site?.layouts?.find(l => l.file === d.path)) : rowsFor(d.baseContent, d.content), page: pages.find((p) => p.path === d.path) })),
     [drafts, site],
   );
   /** Pages that carry exactly the same edits (a footer changed everywhere) are shown once. */
@@ -109,7 +123,7 @@ export function PublishDialog({ onClose }: { onClose: () => void }) {
     const scopes = new Map<string, ReturnType<typeof scopeFor>>();
     const replacing = new Set<string>();
     if (boot.mode === 'source') {
-      for (const { d } of list) scopes.set(d.path, scopeFor(d.path, impact || undefined, site?.routes || []));
+      for (const { d } of list) if (d.baseSha !== null) scopes.set(d.path, scopeFor(d.path, impact || undefined, site?.routes || []));
       for (const path of Object.keys(staged)) {
         if (!site || site.media.some(m => m.path === path)) replacing.add(path);
       }
@@ -317,22 +331,22 @@ export function PublishDialog({ onClose }: { onClose: () => void }) {
               <div key={paths[0]} class="col" style="gap:8px">
                 <div class="row between" style="align-items:flex-start">
                   <div style="min-width:0">
-                    <div class="group-title" style="margin:6px 0 0">{d.baseSha === null ? `New page: ${d.path}` : many ? `The same change on ${paths.length} pages` : nameOf(d.path)}</div>
+                    <div class="group-title" style="margin:6px 0 0">{d.baseSha === null ? `New page: ${d.page ? d.page.title : d.path}` : many ? `The same change on ${paths.length} pages` : nameOf(d.path)}</div>
                     {many ? <div class="small muted">{paths.slice(0, 3).map(nameOf).map((n) => clip(n, 34)).join(', ')}{paths.length > 3 ? ` and ${paths.length - 3} more` : ''}</div> : null}
                   </div>
                   <div class="row" style="gap:6px">
                     {many || boot.mode === 'source' ? null : <Btn size="sm" kind="quiet" onClick={() => { onClose(); go(`/edit/${encodeURIComponent(d.path)}`); }}>Open</Btn>}
-                    <Btn size="sm" kind="quiet" class="danger" onClick={() => paths.forEach(dropDraft)}>Discard</Btn>
+                    <Btn size="sm" kind="quiet" class="danger" onClick={() => (d.page ? void discardPage(d.path) : paths.forEach(discardDraft))}>Discard</Btn>
                   </div>
                 </div>
                 {!checking && review.scopes.has(d.path) && !allOff(d.path) ? <ScopeNotice scope={review.scopes.get(d.path)!} /> : null}
                 {d.baseSha === null ? (
-                  <div class="change"><span class="body"><span class="now">This page will be added to the site.</span></span></div>
+                  <div class="change"><span class="body"><span class="now">This page will be added to the site{d.page ? ` at ${d.page.to}` : ''}.</span></span></div>
                 ) : (
                   <>
                     {words.slice(0, 40).map(({ r, i }) => (
-                      <label key={i} class={`change ${isOff(i) ? 'off' : ''}`} style="cursor:pointer">
-                        <input type="checkbox" checked={!isOff(i)} onChange={(e) => toggle(i, e.currentTarget.checked)} style="margin-top:3px;width:17px;height:17px;accent-color:var(--accent)" />
+                      <label key={i} class={`change ${isOff(i) ? 'off' : ''}`} style={d.steps?.length ? '' : 'cursor:pointer'}>
+                        {d.steps?.length ? null : <input type="checkbox" checked={!isOff(i)} onChange={(e) => toggle(i, e.currentTarget.checked)} style="margin-top:3px;width:17px;height:17px;accent-color:var(--accent)" />}
                         <span class="body">
                           {r.before ? <span class="was">{r.before}</span> : null}
                           {r.after ? <span class="now">{r.after}</span> : <span class="muted">Removed</span>}

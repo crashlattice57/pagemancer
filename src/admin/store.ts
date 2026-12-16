@@ -1,6 +1,7 @@
 /** One small shared store for the whole admin, plus the drafts people have not published yet. */
 import { useEffect, useState } from 'preact/hooks';
 import { BASE, get, type Boot, type Site } from './api.ts';
+import type { PartStep } from './editor/parts.ts';
 import { mergeRoutes } from '../engine/discovery.ts';
 import { sitemapRoutes } from './sitemap.ts';
 
@@ -21,6 +22,25 @@ export interface Draft {
   /** Page this one was copied from, when it is new. */
   copyOf?: string;
   updatedAt: number;
+  /** The file after parts of it were copied, moved or removed, before the wording changes that came later. */
+  shape?: string;
+  steps?: PartStep[];
+  /** This draft is a new page on a site built from code. */
+  page?: NewPage;
+  /** This draft only lists the new pages above, so it goes out and is thrown away together with them. */
+  listsPages?: boolean;
+}
+
+export interface NewPage {
+  from: string;
+  to: string;
+  title: string;
+  day: string;
+  /** Files of the copied page -> files of this one. */
+  stands: Record<string, string>;
+  plain: string;
+  /** Every file made or changed for this page. */
+  files: string[];
 }
 
 export interface State {
@@ -30,10 +50,12 @@ export interface State {
   findingPages: boolean;
   drafts: Record<string, Draft>;
   staged: Record<string, StagedFile>;
+  /** Goes up when someone throws unpublished work away, so an open page can go back to what is live. */
+  discards: number;
   toasts: { id: number; text: string; kind: 'ok' | 'error' | 'info'; action?: { label: string; run: () => void } }[];
 }
 
-let state: State = { boot: null, site: null, siteLoading: false, findingPages: false, drafts: {}, staged: {}, toasts: [] };
+let state: State = { boot: null, site: null, siteLoading: false, findingPages: false, drafts: {}, staged: {}, discards: 0, toasts: [] };
 const listeners = new Set<() => void>();
 let siteRequest = 0;
 let discovery: AbortController | undefined;
@@ -215,5 +237,11 @@ export function clearPublished(paths: string[]): void {
 }
 
 export function changeCount(s: State = state): number {
-  return Object.keys(s.drafts).length + Object.keys(s.staged).length;
+  return Object.values(s.drafts).filter((d) => !d.listsPages).length + Object.keys(s.staged).length;
+}
+
+/** Throw away unpublished work the person no longer wants. */
+export function discardDraft(path: string): void {
+  dropDraft(path);
+  setState({ discards: state.discards + 1 });
 }

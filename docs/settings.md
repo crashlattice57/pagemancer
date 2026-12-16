@@ -19,7 +19,7 @@ Settings live in `site-admin.config.json` at the top of the project. On a static
 | `basePath` | Setup writes `/pagemancer` here for new installs | `/site-admin` for older settings |
 | `storage` | Where changes are saved. `{ "type": "local" }` for a folder on disk, with optional `remote` and `branch` to push. `{ "type": "github", "repo": "owner/name", "branch": "main" }` for hosts without a disk | `local` |
 | `state` | Where sign-ins are kept. `{ "type": "file" }` on disk, `{ "type": "branch" }` on a branch of the GitHub repository | `branch` with GitHub storage, otherwise `file` |
-| `editor` | What people with the editor role may do: `structure` (sections), `pages`, `seo`, `media`. Owners can always do everything | All allowed |
+| `editor` | What people with the editor role may do: `structure` (copy, move and remove sections, cards and list items), `pages` (add pages), `seo`, `media`. Owners can always do everything | All allowed |
 | `brand` | Your name, link, logo, accent colour and support email, shown in the admin | None |
 | `blockInEditor` | Script addresses that are switched off inside the editor, so editing is not counted as visits | Common analytics tools |
 | `webhook` | An address to call after every publish, for hosts that need a nudge to rebuild | None |

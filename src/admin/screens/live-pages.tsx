@@ -1,10 +1,12 @@
 /** The pages of a site built from code: every address the site serves, each one click away from editing. */
-import { useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useState } from 'preact/hooks';
 import { onSite, pageAddress } from '../../engine/discovery.ts';
-import { BASE } from '../api.ts';
+import { BASE, post } from '../api.ts';
+import { slugFor } from './pages.tsx';
+import { discardPage, makePage } from '../new-page.ts';
 import { pageTitle } from '../lib.ts';
-import { loadSite, useStore } from '../store.ts';
-import { Btn, Icon, Thumb, go } from '../ui.tsx';
+import { loadSite, toast, useStore } from '../store.ts';
+import { Btn, Field, Icon, Modal, Thumb, go } from '../ui.tsx';
 
 function open(url: string): void {
   go(`/live/${encodeURIComponent(url)}`);
@@ -17,6 +19,98 @@ function searchable(value: string): string {
   return value.toLowerCase().replace(/[\s/_-]+/g, ' ').trim();
 }
 
+function NewPageDialog({ from, onClose }: { from?: string; onClose: () => void }) {
+  const site = useStore((s) => s.site)!;
+  const routes = site.routes?.length ? site.routes : home;
+  const [source, setSource] = useState(from || (routes.find((r) => r.url !== '/') || routes[0]).url);
+  const [prefix, setPrefix] = useState<string | null>(null);
+  const [name, setName] = useState('');
+  const [slug, setSlug] = useState('');
+  const [touched, setTouched] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let on = true;
+    setPrefix(null);
+    setError('');
+    post<{ source: { prefix: string } | null }>('source/page-source', { url: source })
+      .then((r) => {
+        if (!on) return;
+        setPrefix(r.source ? r.source.prefix : '');
+        if (!r.source) setError('This page is put together by the site\'s code, so it cannot be copied here. Choose another one.');
+      })
+      .catch((e) => on && setError((e as Error).message));
+    return () => { on = false; };
+  }, [source]);
+  const tail = (touched ? slug : name).split('/').map(slugFor).filter(Boolean).join('/');
+  const address = (prefix || '/') + tail;
+
+  async function create() {
+    if (busy || !prefix) return;
+    if (!name.trim()) return setError('Give the page a name.');
+    if (!tail) return setError('The address needs at least one letter or number.');
+    setBusy(true);
+    setError('');
+    try {
+      open(await makePage(source, address, name.trim()));
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title="New page" onClose={onClose} footer={
+      <>
+        <Btn onClick={onClose}>Cancel</Btn>
+        <Btn kind="primary" busy={busy} disabled={!prefix} onClick={create}>Create and edit</Btn>
+      </>
+    }>
+      <Field label="Page name" hint="Becomes the heading of the page. You can change it later.">
+        <input class="input" value={name} autoFocus onInput={(e) => setName(e.currentTarget.value)} onKeyDown={(e) => e.key === 'Enter' && create()} />
+      </Field>
+      <Field label="Start from" hint="The new page begins as a copy, so it keeps the same look. Nobody sees it until you publish.">
+        <select class="input" value={source} onChange={(e) => setSource(e.currentTarget.value)}>
+          {routes.map((r) => <option key={r.url} value={r.url}>{pageTitle(r.url)} ({r.url})</option>)}
+        </select>
+      </Field>
+      <Field label="Address" hint={tail ? `The page will be at ${address}` : 'Filled in from the name.'}>
+        <input class="input" value={touched ? slug : slugFor(name)} onInput={(e) => { setTouched(true); setSlug(e.currentTarget.value); }} />
+      </Field>
+      {error ? <p class="error-text" role="alert">{error}</p> : null}
+    </Modal>
+  );
+}
+
+function DeletePageDialog({ url, onClose }: { url: string; onClose: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function remove() {
+    setBusy(true);
+    setError('');
+    try {
+      await post('source/page-delete', { url });
+      await loadSite(true);
+      toast('Page deleted. You can bring it back from History.');
+      onClose();
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  }
+  return (
+    <Modal title={`Delete "${pageTitle(url)}"?`} onClose={onClose} footer={
+      <>
+        <Btn onClick={onClose}>Keep it</Btn>
+        <Btn kind="danger" busy={busy} onClick={remove}>Delete this page</Btn>
+      </>
+    }>
+      <p>Visitors who open {url} will see that the page does not exist. Links to it on other pages stay, so change those too. You can bring the page back from History.</p>
+      {error ? <p class="error-text" role="alert">{error}</p> : null}
+    </Modal>
+  );
+}
+
 export function LivePagesScreen() {
   const site = useStore((s) => s.site);
   const loading = useStore((s) => s.siteLoading);
@@ -25,6 +119,12 @@ export function LivePagesScreen() {
   const [q, setQ] = useState('');
   const [page, setPage] = useState(0);
   const [address, setAddress] = useState('');
+  const [adding, setAdding] = useState<string | null>(() => (boot.parts && location.hash === '#/pages/new' ? '' : null));
+  const [deleting, setDeleting] = useState('');
+  const drafts = useStore((s) => s.drafts);
+  const fresh = Object.values(drafts).filter((d) => d.page);
+  const owner = boot.user?.role === 'owner';
+  const canAdd = !!boot.parts && (owner || boot.editor.pages);
   const routes = site?.routes?.length ? site.routes : home;
   const filtered = useMemo(() => {
     const words = searchable(q).split(' ');
@@ -64,8 +164,29 @@ export function LivePagesScreen() {
           <input type="search" class="input search" aria-label="Search pages" placeholder="Search pages" value={q}
             onInput={(e) => { setPage(0); setQ(e.currentTarget.value); }} style="max-width:260px;min-width:0" />
           <Btn size="sm" busy={loading || findingPages} onClick={() => { setPage(0); void loadSite(); }}>Refresh</Btn>
+          {canAdd ? <Btn kind="primary" icon="plus" onClick={() => setAdding('')}>New page</Btn> : null}
         </div>
       </div>
+
+      {adding !== null ? <NewPageDialog from={adding || undefined} onClose={() => { setAdding(null); if (location.hash === '#/pages/new') go('/pages'); }} /> : null}
+      {deleting ? <DeletePageDialog url={deleting} onClose={() => setDeleting('')} /> : null}
+      {fresh.length ? (
+        <div class="card" style="margin-bottom:16px">
+          <div class="card-head"><div><h2>Not published yet</h2><span class="small muted">Only you can see these, in this browser.</span></div></div>
+          <div class="list">
+            {fresh.map((d) => (
+              <div class="item" key={d.path}>
+                <div class="grow" style="min-width:0">
+                  <b class="clip" style="display:block">{d.page!.title}</b>
+                  <span class="small muted clip" style="display:block">{d.page!.to}</span>
+                </div>
+                <Btn size="sm" kind="quiet" class="danger" onClick={() => discardPage(d.path)}>Discard</Btn>
+                <Btn size="sm" kind="primary" icon="pencil" onClick={() => open(d.page!.to)}>Edit</Btn>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
 
       {pages > 1 && (
         <nav class="row wrap between" aria-label="Browse pages">
@@ -95,6 +216,8 @@ export function LivePagesScreen() {
                   <span class="small muted clip" style="display:block">{r.url}</span>
                 </div>
                 <a class="btn sm icon" href={(boot.liveUrl || '') + r.url} target="_blank" rel="noopener" aria-label="View this page" title="View this page"><Icon name="external" size={16} /></a>
+                {canAdd ? <Btn size="sm" icon="copy" label="Start a new page from this one" onClick={() => setAdding(r.url)} /> : null}
+                {boot.parts && owner && r.url !== '/' ? <Btn size="sm" icon="trash" label="Delete this page" onClick={() => setDeleting(r.url)} /> : null}
                 <Btn size="sm" kind="primary" icon="pencil" onClick={() => open(r.url)}>Edit</Btn>
               </div>
             </div>

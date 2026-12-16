@@ -222,7 +222,7 @@ function trimmed(content: string, start: number, end: number) {
   return { start, end, raw: content.slice(start, end) };
 }
 
-function afterExpression(content: string, start: number): number {
+export function afterExpression(content: string, start: number): number {
   let depth = 1;
   let quote = '';
   for (let i = start + 1; i < content.length; i++) {
@@ -239,7 +239,7 @@ function afterExpression(content: string, start: number): number {
 
 const editableAttribute = /^(?:alt|title|placeholder|aria-label|content|label|href|src|value)$/i;
 
-function afterTag(content: string, start: number, emit?: Emit, code = false): number {
+export function afterTag(content: string, start: number, emit?: Emit, code = false): number {
   if (content.startsWith('<!--', start)) {
     const close = content.indexOf('-->', start + 4);
     return close < 0 ? content.length : close + 3;
@@ -288,7 +288,7 @@ function afterTag(content: string, start: number, emit?: Emit, code = false): nu
   return Math.min(i + 1, content.length);
 }
 
-function frontmatter(content: string) {
+export function frontmatter(content: string) {
   if (!/^\uFEFF?---[ \t]*\r?\n/.test(content)) return null;
   return /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)^---[ \t]*\r?$/m.exec(content);
 }

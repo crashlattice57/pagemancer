@@ -13,7 +13,7 @@ Open a page, click the words or picture you want to change, review the edit and 
 You need Git and Node.js 22.18+ on the 22 line, or 24.11+. In your site's folder:
 
 ```sh
-npm install https://github.com/crashlattice57/pagemancer/releases/download/v0.6.1/pagemancer-0.6.1.tgz
+npm install https://github.com/crashlattice57/pagemancer/releases/download/v0.7.0/pagemancer-0.7.0.tgz
 npx pagemancer doctor .
 npx pagemancer setup .
 ```
@@ -69,7 +69,13 @@ Notes for coding agents that work on a site with this installed are in [docs/for
 | SvelteKit | Same | `fixtures/sveltekit` |
 | Nuxt, Remix, Gatsby, Eleventy | Same text finder. Covered by unit tests, not yet by a full site | |
 
-On sites built from components, owners can edit words, links, pictures and page names. The site chooses which sections owners can rearrange. A developer still adds new pages and sections.
+On sites built from components, owners can edit words, links, pictures and page names. They can also:
+
+- Click a card, list item or section and copy, move or remove it. Copies start with the same look, ready for new words.
+- Make a new page from an existing one. It stays a private draft in that browser until it is published.
+- Delete a page, and bring it back from History.
+
+Each of these becomes a small edit to the site's own files, shown for review before it goes live. Fonts, colors and spacing stay with the site's design. Parts that the code decides to show or hide, and lists that come from a database, still need a developer.
 
 Some text cannot be changed by clicking: sentences the code assembles from several values, and content that comes from a database or another service. The editor says so when you click one and offers "Ask for a change".
 

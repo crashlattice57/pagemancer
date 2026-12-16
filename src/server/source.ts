@@ -2,14 +2,16 @@
 import { buildIndex, indexFile, isIndexable } from '../engine/live-index.ts';
 import { buildImpact, type ImpactMap } from '../engine/impact.ts';
 import { safeRelative } from './config.ts';
-import type { SourceEntry } from '../engine/live-types.ts';
+import type { SourceEntry, SourceFile } from '../engine/live-types.ts';
 import { writeEntries } from '../engine/live-write.ts';
+import { blockSite } from '../engine/block-site.ts';
+import { routerPages } from '../engine/page-copy.ts';
 import { routesFromFiles } from '../engine/routes.ts';
 import type { SourceReader } from './app.ts';
 import type { Storage } from './types.ts';
 
 export function createSourceReader(storage: Storage, dirs?: string[]): SourceReader {
-  let cached: { key: string; entries: SourceEntry[]; impact: ImpactMap } | null = null;
+  let cached: { key: string; entries: SourceEntry[]; impact: ImpactMap; files: SourceFile[] } | null = null;
   const inDirs = (p: string) => {
     // The static admin can live next to the site's own source files.
     if (!safeRelative(p) || /^(?:(?:public|static|(?:src\/)?app)\/)?(?:site-admin|pagemancer|pagemancer-vendor)\//.test(p)) return false;
@@ -24,7 +26,7 @@ export function createSourceReader(storage: Storage, dirs?: string[]): SourceRea
       const key = JSON.stringify([head, ...wanted.map(f => [f.path, f.sha])]);
       if (cached && cached.key === key) return { head, entries: cached.entries, impact: cached.impact };
       await storage.warm?.(wanted.map((f) => f.path)).catch(() => undefined);
-      const out: { path: string; content: string }[] = [];
+      const out: SourceFile[] = [];
       let next = 0;
       await Promise.all(
         Array.from({ length: 8 }, async () => {
@@ -40,8 +42,12 @@ export function createSourceReader(storage: Storage, dirs?: string[]): SourceRea
       const imports = new Map<string, string[]>();
       const entries = buildIndex(out, imports);
       const impact = buildImpact(out, imports);
-      cached = { key, entries, impact };
+      cached = { key, entries, impact, files: out };
       return { head, entries, impact };
+    },
+    async files() {
+      await this.index();
+      return cached!.files;
     },
     async read(path) {
       const f = await storage.read(path);
@@ -50,28 +56,30 @@ export function createSourceReader(storage: Storage, dirs?: string[]): SourceRea
     canWrite(path) {
       return isIndexable(path) && inDirs(path);
     },
-    async apply(path, edits) {
+    async apply(path, edits, from) {
       const f = await storage.read(path);
-      if (!f) return null;
-      const base = new TextDecoder().decode(f.bytes);
-      const byStart = new Map(indexFile({ path, content: base }).map((e) => [e.start, e]));
+      if (!f && from === undefined) return null;
+      const base = f ? new TextDecoder().decode(f.bytes) : '';
+      const start = from ?? base;
+      const byStart = new Map(indexFile({ path, content: start }).map((e) => [e.start, e]));
       const list = edits.map((e) => {
         const entry = byStart.get(e.start);
         if (!entry || entry.end !== e.end || (e.was !== undefined && entry.text !== e.was)) throw new Error('source changed');
         return { entry, newText: e.newText };
       });
-      return { base, sha: f.sha, content: writeEntries(base, list) };
+      return { base, sha: f ? f.sha : null, content: writeEntries(start, list) };
     },
-    async diff(path, content) {
+    async diff(path, content, from) {
       const f = await storage.read(path);
-      if (!f) return null;
-      const base = new TextDecoder().decode(f.bytes);
-      const a = indexFile({ path, content: base });
+      if (!f && from === undefined) return null;
+      const base = f ? new TextDecoder().decode(f.bytes) : '';
+      const sha = f ? f.sha : null;
+      const a = indexFile({ path, content: from ?? base });
       const b = indexFile({ path, content });
       // Wording changes keep the same pieces in the same order. Anything else cannot be paired up.
-      if (a.length !== b.length || a.some((e, i) => e.kind !== b[i].kind || e.attr !== b[i].attr)) return { base, sha: f.sha, edits: null };
+      if (a.length !== b.length || a.some((e, i) => e.kind !== b[i].kind || e.attr !== b[i].attr)) return { base, sha, edits: null };
       const edits = a.flatMap((e, i) => (e.text === b[i].text ? [] : [{ start: e.start, end: e.end, newText: b[i].text }]));
-      return { base, sha: f.sha, edits };
+      return { base, sha, edits };
     },
     async routes() {
       const files = await storage.list();
@@ -80,6 +88,13 @@ export function createSourceReader(storage: Storage, dirs?: string[]): SourceRea
       const seen = new Set(out.map((r) => r.url));
       try {
         const { entries } = await this.index();
+        const files = await this.files!();
+        for (const [url, file] of routerPages(blockSite(files), files)) {
+          const known = out.find((r) => r.url === url);
+          if (!known) out.push({ url, file });
+          else if (known.file === 'index.html') known.file = file;
+          seen.add(url);
+        }
         for (const e of entries as SourceEntry[]) {
           if (e.attr !== 'to' && e.attr !== 'href' && e.attr !== 'path') continue;
           if (!/^\/[A-Za-z0-9\-_/]*$/.test(e.text) || e.text.length > 80) continue;

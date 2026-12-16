@@ -29,7 +29,8 @@ export interface PublishResult {
 export function rebase(d: Draft, theirs: string, theirSha: string, choices?: ('mine' | 'theirs')[]): Conflict[] {
   const r = merge3(d.baseContent, d.content, theirs, choices);
   if (r.conflicts.length && !choices) return r.conflicts;
-  putDraft({ ...d, baseSha: theirSha, baseContent: theirs, content: r.text });
+  // Positions recorded against the old code mean nothing in the combined text.
+  putDraft({ ...d, shape: undefined, steps: undefined, baseSha: theirSha, baseContent: theirs, content: r.text });
   return [];
 }
 
@@ -65,6 +66,8 @@ export async function publish(message: string, paths?: string[], pick?: Picker):
     const s = getState();
     const changes: ChangeIn[] = [];
     const copyOf: Record<string, string> = {};
+    const pages: { from: string; to: string; title: string; day: string }[] = [];
+    const steps: Record<string, { texts: [number, string][]; at: [number, number]; op: string }[]> = {};
     /** Pages where only part of the draft goes out. The rest stays as an unpublished change. */
     const partial: { path: string; sent: string; full: string; draft: Draft }[] = [];
     for (const d of Object.values(s.drafts)) {
@@ -79,6 +82,8 @@ export async function publish(message: string, paths?: string[], pick?: Picker):
       }
       changes.push({ path: d.path, content, baseSha: d.baseSha });
       if (d.copyOf) copyOf[d.path] = d.copyOf;
+      if (d.page) pages.push({ from: d.page.from, to: d.page.to, title: d.page.title, day: d.page.day });
+      if (d.steps?.length) steps[d.path] = d.steps.map(({ texts, at, op }) => ({ texts, at, op }));
     }
     for (const [path, f] of Object.entries(s.staged)) {
       if (paths && !paths.includes(path)) continue;
@@ -86,7 +91,7 @@ export async function publish(message: string, paths?: string[], pick?: Picker):
     }
     if (!changes.length) return { ok: false, error: 'There is nothing to publish.' };
     try {
-      const r = await post<{ commit: string; live?: boolean }>('publish', { message, changes, copyOf });
+      const r = await post<{ commit: string; live?: boolean }>('publish', { message, changes, copyOf, pages, steps });
       clearPublished(changes.map((c) => c.path));
       const site = await loadSite(true);
       for (const p of partial) {
@@ -122,9 +127,13 @@ export function describe(paths: string[], pages: PageInfo[], staged: number): st
     return t.length > 56 ? t.slice(0, 54).trimEnd() + '…' : t;
   });
   let s = '';
+  const drafts = getState().drafts;
+  const fresh = paths.flatMap((p) => drafts[p]?.page?.title ?? []);
+  if (fresh.length) return `Add the page ${fresh.join(', ')}`;
   if (getState().boot?.mode === 'source' && names.length) {
     const where = [...new Set(paths.map((p) => (p === 'index.html' ? 'the whole site' : fileLabel(p))))];
-    s = where.length === 1 ? `Change wording in ${where[0]}` : where.length === 2 ? `Change wording in ${where[0]} and ${where[1]}` : `Change wording in ${where[0]} and ${where.length - 1} more places`;
+    const did = paths.some((p) => drafts[p]?.steps?.length) ? 'Change' : 'Change wording in';
+    s = where.length === 1 ? `${did} ${where[0]}` : where.length === 2 ? `${did} ${where[0]} and ${where[1]}` : `${did} ${where[0]} and ${where.length - 1} more places`;
   } else if (names.length === 1) s = `Edit ${names[0]}`;
   else if (names.length === 2) s = `Edit ${names[0]} and ${names[1]}`;
   else if (names.length > 2) s = `Edit ${names[0]} and ${names.length - 1} more pages`;
