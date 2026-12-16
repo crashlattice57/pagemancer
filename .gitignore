@@ -1,0 +1,7 @@
+node_modules
+dist
+.site-admin-data
+*.log
+.env*
+test/.tmp
+src/server/assets.gen.ts

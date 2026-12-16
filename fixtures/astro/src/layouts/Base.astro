@@ -1,0 +1,24 @@
+---
+import "../style.css";
+const { title, frontmatter } = Astro.props;
+const name = "Three Parks";
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title ?? frontmatter.title} | {name}</title>
+  </head>
+  <body>
+    <header>
+      <a href="/">{name}</a>
+      <nav aria-label="Main navigation">
+        <a href="/parks">The parks</a>
+        <a href="/visit">Plan your visit</a>
+      </nav>
+    </header>
+    <main><slot /></main>
+    <footer>Park facts and visitor information from the National Park Service.</footer>
+  </body>
+</html>

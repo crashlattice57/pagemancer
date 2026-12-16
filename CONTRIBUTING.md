@@ -1,0 +1,32 @@
+# Contributing to Pagemancer
+
+Use Git and Node.js 22.18 or later on the 22 line, or Node.js 24.11 or later. The browser bundle, server integrations and type declarations are built from this checkout.
+
+```sh
+npm ci
+npm run check
+```
+
+Use a fresh copy of a [sample site](fixtures/README.md) when trying edits. From the Pagemancer checkout, run `node dist/cli.mjs doctor /path/to/sample` to see what setup will do. Run `node dist/cli.mjs setup /path/to/sample` and review the files before approving. Keep the sample in its own Git repository so its publish history stays separate.
+
+## Where to make a change
+
+- `src/engine` reads source text, matches it to the page and writes the exact change. Keep the surrounding bytes intact.
+- `src/server` handles requests, account data, history and publishing. A conflict on any file should leave every file untouched.
+- `src/admin` contains the editor. Check narrow screens, keyboard navigation, empty states and loading feedback.
+- `src/adapters` connects hosts. Use the [public interfaces](docs/modules.md) for storage, sign-in, framework and routing changes.
+- `src/cli` handles setup. Keep the read-only check separate from writing files.
+
+Add a focused test under `test` and run it with `node --import tsx --test test/name.test.ts`. Use the sample sites or a small, self-contained example. Leave private code, real accounts, access keys and customer material out of issues, screenshots and test data. Change the source files and run the build to regenerate the embedded assets.
+
+## Before opening a pull request
+
+Every production build starts an isolated editor on a temporary local port, checks the sign-in page, tests a temporary owner login and closes the server. To check a deployed site too, set `PAGEMANCER_VERIFY_URL` to its final origin. Use `PAGEMANCER_VERIFY_PATH` for a custom route. Leave both unset for an offline build.
+
+Run `npm run release:check`. It builds the project, checks types, runs the tests, packs the npm archive and installs it offline in a temporary project. It checks each public import, its declarations, framework detection and repeat installation. The optional live GitHub test needs a disposable private repository and both `SITE_ADMIN_TEST_REPO` and `SITE_ADMIN_TEST_TOKEN`. It creates a temporary branch and removes it afterward. The regular suite covers the GitHub provider offline.
+
+For an editor change, try a page in the affected sample. Edit, inspect the diff, publish, reopen and undo. Include the checks you ran and any limits someone else should know about. For a new framework, include a small sample or route manifest and explain which content can be edited.
+
+## Preparing a release
+
+Check the version in both package files, update the guides and run the release check from a clean checkout. Review `npm pack --dry-run` and the third-party notices inside the archive. Use `npm pack` to produce a local installable file. The compatibility workflow runs tests only. Publishing a repository or a package is a separate step.

@@ -1,0 +1,8 @@
+{
+  "cleanUrls": true,
+  "trailingSlash": false,
+  "rewrites": [
+    { "source": "/pagemancer", "destination": "/api/site-admin" },
+    { "source": "/pagemancer/:path*", "destination": "/api/site-admin?__path=:path*" }
+  ]
+}

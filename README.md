@@ -1,0 +1,130 @@
+# Pagemancer
+
+Edit a website built with code at `/pagemancer` on its own domain.
+
+Open a page, click the words or picture you want to change, review the edit and publish. Pagemancer saves the change to the site's own files in Git. Developers and editors work from the same history.
+
+[Website](https://pagemancer.com) · [Docs](https://pagemancer.com/docs/) · [Try editing a page](https://pagemancer.com), no sign-up needed
+
+![Pagemancer: a client edits a heading and one line changes in index.html](https://pagemancer.com/static/og.png)
+
+## Install it on your site
+
+You need Git and Node.js 22.18+ on the 22 line, or 24.11+. In your site's folder:
+
+```sh
+npm install https://github.com/crashlattice57/pagemancer/releases/download/v0.6.0/pagemancer-0.6.0.tgz
+npx pagemancer doctor .
+npx pagemancer setup .
+```
+
+`doctor` only reads. `setup` shows every file it would add and asks before writing.
+
+To build it yourself, clone this repository, run `npm ci` and `npm run build`, then use `node dist/cli.mjs` in place of `npx pagemancer`.
+
+The [setup wizard](docs/setup.md) checks the framework, hosting files and Git settings. Supply `--url` to check whether the site allows the editor to show its pages. The wizard lists the files it would create before asking to write them. After installation, follow the steps it prints for your host. The examples below use the installed `pagemancer` command.
+
+Once the site is live and the first owner has an account, check the public address from a signed-out session. For a same-origin installation, run `pagemancer verify --url https://www.example.com`. Use the final hostname after redirects. [See what the check covers](docs/setup.md#verify-the-deployment).
+
+## What the owner gets
+
+On a site with [editable components](docs/modules.md#make-a-component-editable), click a form or schedule to change its defaults, choices and labels. Preview the result on the page, try it in Browse mode and publish when ready.
+
+Use **Arrange** on pages with [movable sections](docs/modules.md#let-editors-arrange-sections). The page zooms out so you can drag a section from top to bottom in one move, on the page or in a compact list. The site keeps the original order until you publish.
+
+Plain HTML supports all the tools below. On framework sites, use the [page finder](docs/discovery.md) and [shared content review](docs/shared-content.md) to edit existing pages.
+
+- Click to edit on the live page: text, links, buttons, pictures, picture descriptions.
+- Pages: add a page from a copy of an existing one, hide a page from Google, delete a page, change a page's address. Blog posts and other groups of pages.
+- Upkeep done for you: `sitemap.xml` is kept current on every publish. When a page's address changes, links to it are updated and the old address sends visitors to the new one (a redirect in `vercel.json` or `_redirects`, or a small forwarding page where the host has neither).
+- Sections: move up or down, copy, remove.
+- Images and files: upload, replace, see where each one is used. Large photos are made web sized.
+- Google and sharing: page name, description and the picture shown when the page is shared, with a preview of the search result.
+- Review before publishing: every change listed as before and after, each one can be held back or thrown away.
+- History: every publish with who made it and what changed, and one press to take it back.
+- People: owners and editors, invited by link. Editors can be limited to words and pictures.
+- Ask for a change: a note to the developer for the things the page cannot change by itself.
+- Works on a phone.
+
+## How code and the editor stay in step
+
+The site's files in Git are the only copy of the content.
+
+- A visual edit changes only the characters that were edited. Formatting, comments and everything around them stay byte for byte the same.
+- Every publish is one Git commit under the name of the person who made it.
+- A code change shows up in the editor the next time a page is opened. If someone was in the middle of editing that file, their changes are carried over to the new version. If both changed the same words, the editor shows both and asks which to keep.
+- History lists code changes and visual edits in one timeline.
+
+Notes for coding agents that work on a site with this installed are in [docs/for-coding-agents.md](docs/for-coding-agents.md).
+
+## What it works with
+
+| The site is built with | How editing works | Tried on |
+| --- | --- | --- |
+| Plain HTML files | Full editor: text, pictures, sections, pages | Two real sites and the sample in `fixtures/static-html` |
+| Next.js | Click to edit on the running page. Finds the text in components, data files, JSON, Markdown and MDX | `fixtures/next-app` and a 170 page production site |
+| Vite with React (what Lovable, Bolt and v0 export) | Same | `fixtures/vite-react` |
+| Astro | Same, including front matter and content files | `fixtures/astro` |
+| Vite with Vue | Same, including text passed to a child component and lists written in the page | `fixtures/vite-vue` |
+| SvelteKit | Same | `fixtures/sveltekit` |
+| Nuxt, Remix, Gatsby, Eleventy | Same text finder. Covered by unit tests, not yet by a full site | |
+
+On sites built from components, owners can edit words, links, pictures and page names. The site chooses which sections owners can rearrange. A developer still adds new pages and sections.
+
+Some text cannot be changed by clicking: sentences the code assembles from several values, and content that comes from a database or another service. The editor says so when you click one and offers "Ask for a change".
+
+## Where it runs
+
+| Hosting | What you add | Where changes are saved |
+| --- | --- | --- |
+| Your own server, a VPS or Docker | `pagemancer serve` beside the web server, or the container in `Dockerfile` | The site folder on disk, as Git commits. Can also push to a remote |
+| Vercel, static site | One function file and two lines in `vercel.json`. `pagemancer init` writes both | GitHub |
+| Next.js, on any host | One route file | GitHub, or the folder on disk when the server has one |
+| A site with its own Node server, for example in a container rebuilt from Git | Three lines in the server, using `pagemancer/node` | GitHub |
+| Static hosting without functions | `pagemancer shell` on the site and `pagemancer hub` on a server | GitHub or a Git folder on the hub server |
+| Netlify Functions, Cloudflare Pages | A function using `pagemancer/web` | GitHub |
+| Deno, Bun | `pagemancer/web` (untested) | GitHub |
+
+A hosted Next.js sample saved changes to GitHub, rebuilt after a publish and undid a heading change while preserving a later edit to another page. The static Vercel integration used a local stand-in. Netlify and Cloudflare checks used local runtimes with test storage. The static shell and hub ran on separate local servers.
+
+Step by step for each: [docs/install.md](docs/install.md). Every setting: [docs/settings.md](docs/settings.md).
+
+## Try a standalone preview
+
+```sh
+pagemancer init path/to/site
+pagemancer serve path/to/site --serve-site
+```
+
+Open `http://localhost:4700/pagemancer`, enter the setup code the command printed and make the first account.
+
+For a site with a dev server (Next.js, Vite, Astro):
+
+```sh
+pagemancer init .
+npm run dev
+pagemancer serve . --proxy http://localhost:3000
+```
+
+## Sign-in and safety
+
+- Passwords are stored hashed (scrypt). Sessions use signed cookies or a signed token when the hub is on another address. Invites and password resets are one-time links that stop working after 72 hours.
+- The first account needs a setup code that only the person installing it can see.
+- The admin can write pages, the text it found in source files, and media files. It refuses to write settings files, server code or anything outside the site.
+- Tracking scripts are switched off inside the editor so editing does not count as visits.
+
+## Working on this project
+
+See [Contributing](CONTRIBUTING.md) for the release check and [Extending Pagemancer](docs/modules.md) for the framework, storage, sign-in and host interfaces.
+
+```sh
+npm ci
+npm run check          # build, types and tests
+npm run release:check  # also install and verify the archive
+```
+
+`fixtures/` holds the same small site built several ways for trying changes. `scripts/try-vercel.mjs` runs a static site the way Vercel would, on your machine.
+
+## License
+
+MIT. See [LICENSE](LICENSE). The admin carries the Inter and Geist Mono typefaces inside its stylesheet. Both are under the SIL Open Font License, and the distribution includes their licenses with the other bundled notices in `dist/THIRD_PARTY_NOTICES.txt`.

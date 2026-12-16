@@ -1,0 +1,82 @@
+// Builds the Pagemancer website into out/. Run: npm run build
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { marked } from 'marked';
+const here = import.meta.dirname, out = path.join(here, 'out'), SITE = 'https://pagemancer.com', REPO = 'https://github.com/crashlattice57/pagemancer';
+const read = p => fs.readFileSync(path.join(here, p), 'utf8');
+const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+const mark = read('../src/admin/brand.ts').match(/return `([\s\S]*?)`;/)[1].replaceAll('${id}', 'pm').replaceAll("'", '"');
+const version = JSON.parse(read('../package.json')).version;
+
+const DOCS = [
+  ['setup', 'Setup wizard', 'Check a project, review the plan and install Pagemancer.'],
+  ['install', 'Installing by host', 'Steps for your own server, Docker, Vercel, Next.js, Netlify, Cloudflare Pages and static hosts.'],
+  ['settings', 'Settings', 'Every setting and environment variable, and what happens when you leave it out.'],
+  ['discovery', 'Finding pages', 'How Pagemancer finds the pages on a framework site.'],
+  ['shared-content', 'Shared content', 'What happens when the same words appear on several pages.'],
+  ['modules', 'Extending Pagemancer', 'Add a framework, storage provider, sign-in method or editable component.'],
+  ['for-coding-agents', 'Notes for coding agents', 'What a coding agent should know on a site that uses Pagemancer.'],
+];
+const FAQ = [
+  ['How do I install it?', 'Run the install command in the setup guide from your site’s folder, then run the setup wizard. Version ' + version + ' is out now on GitHub.'],
+  ['Is it free?', 'Yes. The code is under the MIT license, so you can use it, change it and put it on client sites.'],
+  ['Does my content move into a database?', 'No. The words and pictures stay in your site’s own files, and each publish is a Git commit. If you remove Pagemancer, the site and its content stay as they are.'],
+  ['Does the person editing need a GitHub account?', 'No. They sign in at /pagemancer on your site with an email and password. You invite them with a link.'],
+  ['What can’t it edit?', 'Sentences that code assembles from several values, and content that comes from a database or another service. The editor tells you when you click one and offers to send the developer a note.'],
+  ['Does it work on a phone?', 'Yes. The editor has a phone layout for changing words and pictures.'],
+];
+
+fs.rmSync(out, { recursive: true, force: true }); fs.mkdirSync(out, { recursive: true });
+fs.cpSync(path.join(here, 'static'), path.join(out, 'static'), { recursive: true });
+if (fs.existsSync(path.join(here, 'public'))) fs.cpSync(path.join(here, 'public'), out, { recursive: true });
+const asset = (name, text) => { const f = name.replace('.', '.' + crypto.createHash('sha256').update(text).digest('hex').slice(0, 8) + '.'); fs.writeFileSync(path.join(out, 'static', f), text); return '/static/' + f; };
+const css = asset('style.css', read('src/style.css')), js = asset('edit.js', read('src/edit.js'));
+fs.writeFileSync(path.join(out, 'favicon.svg'), mark);
+
+const page = ({ url, title, description, body, cls = '', ld, extra = '' }) => `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(title)}</title><meta name="description" content="${esc(description)}"><link rel="canonical" href="${SITE + url}">
+<meta property="og:type" content="website"><meta property="og:site_name" content="Pagemancer"><meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(description)}"><meta property="og:url" content="${SITE + url}"><meta property="og:image" content="${SITE}/static/og.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#110d3c"><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="preload" href="/static/fonts/grenze-gotisch.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="${css}">
+<script type="application/ld+json">${JSON.stringify(ld).replace(/</g, '\\u003c')}</script></head>
+<body class="${cls}"><a class="skip" href="#main">Skip to the page</a>
+<header class="top"><div class="wrap"><a class="logo" href="/">${mark.replace('<svg ', '<svg aria-hidden="true" ')}Pagemancer</a><nav aria-label="Main"><a href="/#how">How it works</a><a href="/#setup">Setup</a><a class="keep" href="/docs/">Docs</a><a class="keep" href="${REPO}">GitHub</a></nav></div></header>
+<main id="main">${body}</main>
+<footer><div class="wrap foot"><p>Pagemancer is made by <a href="https://mooreiq.ai/">Moore IQ</a>, which builds custom software and automation for businesses. MIT licensed.</p><nav aria-label="Footer"><a href="/docs/">Docs</a><a href="/docs/setup/">Setup</a><a href="/docs/install/">Install</a><a href="/docs/modules/">Extend it</a><a href="${REPO}">GitHub</a></nav></div></footer>
+${extra}</body></html>`;
+const save = (url, html) => { const f = path.join(out, url, 'index.html'); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, html); };
+const maker = { '@type': 'Organization', name: 'Moore IQ', url: 'https://mooreiq.ai/' };
+
+const homeText = 'A free, open source editor for Next.js, Astro, SvelteKit, Vite and HTML sites. Clients change words and pictures on the page, and every publish is a Git commit.';
+save('/', page({ url: '/', title: 'Pagemancer | Let clients edit the site you coded', description: homeText,
+  body: read('src/home.html').replace('<!--FAQ-->', FAQ.map(([q, a]) => `<details><summary>${esc(q)}</summary><p>${esc(a)}</p></details>`).join('\n')),
+  extra: read('src/panel.html') + `<script type="module" src="${js}"></script>`,
+  ld: { '@context': 'https://schema.org', '@graph': [{ '@type': 'WebSite', name: 'Pagemancer', url: SITE + '/' }, { '@type': 'SoftwareApplication', name: 'Pagemancer', applicationCategory: 'DeveloperApplication', operatingSystem: 'Any', softwareVersion: version, downloadUrl: REPO + '/releases', description: homeText, url: SITE + '/', image: SITE + '/static/og.png', license: 'https://opensource.org/license/mit', offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, author: maker }] } }));
+
+const side = cur => `<nav class="side" aria-label="Docs"><a href="/docs/"${cur ? '' : ' aria-current="page"'}>Overview</a>${DOCS.map(([s, t]) => `<a href="/docs/${s}/"${s === cur ? ' aria-current="page"' : ''}>${t}</a>`).join('')}</nav>`;
+const status = `<p class="status">These docs cover version ${version}. <a href="${REPO}">See the code on GitHub</a>.</p>`;
+const slug = s => s.toLowerCase().replace(/<[^>]+>|`/g, '').replace(/&[a-z0-9#]+;/g, '').replace(/[^\w\- ]/g, '').trim().replace(/ /g, '-');
+const known = new Set(DOCS.map(d => d[0]));
+marked.use({ renderer: {
+  heading({ tokens, depth }) { const t = this.parser.parseInline(tokens); return `<h${depth} id="${slug(t)}">${t}</h${depth}>\n`; },
+  table(t) { const c = (x, k) => `<${k}>${this.parser.parseInline(x.tokens)}</${k}>`; return `<div class="table" tabindex="0"><table><thead><tr>${t.header.map(x => c(x, 'th')).join('')}</tr></thead><tbody>${t.rows.map(r => `<tr>${r.map(x => c(x, 'td')).join('')}</tr>`).join('')}</tbody></table></div>`; },
+  link({ href, tokens }) {
+    const text = this.parser.parseInline(tokens), m = href.match(/^([\w-]+)\.md(#.*)?$/);
+    if (m && known.has(m[1])) return `<a href="/docs/${m[1]}/${m[2] || ''}">${text}</a>`;
+    if (/^(https?:|#)/.test(href)) return `<a href="${esc(href)}">${text}</a>`;
+    console.log('plain text instead of a link to', href); return text;
+  },
+} });
+for (const [s, t, d] of DOCS) save(`/docs/${s}/`, page({ url: `/docs/${s}/`, title: `${t} | Pagemancer docs`, description: d, cls: 'docs',
+  body: `<div class="wrap doc-grid">${side(s)}<article class="prose">${status}${marked.parse(read(`../docs/${s}.md`))}</article></div>`,
+  ld: { '@context': 'https://schema.org', '@type': 'TechArticle', headline: t, description: d, url: `${SITE}/docs/${s}/`, author: maker } }));
+save('/docs/', page({ url: '/docs/', title: 'Pagemancer docs | Setup, hosting and settings', description: 'Guides for installing, configuring and extending Pagemancer on a website built with code.', cls: 'docs',
+  body: `<div class="wrap doc-grid">${side('')}<article class="prose"><h1>Docs</h1>${status}<ul class="doc-list">${DOCS.map(([s, t, d]) => `<li><a href="/docs/${s}/">${t}</a><span>${d}</span></li>`).join('')}</ul></article></div>`,
+  ld: { '@context': 'https://schema.org', '@type': 'CollectionPage', name: 'Pagemancer docs', url: SITE + '/docs/' } }));
+fs.writeFileSync(path.join(out, '404.html'), page({ url: '/404.html', title: 'Page not found | Pagemancer', description: 'This page is not here.', cls: 'docs', body: `<div class="wrap prose" style="padding:90px 0 200px"><h1>This page vanished</h1><p>Try the <a href="/">home page</a> or the <a href="/docs/">docs</a>.</p></div>`, ld: {} }).replace('<link rel="canonical" href="' + SITE + '/404.html">', '<meta name="robots" content="noindex">'));
+
+const day = new Date().toISOString().slice(0, 10);
+fs.writeFileSync(path.join(out, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${['/', '/docs/', ...DOCS.map(d => `/docs/${d[0]}/`)].map(u => `<url><loc>${SITE + u}</loc><lastmod>${day}</lastmod></url>`).join('\n')}\n</urlset>\n`);
+fs.writeFileSync(path.join(out, 'robots.txt'), `User-agent: *\nAllow: /\n\nSitemap: ${SITE}/sitemap.xml\n`);
+console.log('built', DOCS.length + 2, 'pages');

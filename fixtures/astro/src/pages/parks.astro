@@ -1,0 +1,12 @@
+---
+import Base from "../layouts/Base.astro";
+import ParkCard from "../components/ParkCard.astro";
+import parks from "../data/parks.json";
+const heading = "Explore the parks";
+---
+<Base title="The parks">
+  <h1>{heading}</h1>
+  <div class="grid">
+    {parks.map(park => <ParkCard {...park} label="Official park guide" />)}
+  </div>
+</Base>

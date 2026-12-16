@@ -1,0 +1,151 @@
+<section class="hero">
+  <div class="sky" aria-hidden="true"><img src="/static/art/sky.webp" alt="" width="1672" height="941"></div>
+  <div class="wrap hero-grid">
+    <div class="hero-copy">
+      <h1 data-e>Let clients edit the site you coded.</h1>
+      <p class="lead" data-e>Pagemancer is a free, open source editor for sites built with Next.js, Astro, SvelteKit, Vite or plain HTML. Clients click the words and change them, with no GitHub account. Every publish is a commit in your repo.</p>
+      <div class="cta">
+        <button class="btn gold" data-edit-toggle type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-5L16 4l4 4L9 19z"/></svg><span>Try it on this page</span></button>
+        <a class="btn line" href="/docs/setup/">See the setup</a>
+      </div>
+      <p class="fine">No sign-up to try it. The code is on <a href="https://github.com/crashlattice57/pagemancer">GitHub</a>.</p>
+    </div>
+    <div class="demo" id="demo" role="img" aria-label="A client rewrites a heading on a park guide website. Publishing it changes one line in index.html.">
+      <img class="hat" src="/static/art/hat.webp" alt="" width="720" height="640">
+      <div class="win" aria-hidden="true">
+        <div class="win-bar"><span>yoursite.com</span><em id="d-state" class="live">Published</em><b id="d-pub">Publish</b></div>
+        <div class="win-page"><small>Three Parks</small><div class="sel"><i>Heading</i><strong id="d-text">Geysers, granite and red rock</strong></div><img src="/static/art/valley.svg" alt="" width="1200" height="600"></div>
+      </div>
+      <div class="git" id="d-git" aria-hidden="true"><p><b>index.html</b><span>1 line changed</span></p><code><del>- &lt;h1&gt;Geysers, granite and sandstone&lt;/h1&gt;</del><ins>+ &lt;h1&gt;Geysers, granite and red rock&lt;/h1&gt;</ins></code></div>
+    </div>
+  </div>
+</section>
+
+<section class="tour" id="how">
+  <div class="wrap">
+    <div class="head"><h2 data-e>Follow one edit from the page to the commit</h2>
+    <p data-e>A heading on a sample park guide, changed and published with Pagemancer.</p></div>
+    <div class="stage">
+      <div class="tabs" role="tablist" aria-label="Steps">
+        <button role="tab" id="t1" aria-controls="p1" aria-selected="true" type="button"><b>Type on the page</b><span>Click the heading and write over it.</span></button>
+        <button role="tab" id="t2" aria-controls="p2" aria-selected="false" tabindex="-1" type="button"><b>Review it</b><span>See the old and new words together.</span></button>
+        <button role="tab" id="t3" aria-controls="p3" aria-selected="false" tabindex="-1" type="button"><b>Publish</b><span>One line changes in one file.</span></button>
+        <button role="tab" id="t4" aria-controls="p4" aria-selected="false" tabindex="-1" type="button"><b>Undo it later</b><span>History keeps every publish.</span></button>
+      </div>
+      <div class="panels">
+        <div role="tabpanel" id="p1" aria-labelledby="t1"><img src="/static/shots/typed.webp" width="1800" height="1125" alt="The Pagemancer editor with a page heading selected and being rewritten" loading="lazy"></div>
+        <div role="tabpanel" id="p2" aria-labelledby="t2" hidden><img src="/static/shots/review.webp" width="1800" height="1125" alt="The review window showing the old heading crossed out above the new one" loading="lazy"></div>
+        <div role="tabpanel" id="p3" aria-labelledby="t3" hidden><pre class="commit" tabindex="0"><code><em>commit d759e54</em>
+Author: Site owner
+
+    Edit the home page
+
+<em>index.html | 2 +-</em>
+
+       &lt;/nav&gt;
+     &lt;/header&gt;
+     &lt;main&gt;
+<del>-      &lt;h1&gt;Geysers, granite and sandstone&lt;/h1&gt;</del>
+<ins>+      &lt;h1&gt;Geysers, granite and red rock&lt;/h1&gt;</ins>
+       &lt;p&gt;A field guide to Yellowstone, Yosemite and Zion&lt;/p&gt;
+       &lt;img src="/images/valley.svg" alt="A river winds …" /&gt;
+       &lt;h2&gt;Where would you start?&lt;/h2&gt;</code></pre></div>
+        <div role="tabpanel" id="p4" aria-labelledby="t4" hidden><img src="/static/shots/history.webp" width="1800" height="1125" alt="The History screen listing edits from the editor and from code, each with an Undo button" loading="lazy"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="plate">
+  <img class="art" data-pic src="/static/art/letter.webp" width="1254" height="1254" alt="A wall of dark blocks with a single glowing block being swapped in by a wand" loading="lazy">
+  <div class="plate-copy">
+    <h2 data-e>It changes the words you changed</h2>
+    <p data-e>Pagemancer finds your sentence in the source and replaces those characters. Formatting, comments and the code around them stay exactly as they were.</p>
+    <p data-e>Your files in Git are the only copy of the content, so developers and editors always work from the same version. If both change the same words, the editor shows the two versions and asks which to keep.</p>
+    <a href="/docs/shared-content/">How shared content is handled</a>
+  </div>
+</section>
+
+<section class="plate flip">
+  <img class="art" data-pic src="/static/art/book.webp" width="1254" height="1254" alt="A giant open book on a hill at night, its pages turning back beside an hourglass" loading="lazy">
+  <div class="plate-copy">
+    <h2 data-e>Take back any publish</h2>
+    <p data-e>Edits from code and edits from the page share one timeline. Open any of them to see what changed, then press Undo to reverse that one and keep the rest.</p>
+    <p data-e>Nothing goes live until someone reviews it and presses Publish. Anything that isn’t ready can be switched off and saved for later.</p>
+  </div>
+</section>
+
+<section class="isles">
+  <img class="art" src="/static/art/islands.webp" width="1672" height="941" alt="A wizard’s hat on a floating island, joined by golden bridges to seven islands with very different buildings" loading="lazy">
+  <div class="wrap isles-copy">
+    <div class="head"><h2 data-e>Add it to the site you already have</h2>
+    <p data-e>Keep your framework, your host and your repository.</p></div>
+    <dl>
+      <div><dt>Frameworks</dt><dd data-e>Plain HTML, Next.js, Vite with React or Vue, Astro and SvelteKit. Sites exported from Lovable and Bolt work as Vite with React.</dd></div>
+      <div><dt>Hosting</dt><dd data-e>Your own server, Docker, Vercel, Netlify or Cloudflare Pages. A static host with no functions can use a small server somewhere else.</dd></div>
+      <div><dt>Where edits go</dt><dd data-e>A GitHub repository, or a Git folder on your own disk.</dd></div>
+    </dl>
+    <a class="btn line" href="/docs/install/">See the install steps</a>
+  </div>
+</section>
+
+<section class="owner">
+  <div class="wrap">
+    <div class="head"><h2 data-e>What a site owner can do without calling a developer</h2></div>
+    <div class="owner-grid">
+      <figure><img src="/static/shots/overview.webp" width="1800" height="1125" alt="The Pagemancer overview with page counts, a live picture of the site and quick actions" loading="lazy"></figure>
+      <ul>
+        <li><b>Words, links and buttons</b><span>Edited in place, on the real page.</span></li>
+        <li><b>Pictures</b><span>Upload or swap one. Large photos are resized for the web.</span></li>
+        <li><b>Google and sharing</b><span>Change the page title, the description and the picture people see in a shared link.</span></li>
+        <li><b>Section order</b><span>Drag sections into place on pages where the developer allows it.</span></li>
+        <li><b>People</b><span>Invite editors by link and limit them to words and pictures.</span></li>
+        <li><b>Ask for a change</b><span>Send the developer a note about anything the editor can’t do.</span></li>
+      </ul>
+    </div>
+    <p class="note" data-e>On plain HTML sites, owners can also add, copy and delete pages. On framework sites, a developer adds new pages.</p>
+  </div>
+</section>
+
+<section class="setup" id="setup">
+  <div class="wrap setup-grid">
+    <div>
+      <h2 data-e>Setup shows you its plan first</h2>
+      <p data-e>Run the doctor command and it reads your project, names the framework and lists every file it would add. It changes nothing until you run setup and say yes.</p>
+      <p data-e>Pagemancer is MIT licensed and the code is on GitHub. The setup guide has the install command.</p>
+      <a class="btn dark" href="/docs/setup/">Read the setup guide</a>
+    </div>
+    <pre class="term" tabindex="0"><code><b>$ pagemancer doctor .</b>
+
+Site      Next.js
+Git       Local repository
+Admin     Next.js route at /pagemancer
+Edits     Local files
+
+<i>Create</i>    site-admin.config.json
+<i>Create</i>    pagemancer-vendor/next.mjs
+<i>Create</i>    pagemancer-vendor/next.d.mts
+<i>Create</i>    pagemancer-vendor/LICENSE
+<i>Create</i>    app/pagemancer/[[...path]]/route.ts
+
+No files changed.</code></pre>
+  </div>
+</section>
+
+<section class="faq">
+  <div class="wrap faq-grid">
+    <h2 data-e>Questions people ask</h2>
+    <div>
+<!--FAQ-->
+    </div>
+  </div>
+</section>
+
+<section class="dawn">
+  <img src="/static/art/dawn.webp" width="1672" height="941" alt="" loading="lazy">
+  <div class="wrap">
+    <h2 data-e>Go on, change this sentence.</h2>
+    <p data-e>Then press Publish and undo it. That’s most of the product.</p>
+    <button class="btn gold" data-edit-toggle type="button"><span>Try it on this page</span></button>
+  </div>
+</section>

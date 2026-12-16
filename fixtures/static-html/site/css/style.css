@@ -1,0 +1,22 @@
+* { box-sizing: border-box }
+body { margin: auto; width: min(1100px, 90%); background: #faf7ed; color: #153d35; font: 1.06rem/1.6 system-ui, sans-serif }
+header, nav { display: flex; align-items: center; flex-wrap: wrap; gap: 1.4rem }
+header { justify-content: space-between; padding: 1.3rem 0; border-bottom: 1px solid #b9c7b9 }
+a { color: #924024; text-underline-offset: .22em }
+nav a, header > a { color: inherit; text-decoration: none; font-weight: 650 }
+header > a { font: bold 1.7rem Georgia, serif }
+nav a:hover, header > a:hover { text-decoration: underline }
+main { padding: clamp(2rem,6vw,5rem) 0 }
+h1, h2 { font: normal clamp(2.8rem,6vw,5.4rem)/1.04 Georgia, serif; letter-spacing: -.04em; margin: 0 0 1.25rem }
+h2 { font-size: 2rem; margin-top: 1.6rem }
+p, li { max-width: 62ch }
+img { display: block; width: 100%; margin: 2rem 0; border-radius: 1rem }
+.grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,285px),1fr)); gap: 1rem; margin-top: 2rem }
+article { background: #f1ebda; border-radius: 1rem; padding: 1.4rem }
+article h2 { margin-top: 0 }
+small { font-weight: 650; color: #844029 }
+button, .button, input { display: inline-block; padding: .7rem 1.3rem; border-radius: 2rem; font: inherit; max-width: 100%; border: 1px solid #153d35 }
+button, .button { cursor: pointer; text-decoration: none; color: white; background: #153d35 }
+button:hover, .button:hover { background: #924024 }
+footer { padding: 1.5rem 0; border-top: 1px solid #b9c7b9; font-size: .92rem }
+@media (max-width: 550px) { header, nav { gap: .8rem } nav { font-size: .95rem } }

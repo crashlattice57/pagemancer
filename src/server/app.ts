@@ -1,0 +1,783 @@
+/**
+ * The whole admin as one function: Request in, Response out. It runs the same way inside a
+ * plain Node server, a serverless function, or a Next.js route.
+ */
+import { Auth, type AuthProvider, passwordProblem, publicUser, sha256, token as newToken, validEmail } from './auth.ts';
+import { classifyPath, isImagePath, isMediaPath, matcher, pageUrl, safeRelative } from './config.ts';
+import { pageMeta, riskScore, svgProblem, type PageMeta } from './pages.ts';
+import { sectionOrder } from '../engine/section-order.ts';
+import { componentValues, type EditableComponent } from '../engine/components.ts';
+import { HttpError } from './errors.ts';
+import { discoverRoutes, type RouteProvider } from './modules.ts';
+import type { Change, ChangeRequest, Env, Role, SiteConfig, StateStore, Storage, User } from './types.ts';
+import { addRedirectLine, addVercelRedirect, forwardPage, updateSitemap, type SitemapOps } from './upkeep.ts';
+
+export interface AppDeps {
+  config: SiteConfig;
+  storage: Storage;
+  state: StateStore;
+  env: Env;
+  auth?: AuthProvider;
+  /** Built admin files: name -> content. */
+  assets: Record<string, { body: string | Uint8Array; type: string }>;
+  /** Build id used to bust browser caches. */
+  version: string;
+  /** Origins (https://example.com) allowed to call the API from a statically hosted admin page. */
+  allowedOrigins?: string[];
+  /** Reads framework source files for live editing. Present only when the site is built from source. */
+  source?: SourceReader;
+  routes?: readonly RouteProvider[];
+  components?: readonly EditableComponent[];
+  fetch?: typeof fetch;
+}
+
+/** Access to the files a framework site is built from (everything in the repository, not only pages). */
+export interface SourceReader {
+  index(): Promise<{ head: string; entries: unknown[]; impact?: import('../engine/impact.ts').ImpactMap }>;
+  read(path: string): Promise<{ content: string; sha: string } | null>;
+  /** Check that a write is allowed, returning a reason when it is not. */
+  canWrite(path: string): boolean;
+  /** The file with some of its pieces of text replaced. Throws 'source changed' when a piece is no longer where it was. */
+  apply(path: string, edits: { start: number; end: number; newText: string; was?: string }[]): Promise<{ base: string; sha: string; content: string } | null>;
+  /** Which pieces of text differ between the saved file and another version of it. null edits: more than wording differs. */
+  diff(path: string, content: string): Promise<{ base: string; sha: string; edits: { start: number; end: number; newText: string }[] | null } | null>;
+  routes(): Promise<{ url: string; file: string }[]>;
+}
+
+const MAX_PAGE_BYTES = 3 * 1024 * 1024;
+const MAX_MEDIA_BYTES = 20 * 1024 * 1024;
+const MAX_BODY_BYTES = 60 * 1024 * 1024;
+
+const TYPES: Record<string, string> = {
+  html: 'text/html; charset=utf-8',
+  css: 'text/css; charset=utf-8',
+  js: 'text/javascript; charset=utf-8',
+  json: 'application/json; charset=utf-8',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  avif: 'image/avif',
+  svg: 'image/svg+xml',
+  ico: 'image/x-icon',
+  pdf: 'application/pdf',
+  mp3: 'audio/mpeg',
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+  wav: 'audio/wav',
+  ogg: 'audio/ogg',
+  woff: 'font/woff',
+  woff2: 'font/woff2',
+};
+
+export function contentType(path: string): string {
+  const ext = path.slice(path.lastIndexOf('.') + 1).toLowerCase();
+  return TYPES[ext] || 'application/octet-stream';
+}
+
+export interface SiteAdmin {
+  fetch(request: Request): Promise<Response>;
+  auth: AuthProvider;
+  config: SiteConfig;
+}
+
+export function createSiteAdmin(deps: AppDeps): SiteAdmin {
+  const { config: cfg, storage, state, env } = deps;
+  const auth: AuthProvider = deps.auth ?? new Auth(state, env.secret);
+  const sessionAge = auth.maxAge ?? Auth.maxAge;
+  /** Each site gets its own cookie name, so two sites on one host (different ports or folders) never sign each other out. */
+  const COOKIE = `sa_${sha256(`${env.secret}:cookie`).slice(0, 10)}`;
+  const base = cfg.basePath;
+  const components = new Map<string, EditableComponent>();
+  const ids = new Set<string>();
+  for (const spec of deps.components ?? []) {
+    if (!/^[a-z][a-z0-9-]*$/.test(spec.id) || ids.has(spec.id) || components.has(spec.file) ||
+        !safeRelative(spec.file) || !spec.file.endsWith('.json') || !deps.source?.canWrite(spec.file)) {
+      throw new Error('Give each component a unique ID and a writable JSON file.');
+    }
+    if (!spec.fields.length || new Set(spec.fields.map(f => f.key)).size !== spec.fields.length ||
+        spec.fields.some(f => !f.key || !f.label || (f.type === 'select' && !f.options?.length))) {
+      throw new Error('Check the field names and choices for ' + spec.label + '.');
+    }
+    const order = spec.fields.find(f => f.type === 'order');
+    if (order) {
+      const ids = order.options?.map(item => item.value) ?? [];
+      if (spec.fields.length !== 1 || order.key !== 'order' || !sectionOrder(ids.join(','), ids)) {
+        throw new Error('A layout needs one order field with distinct section IDs.');
+      }
+    }
+    components.set(spec.file, spec);
+    ids.add(spec.id);
+  }
+  const metaCache = new Map<string, PageMeta>();
+  const isPage = matcher(cfg.pages);
+  const isExcluded = matcher(cfg.exclude);
+  const doFetch = deps.fetch || fetch;
+
+  // ------------------------------------------------------------ helpers
+
+  function json(data: unknown, status = 200, headers: Record<string, string> = {}): Response {
+    return new Response(JSON.stringify(data), {
+      status,
+      headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers },
+    });
+  }
+
+  function isHttps(req: Request): boolean {
+    return (req.headers.get('x-forwarded-proto') || new URL(req.url).protocol.replace(':', '')) === 'https';
+  }
+
+  function cookieHeader(req: Request, value: string, maxAge: number): string {
+    return `${COOKIE}=${value}; Path=${base}; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${isHttps(req) ? '; Secure' : ''}`;
+  }
+
+  function readCookie(req: Request): string | undefined {
+    const bearer = req.headers.get('authorization');
+    if (bearer && bearer.startsWith('Bearer ')) return bearer.slice(7).trim();
+    const raw = req.headers.get('cookie') || '';
+    for (const part of raw.split(';')) {
+      const i = part.indexOf('=');
+      if (i > 0 && part.slice(0, i).trim() === COOKIE) return part.slice(i + 1).trim();
+    }
+    return undefined;
+  }
+
+  function ip(req: Request): string {
+    return (req.headers.get('x-forwarded-for') || '').split(',')[0].trim() || req.headers.get('x-real-ip') || 'local';
+  }
+
+  function crossOrigin(req: Request): string | null {
+    const origin = req.headers.get('origin');
+    if (!origin) return null;
+    const host = req.headers.get('x-forwarded-host') || req.headers.get('host') || new URL(req.url).host;
+    // Same host counts as the site itself, whatever the scheme: a proxy that ends TLS may not say so.
+    try {
+      if (new URL(origin).host === host) return null;
+    } catch {
+      return origin;
+    }
+    return origin;
+  }
+
+  function corsHeaders(req: Request): Record<string, string> {
+    const origin = crossOrigin(req);
+    if (!origin || !(deps.allowedOrigins || []).includes(origin)) return {};
+    return {
+      'access-control-allow-origin': origin,
+      'access-control-allow-headers': 'content-type, authorization, x-site-admin',
+      'access-control-allow-methods': 'GET, POST, PATCH, DELETE, OPTIONS',
+      'access-control-max-age': '600',
+      vary: 'Origin',
+    };
+  }
+
+  async function body<T>(req: Request): Promise<T> {
+    const len = Number(req.headers.get('content-length') || 0);
+    if (len > MAX_BODY_BYTES) throw new HttpError(413, 'That is too much to send at once. Try fewer or smaller files.');
+    const text = await req.text();
+    if (text.length > MAX_BODY_BYTES * 1.4) throw new HttpError(413, 'That is too much to send at once. Try fewer or smaller files.');
+    try {
+      return JSON.parse(text || '{}') as T;
+    } catch {
+      throw new HttpError(400, 'The request could not be read.');
+    }
+  }
+
+  async function need(req: Request, role?: Role): Promise<User> {
+    const u = await auth.verify(readCookie(req));
+    if (!u) throw new HttpError(401, 'Please sign in again.');
+    if (role === 'owner' && u.role !== 'owner') throw new HttpError(403, 'Only an owner can do that.');
+    return u;
+  }
+
+  function can(u: User, what: keyof SiteConfig['editor']): boolean {
+    return u.role === 'owner' || cfg.editor[what];
+  }
+
+  function hook(event: string, data: Record<string, unknown>): void {
+    if (!cfg.webhook) return;
+    doFetch(cfg.webhook, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ event, site: cfg.siteName, at: new Date().toISOString(), ...data }),
+    }).catch(() => undefined);
+  }
+
+  function linkFor(req: Request, t: string): string {
+    const origin = siteOrigin(req);
+    return `${origin}${base}/#/welcome/${t}`;
+  }
+
+  function siteOrigin(req: Request): string {
+    const caller = crossOrigin(req);
+    if (caller && deps.allowedOrigins?.includes(caller)) return caller;
+    return `${isHttps(req) ? 'https' : 'http'}://${req.headers.get('x-forwarded-host') || req.headers.get('host') || new URL(req.url).host}`;
+  }
+
+  async function metaFor(path: string, sha: string): Promise<PageMeta | null> {
+    const hit = metaCache.get(sha);
+    if (hit) return hit;
+    const f = await storage.read(path);
+    if (!f) return null;
+    const m = pageMeta(new TextDecoder().decode(f.bytes));
+    if (metaCache.size > 2000) metaCache.clear();
+    metaCache.set(f.sha, m);
+    return m;
+  }
+
+  function listable(path: string): boolean {
+    return safeRelative(path) && !isExcluded(path);
+  }
+
+  // ------------------------------------------------------------ routes
+
+  async function api(req: Request, path: string, url: URL): Promise<Response> {
+    const m = req.method;
+    const mutating = m !== 'GET' && m !== 'HEAD';
+    if (mutating) {
+      if (req.headers.get('x-site-admin') !== '1') throw new HttpError(400, 'The request is missing its safety header.');
+      const origin = crossOrigin(req);
+      if (origin && !(deps.allowedOrigins || []).includes(origin)) throw new HttpError(403, 'This address is not allowed to use the admin.');
+    }
+
+    // ---- before sign-in
+    if (path === 'boot' && m === 'GET') {
+      const users = await auth.users();
+      const me = await auth.verify(readCookie(req));
+      return json({
+        siteName: cfg.siteName,
+        brand: cfg.brand,
+        needsSetup: users.length === 0,
+        user: me ? publicUser(me) : null,
+        editor: cfg.editor,
+        mode: deps.source ? 'source' : 'html',
+        storage: storage.kind,
+        version: deps.version,
+        liveUrl: cfg.liveUrl,
+        sitemap: cfg.sitemap,
+        cleanUrls: cfg.cleanUrls,
+        mediaDir: cfg.mediaDir,
+        collections: cfg.collections,
+        blockInEditor: cfg.blockInEditor,
+      });
+    }
+    if (path === 'setup' && m === 'POST') {
+      const b = await body<{ code: string; email: string; name: string; password: string }>(req);
+      if ((await auth.users()).length) throw new HttpError(409, 'This site already has an owner. Sign in instead.');
+      if (!env.setupCode || String(b.code || '').trim() !== env.setupCode) throw new HttpError(403, 'That setup code is not right.');
+      if (!validEmail(b.email || '')) throw new HttpError(400, 'Enter a real email address.');
+      const pp = passwordProblem(b.password);
+      if (pp) throw new HttpError(400, pp);
+      const u = await auth.createOwner(b.email.trim(), String(b.name || '').trim().slice(0, 80), b.password);
+      const session = await auth.sessionFor(u);
+      return json({ user: publicUser(u), token: crossOrigin(req) ? session : undefined }, 200, { 'set-cookie': cookieHeader(req, session, sessionAge) });
+    }
+    if (path === 'login' && m === 'POST') {
+      const b = await body<{ email: string; password: string }>(req);
+      const r = await auth.login(String(b.email || '').trim(), String(b.password || ''), ip(req));
+      if (!r.user) throw new HttpError(401, r.error || 'That email and password do not match.');
+      const session = await auth.sessionFor(r.user);
+      return json({ user: publicUser(r.user), token: crossOrigin(req) ? session : undefined }, 200, { 'set-cookie': cookieHeader(req, session, sessionAge) });
+    }
+    if (path === 'logout' && m === 'POST') {
+      const session = readCookie(req);
+      if (session) await auth.logout?.(session);
+      return json({ ok: true }, 200, { 'set-cookie': cookieHeader(req, '', 0) });
+    }
+    if (path === 'link' && m === 'GET') {
+      const u = await auth.linkInfo(url.searchParams.get('token') || '');
+      if (!u) throw new HttpError(404, 'This link has expired or was already used. Ask for a new one.');
+      return json({ email: u.email, name: u.name, isNew: !u.hash });
+    }
+    if (path === 'link' && m === 'POST') {
+      const b = await body<{ token: string; password: string; name?: string }>(req);
+      const pp = passwordProblem(b.password);
+      if (pp) throw new HttpError(400, pp);
+      const u = await auth.useLink(String(b.token || ''), b.password, b.name ? String(b.name).trim().slice(0, 80) : undefined);
+      if (!u) throw new HttpError(404, 'This link has expired or was already used. Ask for a new one.');
+      const session = await auth.sessionFor(u);
+      return json({ user: publicUser(u), token: crossOrigin(req) ? session : undefined }, 200, { 'set-cookie': cookieHeader(req, session, sessionAge) });
+    }
+
+    // ---- signed in
+    const me = await need(req);
+
+    if (path === 'password' && m === 'POST') {
+      const b = await body<{ current: string; next: string }>(req);
+      const pp = passwordProblem(b.next);
+      if (pp) throw new HttpError(400, pp);
+      const err = await auth.changePassword(me.id, String(b.current || ''), b.next);
+      if (err) throw new HttpError(400, err);
+      const fresh = (await auth.byId(me.id))!;
+      const session = await auth.sessionFor(fresh);
+      return json({ ok: true, token: crossOrigin(req) ? session : undefined }, 200, { 'set-cookie': cookieHeader(req, session, sessionAge) });
+    }
+    if (path === 'profile' && m === 'POST') {
+      const b = await body<{ name: string }>(req);
+      await auth.updateUser(me.id, { name: String(b.name || '').trim().slice(0, 80) });
+      return json({ ok: true });
+    }
+
+    // ---- people
+    if (path === 'users' && m === 'GET') {
+      await need(req, 'owner');
+      return json({ users: (await auth.users()).map(publicUser) });
+    }
+    if (path === 'users' && m === 'POST') {
+      await need(req, 'owner');
+      const b = await body<{ email: string; name: string; role: Role }>(req);
+      if (!validEmail(b.email || '')) throw new HttpError(400, 'Enter a real email address.');
+      const role: Role = b.role === 'owner' ? 'owner' : 'editor';
+      try {
+        const r = await auth.invite(b.email.trim(), String(b.name || '').trim().slice(0, 80), role);
+        const link = linkFor(req, r.token);
+        hook('invite', { email: r.user.email, role, link, by: me.email });
+        return json({ user: publicUser(r.user), link });
+      } catch (e) {
+        throw new HttpError(409, (e as Error).message);
+      }
+    }
+    const userMatch = /^users\/([\w-]+)(\/link)?$/.exec(path);
+    if (userMatch) {
+      await need(req, 'owner');
+      const id = userMatch[1];
+      if (userMatch[2] && m === 'POST') {
+        const t = await auth.newLink(id);
+        if (!t) throw new HttpError(404, 'Account not found.');
+        return json({ link: linkFor(req, t) });
+      }
+      if (m === 'PATCH') {
+        const b = await body<{ name?: string; role?: Role }>(req);
+        const err = await auth.updateUser(id, { name: b.name === undefined ? undefined : String(b.name).trim().slice(0, 80), role: b.role === 'owner' ? 'owner' : b.role === 'editor' ? 'editor' : undefined });
+        if (err) throw new HttpError(400, err);
+        return json({ ok: true });
+      }
+      if (m === 'DELETE') {
+        if (id === me.id) throw new HttpError(400, 'You cannot remove your own account.');
+        const err = await auth.removeUser(id);
+        if (err) throw new HttpError(400, err);
+        return json({ ok: true });
+      }
+    }
+
+    // ---- the site
+    if (path === 'site' && m === 'GET') {
+      await storage.sync().catch(() => undefined);
+      const [head, files] = await Promise.all([storage.head(), storage.list()]);
+      const pages: Record<string, unknown>[] = [];
+      const media: Record<string, unknown>[] = [];
+      // A site built from code has no HTML files to edit: its pages are the addresses it serves.
+      const pageFiles = deps.source ? [] : files.filter((f) => /\.html?$/i.test(f.path) && isPage(f.path) && listable(f.path));
+      const metas = await mapLimit(pageFiles, 8, (f) => metaFor(f.path, f.sha).catch(() => null));
+      const forwards: { from: string; to: string }[] = [];
+      pageFiles.forEach((f, i) => {
+        const meta = metas[i];
+        if (!meta) return;
+        // A page that only sends visitors on to a new address is not a page to edit.
+        if (meta.forward && meta.words < 20) forwards.push({ from: pageUrl(cfg, f.path), to: meta.forward });
+        else pages.push({ path: f.path, url: pageUrl(cfg, f.path), sha: f.sha, size: f.size, ...meta });
+      });
+      for (const f of files) {
+        if (isMediaPath(f.path) && listable(f.path)) media.push({ path: f.path, sha: f.sha, size: f.size, image: isImagePath(f.path) });
+      }
+      const routes = deps.source ? await discoverRoutes(deps.source, deps.routes, base) : [];
+      const layouts = [...components.values()].filter(component => component.fields[0].type === 'order');
+      return json({ head, pages, media, routes, forwards, ...(layouts.length ? { layouts } : {}), hasSitemap: files.some((f) => /(^|\/)sitemap\.xml$/.test(f.path)) });
+    }
+    if (path === 'file' && m === 'GET') {
+      const p = url.searchParams.get('path') || '';
+      const ref = url.searchParams.get('ref') || undefined;
+      const wording = !!deps.source && safeRelative(p) && deps.source.canWrite(p);
+      if (classifyPath(cfg, p) !== 'page' && !wording) throw new HttpError(404, 'That page does not exist.');
+      if (ref && !/^[0-9a-f]{7,40}\^?$/.test(ref)) throw new HttpError(400, 'Bad version.');
+      const f = await storage.read(p, ref);
+      if (!f) throw new HttpError(404, 'That page does not exist.');
+      return json({ path: p, sha: f.sha, content: new TextDecoder().decode(f.bytes) });
+    }
+    if (path === 'raw' && m === 'GET') {
+      const p = url.searchParams.get('path') || '';
+      if (classifyPath(cfg, p) !== 'media') throw new HttpError(404, 'File not found.');
+      const f = await storage.read(p);
+      if (!f) throw new HttpError(404, 'File not found.');
+      return new Response(f.bytes as unknown as BodyInit, {
+        headers: {
+          'content-type': contentType(p),
+          'cache-control': 'private, max-age=300',
+          'x-content-type-options': 'nosniff',
+          'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+        },
+      });
+    }
+    if (path === 'publish' && m === 'POST') {
+      const b = await body<{ message: string; changes: Change[]; copyOf?: Record<string, string>; moved?: { from: string; to: string }[] }>(req);
+      return publish(me, b);
+    }
+    if (path === 'history' && m === 'GET') {
+      const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') || 30)));
+      const skip = Math.max(0, Number(url.searchParams.get('skip') || 0));
+      const p = url.searchParams.get('path') || undefined;
+      if (p && !safeRelative(p)) throw new HttpError(400, 'Bad path.');
+      await storage.sync().catch(() => undefined);
+      const commits = await storage.history({ path: p, limit, skip });
+      return json({ commits });
+    }
+    if (path === 'revert' && m === 'POST') {
+      const b = await body<{ id: string }>(req);
+      if (!/^[0-9a-f]{7,40}$/.test(b.id || '')) throw new HttpError(400, 'Bad version.');
+      if (me.role !== 'owner') {
+        // Editors may only undo changes that touched pages and media, never code.
+        const hist = await storage.history({ limit: 100 });
+        const c = hist.find((x) => x.id === b.id || x.id.startsWith(b.id));
+        if (!c || !c.files.length || c.files.some((f) => !classifyPath(cfg, f.path))) throw new HttpError(403, 'Only an owner can undo that change.');
+      }
+      const r = await storage.revert(b.id, { name: me.name || me.email, email: me.email });
+      if (r.conflict) throw new HttpError(409, 'Later changes build on this one, so it cannot be undone on its own. Open the page and change it back by hand.');
+      metaCache.clear();
+      hook('undo', { by: me.email, commit: r.commit });
+      return json({ commit: r.commit });
+    }
+    if (path === 'live' && m === 'GET') {
+      const p = url.searchParams.get('path') || '';
+      if (classifyPath(cfg, p) !== 'page') throw new HttpError(404, 'That page does not exist.');
+      return json(await liveCheck(req, p));
+    }
+
+    // ---- change requests
+    if (path === 'requests' && m === 'GET') {
+      return json({ requests: (await state.get<ChangeRequest[]>('requests')) || [] });
+    }
+    if (path === 'requests' && m === 'POST') {
+      const b = await body<{ page: string; text: string }>(req);
+      const text = String(b.text || '').trim().slice(0, 4000);
+      if (!text) throw new HttpError(400, 'Describe the change you need.');
+      const r: ChangeRequest = { id: newToken(8), from: me.email, page: String(b.page || '').slice(0, 300), text, createdAt: new Date().toISOString(), status: 'open' };
+      await state.update<ChangeRequest[]>('requests', (cur) => [r, ...(cur || [])].slice(0, 500));
+      hook('change-request', { from: me.email, page: r.page, text: r.text });
+      return json({ request: r });
+    }
+    const reqMatch = /^requests\/([\w-]+)$/.exec(path);
+    if (reqMatch && m === 'PATCH') {
+      await need(req, 'owner');
+      const b = await body<{ status: 'open' | 'done' }>(req);
+      await state.update<ChangeRequest[]>('requests', (cur) => {
+        const r = (cur || []).find((x) => x.id === reqMatch[1]);
+        if (!r) return undefined;
+        r.status = b.status === 'done' ? 'done' : 'open';
+        return cur!;
+      });
+      return json({ ok: true });
+    }
+
+    // ---- framework source (live editing)
+    if (deps.source) {
+      if (path === 'source/index' && m === 'GET') {
+        await storage.sync().catch(() => undefined);
+        const index = await deps.source.index();
+        if (url.searchParams.get('scope') === '1') return json({ head: index.head, impact: index.impact });
+        return json(components.size ? { ...index, components: [...components.values()] } : index);
+      }
+      if (path === 'source/routes' && m === 'GET') {
+        return json({ routes: await discoverRoutes(deps.source, deps.routes, base) });
+      }
+      if (path === 'source/apply' && m === 'POST') {
+        const b = await body<{ path: string; edits: { start: number; end: number; newText: string; was?: string }[] }>(req);
+        const p = String(b.path || '');
+        if (!safeRelative(p) || !deps.source.canWrite(p)) throw new HttpError(404, 'File not found.');
+        const edits = (Array.isArray(b.edits) ? b.edits : []).map((e) => ({ start: Number(e.start), end: Number(e.end), newText: String(e.newText ?? ''), was: typeof e.was === 'string' ? e.was : undefined }));
+        if (edits.some((e) => !Number.isInteger(e.start) || !Number.isInteger(e.end) || e.newText.length > 20000)) throw new HttpError(400, 'That change could not be read.');
+        try {
+          const r = await deps.source.apply(p, edits);
+          if (!r) throw new HttpError(404, 'File not found.');
+          return json(r);
+        } catch (e) {
+          if (e instanceof HttpError) throw e;
+          throw new HttpError(409, 'The site\'s code changed in that spot a moment ago. The page will reload so you can try again.', { stale: true });
+        }
+      }
+      if (path === 'source/diff' && m === 'POST') {
+        const b = await body<{ path: string; content: string }>(req);
+        const p = String(b.path || '');
+        if (!safeRelative(p) || !deps.source.canWrite(p)) throw new HttpError(404, 'File not found.');
+        const r = await deps.source.diff(p, String(b.content ?? ''));
+        if (!r) throw new HttpError(404, 'File not found.');
+        return json(r);
+      }
+      if (path === 'source/file' && m === 'GET') {
+        const p = url.searchParams.get('path') || '';
+        if (!safeRelative(p) || !deps.source.canWrite(p)) throw new HttpError(404, 'File not found.');
+        const f = await deps.source.read(p);
+        if (!f) throw new HttpError(404, 'File not found.');
+        return json({ path: p, ...f });
+      }
+    }
+
+    throw new HttpError(404, 'Not found.');
+  }
+
+  async function publish(me: User, b: { message: string; changes: Change[]; copyOf?: Record<string, string>; moved?: { from: string; to: string }[] }): Promise<Response> {
+    const changes = Array.isArray(b.changes) ? b.changes : [];
+    if (!changes.length) throw new HttpError(400, 'There is nothing to publish.');
+    if (changes.length > 400) throw new HttpError(400, 'That is too many files for one publish.');
+    const seen = new Set<string>();
+    const clean: Change[] = [];
+    for (const c of changes) {
+      const p = String(c.path || '');
+      if (seen.has(p)) throw new HttpError(400, 'The same file is listed twice.');
+      seen.add(p);
+      const sourceWrite = !!deps.source && deps.source.canWrite(p) && safeRelative(p) && !/\.html?$/i.test(p) && !isMediaPath(p);
+      const kind = sourceWrite ? 'source' : classifyPath(cfg, p);
+      if (!kind) throw new HttpError(403, `"${p}" cannot be changed from the admin.`);
+      const base = c.baseSha === undefined ? undefined : c.baseSha === null ? null : String(c.baseSha);
+      if (c.delete) {
+        if (kind === 'page' && me.role !== 'owner') throw new HttpError(403, 'Only an owner can delete a page.');
+        if (kind === 'source') throw new HttpError(403, 'Code files cannot be deleted from the admin.');
+        if (kind === 'media' && !can(me, 'media')) throw new HttpError(403, 'You do not have permission to manage files.');
+        clean.push({ path: p, delete: true, baseSha: base });
+        continue;
+      }
+      if (kind === 'page' || kind === 'source') {
+        if (typeof c.content !== 'string') throw new HttpError(400, 'A page change is missing its content.');
+        if (c.content.length > MAX_PAGE_BYTES) throw new HttpError(413, `"${p}" is too large.`);
+        const component = components.get(p);
+        if (component?.fields[0].type === 'order' && !can(me, 'structure')) {
+          throw new HttpError(403, 'You do not have permission to move sections.');
+        }
+        if (component && !componentValues(component, c.content)) {
+          throw new HttpError(400, 'Check the fields in ' + component.label + ' before publishing.');
+        }
+        const existing = await storage.read(p);
+        if (!existing && kind === 'source') throw new HttpError(403, 'New code files cannot be created from the admin.');
+        if (!existing && !can(me, 'pages')) throw new HttpError(403, 'You do not have permission to add pages.');
+        if (kind === 'page' && me.role !== 'owner') {
+          let before = existing ? new TextDecoder().decode(existing.bytes) : '';
+          if (!existing) {
+            const from = b.copyOf && b.copyOf[p];
+            const src = from && classifyPath(cfg, from) === 'page' ? await storage.read(from) : null;
+            if (!src) throw new HttpError(403, 'A new page has to start as a copy of an existing page.');
+            before = new TextDecoder().decode(src.bytes);
+          }
+          if (riskScore(c.content) > riskScore(before)) {
+            throw new HttpError(403, `The change to "${p}" adds a script, an embed or a form. Only an owner can publish that.`);
+          }
+        }
+        if (kind === 'source' && me.role !== 'owner') {
+          const before = new TextDecoder().decode(existing!.bytes);
+          if (codeShape(c.content) !== codeShape(before)) throw new HttpError(403, `The change to "${p}" touches more than wording. Only an owner can publish that.`);
+        }
+        clean.push({ path: p, content: c.content, baseSha: base });
+      } else {
+        if (!can(me, 'media')) throw new HttpError(403, 'You do not have permission to upload files.');
+        if (typeof c.base64 !== 'string') throw new HttpError(400, 'An upload is missing its content.');
+        if (c.base64.length * 0.75 > MAX_MEDIA_BYTES) throw new HttpError(413, `"${p}" is larger than 20 MB.`);
+        if (/\.svg$/i.test(p)) {
+          const problem = svgProblem(Buffer.from(c.base64, 'base64').toString('utf8'));
+          if (problem) throw new HttpError(400, `${problem} It was not uploaded.`);
+        }
+        clean.push({ path: p, base64: c.base64, baseSha: base });
+      }
+    }
+    const also = deps.source ? [] : await upkeep(me, clean, Array.isArray(b.moved) ? b.moved : []);
+    const message = String(b.message || '').trim().slice(0, 300) || 'Update the site';
+    const r = await storage.commit({ message, author: { name: me.name || me.email, email: me.email }, changes: clean });
+    if (r.conflicts && r.conflicts.length) {
+      const out = [];
+      for (const c of r.conflicts) {
+        const f = await storage.read(c.path);
+        const text = f && !isMediaPath(c.path) ? new TextDecoder().decode(f.bytes) : null;
+        out.push({ path: c.path, sha: f ? f.sha : null, content: text });
+      }
+      return json({ error: 'Someone else changed these files while you were editing.', conflicts: out }, 409);
+    }
+    hook('publish', { by: me.email, message, files: clean.map((c) => c.path), commit: r.commit });
+    metaCache.clear();
+    return json({ commit: r.commit, also, live: r.live });
+  }
+
+  /**
+   * The chores that belong to a publish on a site of plain pages. Adds its own file changes to the list:
+   * a redirect when a page moved, and sitemap.xml kept true to the pages that exist.
+   */
+  async function upkeep(me: User, clean: Change[], moved: { from: string; to: string }[]): Promise<string[]> {
+    const also: string[] = [];
+    const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
+    const forwards = new Set<string>();
+    if (moved.length) {
+      if (me.role !== 'owner') throw new HttpError(403, 'Only an owner can change the address of a page.');
+      if (moved.length > 50) throw new HttpError(400, 'That is too many pages to move at once.');
+      const vercel = await storage.read('vercel.json');
+      const lines = await storage.read('_redirects');
+      const netlify = lines ? null : await storage.read('netlify.toml');
+      let vercelText = vercel ? text(vercel.bytes) : null;
+      let linesText = lines ? text(lines.bytes) : netlify ? '' : null;
+      for (const mv of moved) {
+        const from = String(mv.from || '');
+        const to = String(mv.to || '');
+        const gone = clean.find((c) => c.path === from && c.delete);
+        const made = clean.find((c) => c.path === to && typeof c.content === 'string');
+        if (classifyPath(cfg, from) !== 'page' || classifyPath(cfg, to) !== 'page' || !gone || !made) throw new HttpError(400, 'That page move is not complete. Try again.');
+        const [a, z] = [pageUrl(cfg, from), pageUrl(cfg, to)];
+        const next = vercelText !== null ? addVercelRedirect(vercelText, a, z) : null;
+        if (next !== null) vercelText = next;
+        else if (linesText !== null) linesText = addRedirectLine(linesText, a, z);
+        else {
+          // No redirect file on this host: the old address keeps a tiny page that sends visitors on.
+          const title = (/<title[^>]*>([^<]*)<\/title>/i.exec(made.content || '') || [])[1] || 'This page has moved';
+          delete gone.delete;
+          gone.content = forwardPage(z, title.trim());
+          forwards.add(from);
+        }
+      }
+      if (vercel && vercelText !== null && vercelText !== text(vercel.bytes)) {
+        clean.push({ path: 'vercel.json', content: vercelText });
+        also.push('vercel.json');
+      }
+      if (linesText !== null && linesText !== (lines ? text(lines.bytes) : '')) {
+        clean.push({ path: '_redirects', content: linesText });
+        also.push('_redirects');
+      }
+    }
+    const map = await storage.read('sitemap.xml');
+    if (map) {
+      const ops: SitemapOps = { add: [], remove: [], touch: [] };
+      for (const c of clean) {
+        if (classifyPath(cfg, c.path) !== 'page') continue;
+        const address = pageUrl(cfg, c.path);
+        if (c.delete || forwards.has(c.path)) {
+          ops.remove.push(address);
+          continue;
+        }
+        if (typeof c.content !== 'string') continue;
+        const hidden = pageMeta(c.content).noindex;
+        const before = await storage.read(c.path);
+        const wasHidden = before ? pageMeta(text(before.bytes)).noindex : true;
+        if (hidden && !wasHidden) ops.remove.push(address);
+        else if (!hidden && wasHidden) ops.add.push(address);
+        else if (!hidden) ops.touch.push(address);
+      }
+      const was = text(map.bytes);
+      const now = updateSitemap(was, ops, cfg.liveUrl, new Date().toISOString().slice(0, 10));
+      if (now !== was) {
+        clean.push({ path: 'sitemap.xml', content: now });
+        also.push('sitemap.xml');
+      }
+    }
+    return also;
+  }
+
+  /** Is the published version of a page what visitors get right now? */
+  async function liveCheck(req: Request, p: string): Promise<{ live: boolean; url: string }> {
+    const origin = cfg.liveUrl || siteOrigin(req);
+    const address = origin + pageUrl(cfg, p);
+    const f = await storage.read(p);
+    if (!f) return { live: false, url: address };
+    try {
+      const res = await doFetch(`${address}${address.includes('?') ? '&' : '?'}sa=${Date.now()}`, { headers: { 'cache-control': 'no-cache', 'user-agent': 'site-admin live check' }, redirect: 'follow' });
+      const text = await res.text();
+      const want = new TextDecoder().decode(f.bytes);
+      return { live: res.ok && squash(text) === squash(want), url: address };
+    } catch {
+      return { live: false, url: address };
+    }
+  }
+
+  // ------------------------------------------------------------ entry
+
+  async function handle(req: Request): Promise<Response> {
+    const url = new URL(req.url);
+    let path = url.pathname;
+    if (path !== base && !path.startsWith(base + '/')) return new Response('Not found', { status: 404 });
+    path = path.slice(base.length).replace(/^\/+/, '');
+
+    if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: corsHeaders(req) });
+
+    if (path.startsWith('api/')) {
+      try {
+        const res = await api(req, path.slice(4).replace(/\/+$/, ''), url);
+        for (const [k, v] of Object.entries(corsHeaders(req))) res.headers.set(k, v);
+        return res;
+      } catch (e) {
+        const status = e instanceof HttpError ? e.status : 500;
+        const message = e instanceof HttpError ? e.message : 'Something went wrong on our side. Try again in a moment.';
+        if (!(e instanceof HttpError)) console.error('[site-admin]', e);
+        return json({ error: message, ...(e instanceof HttpError ? e.extra : {}) }, status, corsHeaders(req));
+      }
+    }
+    if (path.startsWith('assets/')) {
+      const a = deps.assets[path.slice(7)];
+      if (!a) return new Response('Not found', { status: 404 });
+      return new Response(a.body as BodyInit, {
+        headers: { 'content-type': a.type, 'cache-control': url.searchParams.has('v') ? 'public, max-age=31536000, immutable' : 'no-cache', ...corsHeaders(req) },
+      });
+    }
+    if (req.method !== 'GET' && req.method !== 'HEAD') return new Response('Method not allowed', { status: 405 });
+    return new Response(shellHtml(cfg, deps.version), {
+      headers: {
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'no-store',
+        'x-robots-tag': 'noindex, nofollow',
+        'x-frame-options': 'SAMEORIGIN',
+        'referrer-policy': 'same-origin',
+      },
+    });
+  }
+
+  return { fetch: handle, auth, config: cfg };
+}
+
+export function shellHtml(cfg: SiteConfig, version: string, api = cfg.basePath + '/api'): string {
+  const base = cfg.basePath;
+  const accent = cfg.brand.accent ? ` data-accent="${cfg.brand.accent}"` : '';
+  // Ask who is signed in while the code is still downloading. An API on another server needs a token from the app first.
+  const early = /^\/(?!\/)/.test(api) ? '\n<script>if(!window.__SA_FRAME__){window.__SA_BOOT__=fetch(__SA__.api+"/boot",{credentials:"same-origin"});__SA_BOOT__.catch(function(){})}</script>' : '';
+  return `<!doctype html>
+<html lang="en"${accent}>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>Pagemancer</title>
+<script>if(location.search==="?frame=1"){window.__SA_FRAME__=1;document.documentElement.innerHTML="";addEventListener("message",function h(e){if(e.source!==parent||e.origin!==location.origin||!e.data||e.data.sa!=="render")return;removeEventListener("message",h);try{history.replaceState(null,"",e.data.url)}catch(_){}document.open();document.write(e.data.html);document.close()});parent.postMessage({sa:"frame-ready"},location.origin)}</script>
+<script>window.__SA__=${JSON.stringify({ base, api, v: version })};</script>${early}
+<link rel="modulepreload" href="${base}/assets/app.js?v=${version}">
+<link rel="stylesheet" href="${base}/assets/app.css?v=${version}">
+</head>
+<body>
+<div id="app"></div>
+<script>if(!window.__SA_FRAME__){var s=document.createElement("script");s.type="module";s.src=${JSON.stringify(`${base}/assets/app.js?v=${version}`)};document.body.appendChild(s)}</script>
+</body>
+</html>`;
+}
+
+// -------------------------------------------------------------------- utils
+
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, async () => {
+      for (;;) {
+        const i = next++;
+        if (i >= items.length) return;
+        out[i] = await fn(items[i]);
+      }
+    }),
+  );
+  return out;
+}
+
+/** Compare two copies of a page while ignoring whitespace a host may add or strip. */
+function squash(s: string): string {
+  return s.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * A code file with every string and every piece of text between tags blanked out. Two versions
+ * with the same shape differ only in wording, which is all an editor is allowed to change.
+ */
+export function codeShape(code: string): string {
+  return code
+    .replace(/(["'`])(?:\\.|(?!\1)[^\\])*\1/gs, '$1$1')
+    .replace(/>[^<>{}]*</g, '><')
+    .replace(/\s+/g, ' ');
+}

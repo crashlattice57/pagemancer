@@ -1,0 +1,99 @@
+/** Reads the code a framework site is built from and keeps an index of its wording. */
+import { buildIndex, indexFile, isIndexable } from '../engine/live-index.ts';
+import { buildImpact, type ImpactMap } from '../engine/impact.ts';
+import { safeRelative } from './config.ts';
+import type { SourceEntry } from '../engine/live-types.ts';
+import { writeEntries } from '../engine/live-write.ts';
+import { routesFromFiles } from '../engine/routes.ts';
+import type { SourceReader } from './app.ts';
+import type { Storage } from './types.ts';
+
+export function createSourceReader(storage: Storage, dirs?: string[]): SourceReader {
+  let cached: { key: string; entries: SourceEntry[]; impact: ImpactMap } | null = null;
+  const inDirs = (p: string) => {
+    // The static admin can live next to the site's own source files.
+    if (!safeRelative(p) || /^(?:(?:public|static|(?:src\/)?app)\/)?(?:site-admin|pagemancer|pagemancer-vendor)\//.test(p)) return false;
+    if (/^(?:(?:src\/)?(?:app|pages)\/api\/|site-admin\.config\.json$)/.test(p)) return false;
+    return !dirs || !dirs.length || dirs.some((d) => p === d || p.startsWith(d.replace(/\/+$/, '') + '/'));
+  };
+
+  return {
+    async index() {
+      const [head, files] = await Promise.all([storage.head(), storage.list()]);
+      const wanted = files.filter((f) => isIndexable(f.path) && inDirs(f.path) && f.size < 1_500_000);
+      const key = JSON.stringify([head, ...wanted.map(f => [f.path, f.sha])]);
+      if (cached && cached.key === key) return { head, entries: cached.entries, impact: cached.impact };
+      await storage.warm?.(wanted.map((f) => f.path)).catch(() => undefined);
+      const out: { path: string; content: string }[] = [];
+      let next = 0;
+      await Promise.all(
+        Array.from({ length: 8 }, async () => {
+          for (;;) {
+            const i = next++;
+            if (i >= wanted.length) return;
+            const f = await storage.read(wanted[i].path);
+            if (f) out.push({ path: wanted[i].path, content: new TextDecoder().decode(f.bytes) });
+          }
+        }),
+      );
+      out.sort((a, b) => a.path.localeCompare(b.path));
+      const imports = new Map<string, string[]>();
+      const entries = buildIndex(out, imports);
+      const impact = buildImpact(out, imports);
+      cached = { key, entries, impact };
+      return { head, entries, impact };
+    },
+    async read(path) {
+      const f = await storage.read(path);
+      return f ? { content: new TextDecoder().decode(f.bytes), sha: f.sha } : null;
+    },
+    canWrite(path) {
+      return isIndexable(path) && inDirs(path);
+    },
+    async apply(path, edits) {
+      const f = await storage.read(path);
+      if (!f) return null;
+      const base = new TextDecoder().decode(f.bytes);
+      const byStart = new Map(indexFile({ path, content: base }).map((e) => [e.start, e]));
+      const list = edits.map((e) => {
+        const entry = byStart.get(e.start);
+        if (!entry || entry.end !== e.end || (e.was !== undefined && entry.text !== e.was)) throw new Error('source changed');
+        return { entry, newText: e.newText };
+      });
+      return { base, sha: f.sha, content: writeEntries(base, list) };
+    },
+    async diff(path, content) {
+      const f = await storage.read(path);
+      if (!f) return null;
+      const base = new TextDecoder().decode(f.bytes);
+      const a = indexFile({ path, content: base });
+      const b = indexFile({ path, content });
+      // Wording changes keep the same pieces in the same order. Anything else cannot be paired up.
+      if (a.length !== b.length || a.some((e, i) => e.kind !== b[i].kind || e.attr !== b[i].attr)) return { base, sha: f.sha, edits: null };
+      const edits = a.flatMap((e, i) => (e.text === b[i].text ? [] : [{ start: e.start, end: e.end, newText: b[i].text }]));
+      return { base, sha: f.sha, edits };
+    },
+    async routes() {
+      const files = await storage.list();
+      const out = routesFromFiles(files.map((f) => f.path));
+      // Sites that decide their pages in code (React Router and the like) still link to them: follow those links.
+      const seen = new Set(out.map((r) => r.url));
+      try {
+        const { entries } = await this.index();
+        for (const e of entries as SourceEntry[]) {
+          if (e.attr !== 'to' && e.attr !== 'href' && e.attr !== 'path') continue;
+          if (!/^\/[A-Za-z0-9\-_/]*$/.test(e.text) || e.text.length > 80) continue;
+          const url = e.text.replace(/\/+$/, '') || '/';
+          if (seen.has(url) || /^\/(api|pagemancer|site-admin|_next|assets)(\/|$)/.test(url)) continue;
+          seen.add(url);
+          out.push({ url, file: '' });
+        }
+      } catch {
+        /* the pages found from the files are enough */
+      }
+      // Sign-in screens and back-office pages of the site itself are not pages visitors read.
+      const pages = out.filter((r) => !/^\/(admin|api|pagemancer|site-admin|dashboard|login|logout|auth|account)(\/|$)/.test(r.url));
+      return pages.sort((a, b) => (a.url === '/' ? -1 : b.url === '/' ? 1 : a.url.localeCompare(b.url)));
+    },
+  };
+}

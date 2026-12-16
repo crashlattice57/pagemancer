@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "rewriteRelativeImportExtensions": true,
+    "rootDir": "src",
+    "outDir": "dist/types"
+  },
+  "include": ["src/index.ts", "src/local.ts", "src/source.ts", "src/github.ts", "src/setup.ts", "src/adapters/vercel.ts", "src/adapters/next.ts", "src/adapters/web.ts", "src/adapters/hub.ts"]
+}

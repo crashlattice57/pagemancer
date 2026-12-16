@@ -1,0 +1,60 @@
+// Exercise the archive an npm user will receive. No publishing or registry access.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+const scratch = mkdtempSync(join(tmpdir(), 'pagemancer-archive-'));
+const root = process.cwd();
+const npm = (args, cwd = root) => execFileSync(process.execPath, [process.env.npm_execpath, ...args], { cwd, encoding: 'utf8' });
+try {
+  const [pkg] = JSON.parse(npm(['pack', '--offline', '--ignore-scripts', '--json', '--pack-destination', scratch]));
+  const files = new Set(pkg.files.map(f => f.path));
+  for (const path of ['LICENSE', 'README.md', 'CONTRIBUTING.md', 'dist/THIRD_PARTY_NOTICES.txt',
+    'docs/modules.md', 'docs/setup.md', 'docs/shared-content.md', 'docs/discovery.md']) {
+    assert(files.has(path), 'Missing from the archive: ' + path);
+  }
+  for (const file of files) {
+    assert(/^(?:dist\/|docs\/|LICENSE$|package.json$|README.md$|CONTRIBUTING.md$)/.test(file), file);
+    assert(!/(?:^|\/)\.|\.(?:map|log|tgz)$|node_modules/.test(file), file);
+  }
+  writeFileSync(join(scratch, 'package.json'), '{"name":"pagemancer-package-check","private":true,"type":"module"}');
+  npm(['install', '--offline', '--ignore-scripts', '--no-fund', '--no-audit', './' + pkg.filename], scratch);
+  const installed = join(scratch, 'node_modules/pagemancer');
+  const manifest = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8'));
+  const imports = [];
+  for (const [name, entry] of Object.entries(manifest.exports)) {
+    assert(existsSync(join(installed, entry.default)) && existsSync(join(installed, entry.types)), name);
+    imports.push('import * as mod' + imports.length + ' from ' + JSON.stringify('pagemancer' + name.slice(1)) + ';');
+  }
+  const consumer = imports.join('\n') + '\n' + imports.map((_, i) =>
+    'if (!Object.keys(mod' + i + ').length) throw Error("Empty export");').join('\n');
+  writeFileSync(join(scratch, 'consumer.mts'), consumer);
+  execFileSync(process.execPath, ['--input-type=module', '-e', consumer], { cwd: scratch, stdio: 'inherit' });
+  execFileSync(process.execPath, [resolve('node_modules/typescript/bin/tsc'), '--noEmit', '--strict',
+    '--module', 'nodenext', '--target', 'es2022', '--types', 'node', '--typeRoots', resolve('node_modules/@types'),
+    'consumer.mts'], { cwd: scratch, stdio: 'inherit' });
+  const cli = join(scratch, 'node_modules/.bin/pagemancer');
+  const inspect = (folder, command, ...flags) => JSON.parse(execFileSync(cli, [command, folder, '--json', ...flags],
+    { cwd: scratch, encoding: 'utf8' }));
+  for (const [site, framework] of Object.entries({ 'static-html': 'html', 'next-app': 'next', astro: 'astro',
+    'vite-react': 'vite', 'vite-vue': 'vite', sveltekit: 'sveltekit' })) {
+    const check = inspect(join(root, 'fixtures', site), 'doctor');
+    assert.equal(check.framework, framework);
+    assert.deepEqual(check.created, []);
+    assert.deepEqual(check.blockers, []);
+  }
+  const folder = join(scratch, 'parks');
+  // Keep the samples and checkout unchanged throughout the install test.
+  const { cpSync } = await import('node:fs');
+  cpSync(join(root, 'fixtures/static-html/site'), folder, { recursive: true });
+  assert(inspect(folder, 'setup', '--yes').created.includes('site-admin.config.json'));
+  const repeat = inspect(folder, 'setup', '--yes');
+  assert.deepEqual(repeat.created, []);
+  assert.equal(repeat.basePath, '/pagemancer');
+  assert(repeat.nextSteps.some(step => step.includes('pagemancer verify --url')));
+  console.log(`Verified ${pkg.filename} • ${files.size} files • ${imports.length} entry points and types • 6 sample sites • repeat install`);
+} finally {
+  rmSync(scratch, { recursive: true, force: true });
+}

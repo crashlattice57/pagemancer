@@ -1,0 +1,21 @@
+---
+interface Props {
+  name: string;
+  state: string;
+  area: string;
+  established: number;
+  summary: string;
+  url: string;
+  label: string;
+}
+const { name, state, area, established, summary, url, label } = Astro.props;
+const history = `${name} became a national park in ${established}.`;
+---
+<article>
+  <h2>{name}</h2>
+  <small>{state}</small>
+  <p>{summary}</p>
+  <p>{history}</p>
+  <p>{area}</p>
+  <a href={url}>{label}</a>
+</article>

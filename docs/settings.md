@@ -1,0 +1,49 @@
+# Settings
+
+Settings live in `site-admin.config.json` at the top of the project. On a static Vercel site they live inside `api/site-admin.mjs` instead, as the object passed to `vercel(...)`. A hub reads one JSON file per site from its settings folder. Put the site settings alongside `origins` in that file.
+
+| Setting | What it does | If left out |
+| --- | --- | --- |
+| `siteName` | The name shown in the admin | `Website` |
+| `root` | The folder that holds the pages, for HTML sites | The project folder |
+| `kind` | `"source"` for a site built from components (Next.js, Vite, Astro and so on) | An HTML site |
+| `sourceDirs` | Folders to read text from on a `"source"` site, for example `["app", "components", "content"]` | The usual folders for the framework |
+| `pages` | Which files count as pages | `["**/*.html"]` |
+| `exclude` | Files that are not pages, such as a shared footer kept in its own file | Nothing |
+| `collections` | Groups of pages that grow, such as blog posts: `[{ "name": "Blog posts", "dir": "post" }]` | None |
+| `mediaDir` | Where uploads go | `images` |
+| `mediaExtraDirs` | Other folders to show under Images and files | None |
+| `cleanUrls` | Pages are served without `.html` | `true` |
+| `liveUrl` | The public address of the site, used for links and previews | The address the admin is opened on |
+| `sitemap` | [Discover additional page addresses](discovery.md) from a sitemap on the site. Set a path or use `false` to turn it off | `/sitemap.xml` on source sites |
+| `basePath` | Setup writes `/pagemancer` here for new installs | `/site-admin` for older settings |
+| `storage` | Where changes are saved. `{ "type": "local" }` for a folder on disk, with optional `remote` and `branch` to push. `{ "type": "github", "repo": "owner/name", "branch": "main" }` for hosts without a disk | `local` |
+| `state` | Where sign-ins are kept. `{ "type": "file" }` on disk, `{ "type": "branch" }` on a branch of the GitHub repository | `branch` with GitHub storage, otherwise `file` |
+| `editor` | What people with the editor role may do: `structure` (sections), `pages`, `seo`, `media`. Owners can always do everything | All allowed |
+| `brand` | Your name, link, logo, accent colour and support email, shown in the admin | None |
+| `blockInEditor` | Script addresses that are switched off inside the editor, so editing is not counted as visits | Common analytics tools |
+| `webhook` | An address to call after every publish, for hosts that need a nudge to rebuild | None |
+| `allowedOrigins` | Other addresses the admin may be opened from | Only the site's own |
+
+## Hub settings
+
+| Setting | What it does | If left out |
+| --- | --- | --- |
+| `origins` | Addresses for one site, including the scheme and any port, without a path or trailing slash. The hub adds these to `allowedOrigins` | Required |
+| `tokenEnv` | Name of the environment variable with the GitHub token for this site | `SITE_ADMIN_GITHUB_TOKEN` |
+| `setupCodeEnv` | Name of the environment variable with this site's first sign-in code | `SITE_ADMIN_SETUP_CODE` |
+| `storage.dir` | Absolute path to the Git folder for a site on the same server | Required for local storage on a hub |
+| `state.branch` | Private branch for sign-ins when the hub saves to GitHub | `site-admin-state` |
+
+Use a separate repository or local folder for each site. List alternate addresses for the same site together. The hub chooses a site from the request's Origin header. For a GET without that header, supply the full site address in `?site=`. The address selects the site. Private pages still require sign-in.
+
+## Environment variables
+
+| Name | Needed when | What it is |
+| --- | --- | --- |
+| `SITE_ADMIN_SECRET` | Hosts without a disk | Any long random text. Signs the sessions |
+| `SITE_ADMIN_SETUP_CODE` | Hosts without a disk | A code you choose for making the first account |
+| `SITE_ADMIN_GITHUB_TOKEN` | GitHub storage | A token with read and write access to Contents on the one repository |
+| `SITE_ADMIN_DATA_DIR` | Optional, server installs | Where sign-ins are kept on disk. Otherwise a folder under the home directory |
+
+On a server install the secret and the setup code are made for you and kept in the data folder.

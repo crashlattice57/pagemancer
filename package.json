@@ -1,0 +1,120 @@
+{
+  "name": "pagemancer",
+  "version": "0.6.0",
+  "description": "Visual editing for code-built websites. Review changes, publish to Git and undo a single edit from /pagemancer.",
+  "license": "MIT",
+  "author": "Moore IQ (https://mooreiq.ai)",
+  "homepage": "https://pagemancer.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/crashlattice57/pagemancer.git"
+  },
+  "bugs": {
+    "url": "https://github.com/crashlattice57/pagemancer/issues"
+  },
+  "type": "module",
+  "bin": {
+    "pagemancer": "dist/cli.mjs",
+    "site-admin": "dist/cli.mjs"
+  },
+  "files": [
+    "dist/*.mjs",
+    "dist/types",
+    "dist/THIRD_PARTY_NOTICES.txt",
+    "dist/admin/app.js",
+    "dist/admin/app.css",
+    "README.md",
+    "LICENSE",
+    "CONTRIBUTING.md",
+    "docs/install.md",
+    "docs/settings.md",
+    "docs/for-coding-agents.md",
+    "docs/setup.md",
+    "docs/modules.md",
+    "docs/discovery.md",
+    "docs/shared-content.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "default": "./dist/index.mjs"
+    },
+    "./vercel": {
+      "types": "./dist/types/adapters/vercel.d.ts",
+      "default": "./dist/vercel.mjs"
+    },
+    "./node": {
+      "types": "./dist/types/adapters/vercel.d.ts",
+      "default": "./dist/vercel.mjs"
+    },
+    "./next": {
+      "types": "./dist/types/adapters/next.d.ts",
+      "default": "./dist/next.mjs"
+    },
+    "./hub": {
+      "types": "./dist/types/adapters/hub.d.ts",
+      "default": "./dist/hub.mjs"
+    },
+    "./web": {
+      "types": "./dist/types/adapters/web.d.ts",
+      "default": "./dist/web.mjs"
+    },
+    "./core": {
+      "types": "./dist/types/core.d.ts",
+      "default": "./dist/core.mjs"
+    },
+    "./auth": {
+      "types": "./dist/types/server/auth.d.ts",
+      "default": "./dist/auth.mjs"
+    },
+    "./local": {
+      "types": "./dist/types/local.d.ts",
+      "default": "./dist/local.mjs"
+    },
+    "./github": {
+      "types": "./dist/types/github.d.ts",
+      "default": "./dist/github.mjs"
+    },
+    "./source": {
+      "types": "./dist/types/source.d.ts",
+      "default": "./dist/source.mjs"
+    },
+    "./setup": {
+      "types": "./dist/types/setup.d.ts",
+      "default": "./dist/setup.mjs"
+    }
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test test/*.test.ts",
+    "check": "npm run build && npm run typecheck && npm test",
+    "icons": "node scripts/icons.mjs",
+    "prepack": "npm run build",
+    "test:package": "node scripts/check-package.mjs",
+    "release:check": "npm run check && npm run test:package"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "@babel/parser": "^8.1.7",
+    "@babel/types": "^8.1.6",
+    "@phosphor-icons/core": "^2.1.1",
+    "@types/node": "^26.6.12",
+    "esbuild": "^0.28.2",
+    "parse5": "^8.1.1",
+    "preact": "^11.3.0",
+    "tsx": "^4.23.16",
+    "typescript": "^7.0.2"
+  },
+  "types": "./dist/types/index.d.ts",
+  "keywords": [
+    "cms",
+    "visual-editor",
+    "git",
+    "nextjs",
+    "astro",
+    "vite"
+  ]
+}
