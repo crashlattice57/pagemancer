@@ -47,3 +47,16 @@ test('local: a rejected push does not report a successful publish or expose the 
   }), { status: 502, message: 'The change is saved locally, but Git could not push it to the publishing branch.' });
   assert.equal(await fs.readFile(join(dir, 'index.html'), 'utf8'), '<h1>New page</h1>');
 });
+
+test('undoing the first edit of a code file Git did not know about brings the file back', async (t) => {
+  const dir = await fs.mkdtemp(join(tmpdir(), 'pm-untracked-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  await fs.mkdir(join(dir, 'src'));
+  await fs.writeFile(join(dir, 'src/Home.tsx'), '<h1>Before</h1>\n');
+  const s = createLocalStorage({ dir });
+  const author = { name: 'Pat', email: 'pat@example.invalid' };
+  const base = await s.read('src/Home.tsx');
+  const r = await s.commit({ message: 'Edit', author, changes: [{ path: 'src/Home.tsx', content: '<h1>After</h1>\n', baseSha: base!.sha }] });
+  await s.revert(r.commit!, author);
+  assert.equal(await fs.readFile(join(dir, 'src/Home.tsx'), 'utf8'), '<h1>Before</h1>\n');
+});

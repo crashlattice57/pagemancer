@@ -13,7 +13,7 @@ Open a page, click the words or picture you want to change, review the edit and 
 You need Git and Node.js 22.18+ on the 22 line, or 24.11+. In your site's folder:
 
 ```sh
-npm install https://github.com/crashlattice57/pagemancer/releases/download/v0.6.0/pagemancer-0.6.0.tgz
+npm install https://github.com/crashlattice57/pagemancer/releases/download/v0.6.1/pagemancer-0.6.1.tgz
 npx pagemancer doctor .
 npx pagemancer setup .
 ```

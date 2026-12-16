@@ -3,7 +3,7 @@
 Start in the folder that contains your site's `package.json` or HTML pages. Install Pagemancer, then run setup.
 
 ```sh
-npm install https://github.com/crashlattice57/pagemancer/releases/download/v0.6.0/pagemancer-0.6.0.tgz
+npm install https://github.com/crashlattice57/pagemancer/releases/download/v0.6.1/pagemancer-0.6.1.tgz
 npx pagemancer setup .
 ```
 

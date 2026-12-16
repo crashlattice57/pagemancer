@@ -128,17 +128,20 @@ export function createLocalStorage(opts: LocalOptions): Storage {
     return (await git(['rev-parse', '--verify', '-q', 'HEAD'], { allowFail: true })).trim() !== '';
   }
 
-  /** Commit anything that was changed on disk outside the admin, so history stays complete. */
-  async function snapshot(): Promise<void> {
+  /**
+   * Commit anything that was changed on disk outside the admin, so history stays complete.
+   * Files `about` to change are kept whatever their kind, or undoing their first edit would delete them.
+   */
+  async function snapshot(about: string[] = []): Promise<void> {
     await ensureRepo();
     const dirty = (await git(['status', '--porcelain', '--', '.'])).trim();
     if (!dirty) return;
-    // Tracked files that changed or went away.
-    await git(['add', '-u', '--', '.']);
+    // Tracked files that changed or went away. Newer Git versions fail here when nothing is tracked yet.
+    if ((await git(['ls-files', '-z', '--', '.'])) !== '') await git(['add', '-u', '--', '.']);
     // New files, but only the kinds a website is made of. Never dotfiles or anything Git ignores.
     const fresh = (await git(['ls-files', '--others', '--exclude-standard', '-z', '--', '.']))
       .split('\0')
-      .filter((f) => f && SITE_FILE.test(f) && !f.split('/').some((part) => part.startsWith('.')));
+      .filter((f) => f && (SITE_FILE.test(f) || about.includes(f)) && !f.split('/').some((part) => part.startsWith('.')));
     for (let i = 0; i < fresh.length; i += 200) await git(['add', '--', ...fresh.slice(i, i + 200)]);
     const staged = (await git(['diff', '--cached', '--name-only', '--', '.'])).trim();
     if (!staged) return;
@@ -212,7 +215,7 @@ export function createLocalStorage(opts: LocalOptions): Storage {
     commit: ({ message, author, changes }) =>
       locked(async (): Promise<CommitResult> => {
         await ensureRepo();
-        await snapshot();
+        await snapshot(changes.map((c) => c.path));
         const conflicts: { path: string; sha: string | null }[] = [];
         for (const c of changes) {
           if (c.baseSha === undefined) continue;
