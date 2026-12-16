@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { blocksAt, changeBlock, outline, type BlockSite } from '../src/engine/blocks.ts';
 import { indexFile } from '../src/engine/live-index.ts';
 import { blockSite } from '../src/engine/block-site.ts';
@@ -137,7 +137,8 @@ test('every part of every sample site can be copied and taken away again without
   for (const dir of ['next-app', 'vite-react', 'astro', 'vite-vue', 'sveltekit']) {
     const root = new URL(`../fixtures/${dir}/`, import.meta.url);
     for (const path of readdirSync(root, { recursive: true }) as string[]) {
-      if (/node_modules|\.next|dist\/|\.svelte-kit|\.astro\/|lock|config|^package|tsconfig/.test(path) || !/\.(tsx?|jsx?|json|astro|vue|svelte|md)$/.test(path)) continue;
+      if (/node_modules|\.next|\b(?:dist|build|out)\/|\.svelte-kit|\.astro\/|lock|config|^package|tsconfig/.test(path) || !/\.(tsx?|jsx?|json|astro|vue|svelte|md)$/.test(path)) continue;
+      if (!statSync(new URL(path, root)).isFile()) continue;
       const content = readFileSync(new URL(path, root), 'utf8');
       for (const g of outline(path, content).groups) for (const item of g.items) {
         const copied = changeBlock(path, content, item.start, item.end, 'copy').content;

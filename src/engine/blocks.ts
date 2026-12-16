@@ -3,6 +3,7 @@
  * Each one is a range in a source file that has neighbours of the same kind. A change moves whole
  * ranges and leaves every other character alone, and the result has to parse before it is accepted.
  */
+import type { SourceEntry } from './live-types.ts';
 import { parse, parseExpression, type ParserPlugin } from '@babel/parser';
 import { VISITOR_KEYS, type Node } from '@babel/types';
 import { afterExpression, afterTag, frontmatter, indexFile } from './live-index.ts';
@@ -296,6 +297,9 @@ export function importedNames(content: string): Map<string, string> {
 
 export interface BlockSite {
   read(file: string): string | undefined;
+  outline(file: string): Outline;
+  entries(file: string): SourceEntry[];
+  names(file: string): Map<string, string>;
   /** The files an import in `from` can mean. */
   resolve(from: string, spec: string): string[];
   /** Everything a file brings in, directly or through another file, including itself. */
@@ -312,7 +316,7 @@ export function blocksAt(site: BlockSite, file: string, entry: number): Block[] 
   let at: { file: string; start: number; end: number } | null = null;
   const first = site.read(file);
   if (first === undefined) return out;
-  const target = indexFile({ path: file, content: first })[entry];
+  const target = site.entries(file)[entry];
   if (!target) return out;
   at = { file, start: target.start, end: target.end };
 
@@ -324,9 +328,9 @@ export function blocksAt(site: BlockSite, file: string, entry: number): Block[] 
     seen.add(mark);
     const content = site.read(here.file);
     if (content === undefined) break;
-    const o = outline(here.file, content);
-    const entries = indexFile({ path: here.file, content });
-    const names = importedNames(content);
+    const o = site.outline(here.file);
+    const entries = site.entries(here.file);
+    const names = site.names(here.file);
     const spanOf = (r: { start: number; end: number }): Span => {
       let a = 0;
       while (a < entries.length && entries[a].start < r.start) a++;
@@ -393,8 +397,8 @@ export function blocksAt(site: BlockSite, file: string, entry: number): Block[] 
     for (const user of site.usedBy(here.file)) {
       const text = site.read(user);
       if (text === undefined || !/\.(?:[cm]?[jt]sx?|astro|vue|svelte)$/i.test(user)) continue;
-      const from = importedNames(text);
-      for (const t of outline(user, text).tags) {
+      const from = site.names(user);
+      for (const t of site.outline(user).tags) {
         const spec = from.get(t.tag!);
         if (!spec || !site.resolve(user, spec).includes(here.file)) continue;
         if (decl && decl.name !== 'default' && t.tag !== decl.name && !(decl.exported && /export\s+default/.test(content.slice(decl.start, decl.end)))

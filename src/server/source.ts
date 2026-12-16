@@ -12,6 +12,7 @@ import type { Storage } from './types.ts';
 
 export function createSourceReader(storage: Storage, dirs?: string[]): SourceReader {
   let cached: { key: string; entries: SourceEntry[]; impact: ImpactMap; files: SourceFile[] } | null = null;
+  let listed = 0;
   const inDirs = (p: string) => {
     // The static admin can live next to the site's own source files.
     if (!safeRelative(p) || /^(?:(?:public|static|(?:src\/)?app)\/)?(?:site-admin|pagemancer|pagemancer-vendor)\//.test(p)) return false;
@@ -24,6 +25,7 @@ export function createSourceReader(storage: Storage, dirs?: string[]): SourceRea
       const [head, files] = await Promise.all([storage.head(), storage.list()]);
       const wanted = files.filter((f) => isIndexable(f.path) && inDirs(f.path) && f.size < 1_500_000);
       const key = JSON.stringify([head, ...wanted.map(f => [f.path, f.sha])]);
+      listed = Date.now();
       if (cached && cached.key === key) return { head, entries: cached.entries, impact: cached.impact };
       await storage.warm?.(wanted.map((f) => f.path)).catch(() => undefined);
       const out: SourceFile[] = [];
@@ -45,8 +47,8 @@ export function createSourceReader(storage: Storage, dirs?: string[]): SourceRea
       cached = { key, entries, impact, files: out };
       return { head, entries, impact };
     },
-    async files() {
-      await this.index();
+    async files(recent?: boolean) {
+      if (!recent || !cached || Date.now() - listed > 30_000) await this.index();
       return cached!.files;
     },
     async read(path) {

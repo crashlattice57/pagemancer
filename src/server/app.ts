@@ -8,7 +8,7 @@ import { pageMeta, riskScore, svgProblem, type PageMeta } from './pages.ts';
 import { sectionOrder } from '../engine/section-order.ts';
 import { componentValues, type EditableComponent } from '../engine/components.ts';
 import { blockSite } from '../engine/block-site.ts';
-import { blocksAt, changeBlock, type BlockOp } from '../engine/blocks.ts';
+import { blocksAt, changeBlock, type BlockOp, type BlockSite } from '../engine/blocks.ts';
 import { indexFile } from '../engine/live-index.ts';
 import type { SourceFile } from '../engine/live-types.ts';
 import { writeEntries } from '../engine/live-write.ts';
@@ -49,7 +49,7 @@ export interface SourceReader {
   diff(path: string, content: string, from?: string): Promise<{ base: string; sha: string | null; edits: { start: number; end: number; newText: string }[] | null } | null>;
   routes(): Promise<{ url: string; file: string }[]>;
   /** Every file the index reads, with its content. Without it, parts and pages cannot be copied, moved or removed. */
-  files?(): Promise<SourceFile[]>;
+  files?(recent?: boolean): Promise<SourceFile[]>;
 }
 
 /** One change to a part of a page, with the wording changed before it. Replayed here to check an editor's publish. */
@@ -563,9 +563,13 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
     throw new HttpError(404, 'Not found.');
   }
 
+  let lastSite: { files: SourceFile[]; site: BlockSite } | undefined;
+
   /** The site's files with the sender's unpublished versions laid over them. */
-  async function overlay(changed: unknown): Promise<SourceFile[]> {
-    const files = new Map((await deps.source!.files!()).map((f) => [f.path, f.content]));
+  async function overlay(changed: unknown, recent = false): Promise<SourceFile[]> {
+    const now = await deps.source!.files!(recent);
+    if (!changed || typeof changed !== 'object' || !Object.keys(changed).length) return now;
+    const files = new Map(now.map((f) => [f.path, f.content]));
     for (const [p, content] of Object.entries((changed && typeof changed === 'object' ? changed : {}) as Record<string, unknown>)) {
       if (typeof content === 'string' && content.length <= MAX_PAGE_BYTES && safeRelative(p) && deps.source!.canWrite(p)) files.set(p, content);
     }
@@ -575,8 +579,14 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
   async function changeParts(me: User, what: string, b: any): Promise<Response> {
     if (!deps.source?.files) throw new HttpError(404, 'Not found.');
     const p = String(b.path || '');
-    const files = await overlay(b.changed);
-    const site = blockSite(files, Array.isArray(b.prefer) ? b.prefer.map(String) : undefined);
+    // Looking around may use what was read a moment ago, with the one file in hand read again. Adding or deleting a page may not.
+    const recent = !/^page-(?:copy|delete)$/.test(what);
+    const changed: Record<string, unknown> = { ...(b.changed && typeof b.changed === 'object' ? b.changed : {}) };
+    if (recent && p && changed[p] === undefined && safeRelative(p) && deps.source.canWrite(p)) changed[p] = (await deps.source.read(p))?.content;
+    const files = await overlay(changed, recent);
+    const same = lastSite && lastSite.files.length === files.length && files.every((f, i) => f.path === lastSite!.files[i].path && f.content === lastSite!.files[i].content);
+    if (!same) lastSite = { files, site: blockSite(files) };
+    const site = { ...lastSite!.site, prefer: Array.isArray(b.prefer) ? b.prefer.map(String) : undefined };
     try {
       if (what === 'entries' || what === 'block' || what === 'blocks') {
         const content = site.read(p);

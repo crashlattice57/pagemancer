@@ -461,6 +461,14 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
       };
       const list = await around(entry);
       if (partAsk.current !== ask) return;
+      // Show what is known already. The larger parts around it join the list as they are found.
+      const show = () => {
+        setParts((was) => ({ list: [...list], at: was?.at ?? 0 }));
+      };
+      if (list.length) {
+        show();
+        ed().outline(ed().partRoots(list[0].file, list[0]));
+      }
       let skip = list.length ? ed().partRoots(list[list.length - 1].file, list[list.length - 1]) : [];
       for (const o of ed().outer(el, skip.length ? skip : [el])) {
         for (const b of await around(o.entry)) {
@@ -470,12 +478,11 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
           if (roots.some((r) => r.contains(el)) && !skip.some((s) => roots.some((r) => s !== r && s.contains(r)))) {
             list.push(b);
             skip = roots;
+            show();
+            if (list.length === 1) ed().outline(roots);
           }
         }
       }
-      if (partAsk.current !== ask || !list.length) return;
-      setParts({ list, at: 0 });
-      ed().outline(ed().partRoots(list[0].file, list[0]));
     } catch {
       /* the words can still be changed */
     }

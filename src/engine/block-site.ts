@@ -1,4 +1,5 @@
-import { importedNames, type BlockSite } from './blocks.ts';
+import { importedNames, outline, type BlockSite } from './blocks.ts';
+import { indexFile } from './live-index.ts';
 import { pathIndex, targets } from './impact.ts';
 import type { SourceFile } from './live-types.ts';
 
@@ -15,10 +16,21 @@ export function blockSite(files: SourceFile[], prefer?: string[], changed?: Map<
     }
     return links.get(file)!;
   };
+  // One click asks about the same few files many times over.
+  const once = <T>(make: (file: string, content: string) => T) => {
+    const known = new Map<string, T>();
+    return (file: string) => {
+      if (!known.has(file)) known.set(file, make(file, text.get(file) ?? ''));
+      return known.get(file)!;
+    };
+  };
   let users: Map<string, string[]> | undefined;
   return {
     prefer,
     read: file => text.get(file),
+    outline: once(outline),
+    entries: once((path, content) => indexFile({ path, content })),
+    names: once((_, content) => importedNames(content)),
     resolve,
     closure(file) {
       const out = new Set([file]);
