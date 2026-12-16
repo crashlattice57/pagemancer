@@ -93,35 +93,3 @@ function countWords(s: string): number {
   const m = s.match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu);
   return m ? m.length : 0;
 }
-
-/**
- * How much markup in a page can run code or pull in outside content. People with the editor
- * role may never raise this number, which keeps a stolen editor password from adding scripts.
- */
-export function riskScore(html: string): number {
-  const doc = new SourceDoc(html);
-  let n = 0;
-  for (const e of doc.elements()) {
-    if (['script', 'iframe', 'object', 'embed', 'base', 'form'].includes(e.tag)) n++;
-    if (e.tag === 'meta' && lower(doc.attr(e, 'http-equiv')) === 'refresh') n++;
-    if (e.tag === 'link' && /stylesheet|import|preload|modulepreload/i.test(doc.attr(e, 'rel') || '')) n++;
-    for (const [name, a] of e.attrs) {
-      if (name.startsWith('on')) n++;
-      else if (['href', 'src', 'action', 'formaction', 'xlink:href', 'data', 'srcdoc'].includes(name)) {
-        if (name === 'srcdoc' || /^\s*(javascript|vbscript|data:text\/html)/i.test(a.value.replace(/[\u0000- ]/g, ''))) n++;
-      }
-    }
-  }
-  // Style blocks can load outside files too.
-  n += (html.match(/<style[\s>]/gi) || []).length;
-  return n;
-}
-
-/** Reject SVG files that carry scripts. */
-export function svgProblem(text: string): string | null {
-  if (/<script[\s>]/i.test(text)) return 'This SVG contains a script.';
-  if (/\son\w+\s*=/i.test(text)) return 'This SVG contains event handlers.';
-  if (/(href|src)\s*=\s*["']?\s*javascript:/i.test(text)) return 'This SVG contains a script link.';
-  if (/<foreignObject[\s>]/i.test(text)) return 'This SVG embeds outside content.';
-  return null;
-}

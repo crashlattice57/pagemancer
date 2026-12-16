@@ -20,6 +20,8 @@ export function createAdmin(
   modules: SiteModules & Stores,
 ): SiteAdmin {
   if (!credentials.secret?.trim() || !credentials.setupCode?.trim()) throw new Error('Set a session secret and a setup code.');
+  // Whoever guesses the secret can sign in as anyone.
+  if (credentials.secret.trim().length < 16) throw new Error('SITE_ADMIN_SECRET is too short. Use at least 32 random characters.');
   if (modules.routes?.length && !modules.framework && settings.kind !== 'source') {
     throw new Error('Route providers need a site built from source. Set kind to "source".');
   }

@@ -87,6 +87,19 @@ export function createLocalStorage(opts: LocalOptions): Storage {
     return p;
   }
 
+  /** A link inside the site must not lead a read or a write somewhere else on this machine. */
+  async function inside(path: string): Promise<string> {
+    const p = abs(path);
+    const top = await fs.realpath(dir);
+    for (let at = p; at !== dir && at.startsWith(dir + sep); at = dirname(at)) {
+      const real = await fs.realpath(at).catch(() => null);
+      if (real === null) continue;
+      if (real !== top && !real.startsWith(top + sep)) throw new Error('path is outside the site folder');
+      break;
+    }
+    return p;
+  }
+
   async function walk(base: string, out: FileEntry[]): Promise<void> {
     let names: import('node:fs').Dirent[];
     try {
@@ -205,7 +218,7 @@ export function createLocalStorage(opts: LocalOptions): Storage {
         });
       }
       try {
-        const bytes = await fs.readFile(abs(path));
+        const bytes = await fs.readFile(await inside(path));
         return { bytes: new Uint8Array(bytes), sha: blobSha(bytes) };
       } catch {
         return null;
@@ -225,7 +238,7 @@ export function createLocalStorage(opts: LocalOptions): Storage {
         if (conflicts.length) return { conflicts };
         const touched: string[] = [];
         for (const c of changes) {
-          const p = abs(c.path);
+          const p = await inside(c.path);
           if (c.delete) {
             await fs.rm(p, { force: true });
           } else {

@@ -11,6 +11,8 @@ export async function toRequest(req: http.IncomingMessage, origin?: string): Pro
     if (v === undefined) continue;
     headers.set(k, Array.isArray(v) ? v.join(', ') : v);
   }
+  // Without a server in front, the connection itself says who is calling.
+  if (!headers.has('x-forwarded-for') && req.socket?.remoteAddress) headers.set('x-real-ip', req.socket.remoteAddress);
   const hasBody = req.method !== 'GET' && req.method !== 'HEAD';
   // Some hosts read the body before the function runs and hand it over already parsed.
   let ready: unknown;

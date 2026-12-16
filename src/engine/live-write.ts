@@ -27,8 +27,10 @@ function jsString(text: string, quote: string): string {
   return quote === '`' ? escaped.replaceAll('$' + '{', '\\$' + '{') : escaped;
 }
 
-function markdown(content: string, { entry, newText }: Edit): string {
+function markdown(content: string, { entry, newText: typed }: Edit): string {
   const { start, end, quote, attr } = entry;
+  // A piece of prose is one line. A line break inside it could start a list, a heading or a line of code.
+  const newText = quote === '"' ? typed : typed.replace(/\s*[\r\n]+\s*/g, ' ');
   if (quote === '"') return JSON.stringify(newText).slice(1, -1);
   if (quote === "'") return newText.replaceAll("'", "''");
   if (quote === '`') {
@@ -55,7 +57,10 @@ function markdown(content: string, { entry, newText }: Edit): string {
     return '\\' + char;
   });
   const result = escapeEntities(escaped);
-  return /\.mdx$/i.test(entry.file) ? result.replaceAll('{', '&#123;').replaceAll('}', '&#125;') : result;
+  if (!/\.mdx$/i.test(entry.file)) return result;
+  // A line that opens with one of these words is read as code.
+  return (line.trim() ? result : result.replace(/^(?:import|export)\b/, word => `&#${word.charCodeAt(0)};${word.slice(1)}`))
+    .replaceAll('{', '&#123;').replaceAll('}', '&#125;');
 }
 
 function replacement(content: string, edit: Edit): string {
@@ -76,7 +81,10 @@ function replacement(content: string, edit: Edit): string {
       return newText.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
         .replaceAll('{', '&#123;').replaceAll('}', '&#125;');
     case 'markup-attr':
-      return escapeAttribute(newText.replaceAll('&', '&amp;'), quote);
+      return escapeAttribute(/\.svelte$/i.test(entry.file)
+        // Svelte reads braces inside quotes as code.
+        ? newText.replaceAll('&', '&amp;').replaceAll('{', '&#123;').replaceAll('}', '&#125;')
+        : newText.replaceAll('&', '&amp;'), quote);
     case 'md-text':
       return markdown(content, edit);
     case 'yaml-text': {

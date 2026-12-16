@@ -178,6 +178,7 @@ function fakeGitHub() {
         return json({ object: { sha: body.sha } });
       }
     }
+    if (path === '') return json({ private: true });
     throw new Error('Unexpected request ' + path);
   };
 

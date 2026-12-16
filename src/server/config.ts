@@ -109,6 +109,8 @@ export function classifyPath(cfg: SiteConfig, path: string): 'page' | 'media' | 
   if (!safeRelative(path)) return null;
   const isExcluded = matcher(cfg.exclude);
   if (isExcluded(path)) return null;
+  // The admin's own page can sit among the site's files. It is never a page to edit.
+  if ([cfg.basePath.slice(1), 'site-admin', 'pagemancer'].some((d) => path.startsWith(d + '/'))) return null;
   if (/\.html?$/i.test(path)) return matcher(cfg.pages)(path) ? 'page' : null;
   if (isMediaPath(path)) return 'media';
   return null;

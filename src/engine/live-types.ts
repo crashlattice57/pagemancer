@@ -34,6 +34,8 @@ export interface SourceEntry {
   attr?: string;
   /** Nearest enclosing component, function or tag, for showing a person where the text lives. */
   hint?: string;
+  /** The value belongs to a script, an embed, a form address or similar, which only an owner may change. */
+  outside?: boolean;
   /** Opening offset shared by attributes of one literal image tag. */
   imageStart?: number;
 }

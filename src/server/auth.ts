@@ -1,11 +1,16 @@
 /** Accounts, passwords, invites and signed session cookies. No outside service involved. */
 import { createHash, createHmac, randomBytes, scrypt as scryptCb, timingSafeEqual } from 'node:crypto';
+import { HttpError } from './errors.ts';
+import { Limiter, waitMessage, type Limit } from './limit.ts';
 import type { Role, StateStore, User } from './types.ts';
 
 const SESSION_DAYS = 14;
 const LINK_HOURS = 72;
 const MAX_FAILS = 6;
-const LOCK_MINUTES = 15;
+/** For one account from every address together, and for the whole site. Each within 15 minutes. */
+const MAX_ACCOUNT_FAILS = 30;
+const MAX_SITE_FAILS = 300;
+const MAX_WAITING = 50;
 
 export interface Session {
   uid: string;
@@ -33,6 +38,8 @@ export interface AuthProvider extends Pick<Auth,
   maxAge?: number;
   /** Providers with server-side sessions can invalidate the current session on sign-out. */
   logout?(session: string): Promise<void>;
+  /** A value kept in the browser after sign-in and handed back to login as its fourth argument. */
+  knownFor?(user: User): string;
 }
 
 function scrypt(password: string, salt: string): Promise<string> {
@@ -51,7 +58,7 @@ export function token(bytes = 24): string {
   return randomBytes(bytes).toString('base64url');
 }
 
-function safeEqual(a: string, b: string): boolean {
+export function safeEqual(a: string, b: string): boolean {
   const x = Buffer.from(a);
   const y = Buffer.from(b);
   return x.length === y.length && timingSafeEqual(x, y);
@@ -72,10 +79,16 @@ export function passwordProblem(p: string): string | null {
 }
 
 export class Auth {
+  private limiter: Limiter;
+  private turns = new Map<string, Promise<unknown>>();
+  private waiting = 0;
+
   constructor(
     private state: StateStore,
     private secret: string,
-  ) {}
+  ) {
+    this.limiter = new Limiter(state);
+  }
 
   async users(): Promise<User[]> {
     return (await this.state.get<User[]>('users')) || [];
@@ -119,41 +132,50 @@ export class Auth {
 
   // ------------------------------------------------------------ sign in
 
-  /** Returns the user, or a message to show. Slows down guessing by locking after repeated misses. */
-  async login(email: string, password: string, ip: string): Promise<{ user?: User; error?: string }> {
-    const key = sha256(`${email.toLowerCase()}|${ip}`).slice(0, 32);
-    const now = Date.now();
-    const fails = (await this.state.get<Record<string, { n: number; until: number }>>('login-fails')) || {};
-    const f = fails[key];
-    if (f && f.until > now) {
-      const mins = Math.ceil((f.until - now) / 60000);
-      return { error: `Too many tries. Wait ${mins} minute${mins === 1 ? '' : 's'} and try again.` };
+  /** Proof that this browser signed in as this person before. Guessing by others never locks such a browser out. */
+  knownFor(u: User): string {
+    return createHmac('sha256', this.secret).update(`known:${u.id}`).digest('base64url');
+  }
+
+  /** Returns the user, or a message to show. Locks for a while after repeated misses. */
+  async login(email: string, password: string, ip: string, known = ''): Promise<{ user?: User; error?: string }> {
+    const name = sha256(email.toLowerCase()).slice(0, 32);
+    // Tries for one account are taken one at a time, so a burst sent at once is counted like any other.
+    return this.inTurn(name, async () => {
+      const u = (await this.users()).find((x) => x.email.toLowerCase() === email.toLowerCase());
+      const trusted = !!u && !!known && safeEqual(known, this.knownFor(u));
+      const here: Limit = [sha256(`${email.toLowerCase()}|${trusted ? 'known' : ip}`).slice(0, 32), MAX_FAILS];
+      // An address can be faked, so the account and the whole site have their own limits.
+      const limits: Limit[] = trusted ? [here] : [here, ['account-' + name, MAX_ACCOUNT_FAILS], ['site', MAX_SITE_FAILS]];
+      const wait = await this.limiter.wait(limits);
+      if (wait) return { error: waitMessage(wait) };
+      // Always spend the hashing time so a missing account looks the same as a wrong password.
+      const hash = password.length > 200 ? '' : await scrypt(password, u?.salt || '00'.repeat(16));
+      if (!u || !u.hash || !safeEqual(hash, u.hash)) {
+        await this.limiter.miss(limits);
+        return { error: 'That email and password do not match.' };
+      }
+      await this.limiter.clear(here[0]);
+      return this.signedIn(u);
+    });
+  }
+
+  private async inTurn<T>(name: string, fn: () => Promise<T>): Promise<T> {
+    if (this.waiting >= MAX_WAITING) throw new HttpError(429, 'Too many people are signing in right now. Try again in a minute.');
+    this.waiting += 1;
+    const before = this.turns.get(name) || Promise.resolve();
+    const run = before.then(fn, fn);
+    const done = run.catch(() => undefined);
+    this.turns.set(name, done);
+    try {
+      return await run;
+    } finally {
+      this.waiting -= 1;
+      if (this.turns.get(name) === done) this.turns.delete(name);
     }
-    const u = (await this.users()).find((x) => x.email.toLowerCase() === email.toLowerCase());
-    // Always spend the hashing time so a missing account looks the same as a wrong password.
-    const hash = await scrypt(password, u?.salt || '00'.repeat(16));
-    if (!u || !u.hash || !safeEqual(hash, u.hash)) {
-      await this.state.update<Record<string, { n: number; until: number }>>('login-fails', (cur) => {
-        const all = cur || {};
-        for (const k of Object.keys(all)) if (all[k].until < now - 3600_000 && all[k].n < MAX_FAILS) delete all[k];
-        const e = all[key] || { n: 0, until: 0 };
-        e.n += 1;
-        if (e.n >= MAX_FAILS) {
-          e.until = now + LOCK_MINUTES * 60000;
-          e.n = 0;
-        }
-        all[key] = e;
-        return all;
-      });
-      return { error: 'That email and password do not match.' };
-    }
-    if (f) {
-      await this.state.update<Record<string, unknown>>('login-fails', (cur) => {
-        if (!cur || !(key in cur)) return undefined;
-        delete cur[key];
-        return cur;
-      });
-    }
+  }
+
+  private async signedIn(u: User): Promise<{ user: User }> {
     await this.state.update<User[]>('users', (cur) => {
       const list = cur || [];
       const me = list.find((x) => x.id === u.id);
@@ -254,7 +276,8 @@ export class Auth {
     let out: User | null = null;
     await this.state.update<User[]>('users', (cur) => {
       const u = (cur || []).find((x) => x.id === found.id);
-      if (!u || !u.linkHash) return undefined;
+      // Checked again here, so a link used twice at the same moment works only once.
+      if (!u || u.linkHash !== sha256(t)) return undefined;
       u.salt = salt;
       u.hash = hash;
       u.linkHash = '';

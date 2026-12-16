@@ -60,6 +60,10 @@ export function githubClient(opts: Options) {
     }
   }
 
+  async function isPublic() {
+    return (await request<{ private?: boolean }>('')).private === false;
+  }
+
   async function tree(id: string) {
     const data = await request<{ tree: Entry[]; truncated: boolean }>(
       '/git/trees/' + encodeURIComponent(id) + '?recursive=1',
@@ -129,7 +133,7 @@ export function githubClient(opts: Options) {
     }
   }
 
-  return { request, head, tree, blob, upload, publish, archive };
+  return { request, head, tree, blob, upload, publish, archive, isPublic };
 }
 
 export function createGitHubStorage(opts: Options & { root: string }): Storage {

@@ -48,6 +48,21 @@ const ignoredAttributes = new Set([
   'target', 'method', 'variant', 'size', 'color', 'as', 'dir', 'lang', 'loading', 'decoding',
   'fetchpriority', 'crossorigin', 'autocomplete', 'inputmode',
 ]);
+/** True for a value that decides what code runs, what is embedded, or where a form goes. */
+function isOutside(tag: string | undefined, attr: string | undefined): boolean {
+  if (/^(?:formaction|srcdoc)$/i.test(attr ?? '')) return true;
+  if (!tag) return false;
+  if (/^(?:script|style)$/i.test(tag)) return !attr || /^(?:src|href|__html)$/i.test(attr);
+  if (/^(?:iframe|frame|embed|object)$/i.test(tag)) return !attr || /^(?:src|data|href|code)$/i.test(attr);
+  return /^(?:form|Form|base|link)$/.test(tag) && /^(?:action|href)$/i.test(attr ?? '');
+}
+
+/** Calls whose text tells the computer what to do. What they are given is never wording. */
+const commandCalls = new Set([
+  'fetch', 'eval', 'Function', 'exec', 'execSync', 'execFile', 'execFileSync', 'spawn', 'spawnSync', 'fork', 'query', 'sql',
+  '$queryRaw', '$queryRawUnsafe', '$executeRaw', '$executeRawUnsafe', 'axios', 'setTimeout', 'setInterval', 'readFile', 'readFileSync',
+  'writeFile', 'writeFileSync', 'WebSocket', 'EventSource', 'Worker', 'SharedWorker', 'URL', 'createClient', 'importScripts', 'sendBeacon',
+]);
 const ignoredCalls = new Set(['require', 'cn', 'clsx', 'classNames', 'twMerge', 'cva', 'tw']);
 
 function skipAttribute(name: string): boolean {
@@ -67,6 +82,11 @@ function skipCall(callee: Node): boolean {
     return nodeName(callee.object) === 'console' || ignoredCalls.has(nodeName(callee.property) ?? '');
   }
   return ignoredCalls.has(nodeName(callee) ?? '');
+}
+
+function calledName(callee: Node): string {
+  if (callee.type === 'MemberExpression' || callee.type === 'OptionalMemberExpression') return nodeName(callee.property) ?? '';
+  return nodeName(callee) ?? '';
 }
 
 function scanScript(content: string, ts: boolean, emit: Emit, expression = false) {
@@ -99,8 +119,10 @@ function scanScript(content: string, ts: boolean, emit: Emit, expression = false
         if (nodeName(node.callee) === 'require' && node.arguments[0]?.type === 'StringLiteral') emit.imports?.push(node.arguments[0].value);
         if (skipCall(node.callee)) return;
         break;
+      case 'NewExpression':
+        break;
       case 'TaggedTemplateExpression':
-        if (skipCall(node.tag)) return;
+        if (skipCall(node.tag) || commandCalls.has(calledName(node.tag))) return;
         break;
       case 'BinaryExpression':
         if (['===', '!==', '==', '!='].includes(node.operator) ||
@@ -138,7 +160,7 @@ function scanScript(content: string, ts: boolean, emit: Emit, expression = false
         return;
       case 'JSXText': {
         const text = node.value.split(/\r\n?|\n/).map(line => line.trim()).filter(Boolean).join(' ');
-        if (text) emit({ kind: 'jsx-text', start: node.start!, end: node.end!, text, hint: tag ?? hint });
+        if (text) emit({ kind: 'jsx-text', start: node.start!, end: node.end!, text, hint: tag ?? hint, ...(isOutside(tag, undefined) ? { outside: true } : {}) });
         return;
       }
       case 'TemplateLiteral':
@@ -148,7 +170,8 @@ function scanScript(content: string, ts: boolean, emit: Emit, expression = false
         if (text == null || text.trim().length < 2) return;
         const kind = directAttribute ? 'jsx-attr' : node.type === 'TemplateLiteral' ? 'template' : 'string';
         const quote = content[node.start!] as SourceEntry['quote'];
-        emit({ kind, start: node.start! + 1, end: node.end! - 1, text, quote, attr, hint: directAttribute ? tag : hint });
+        emit({ kind, start: node.start! + 1, end: node.end! - 1, text, quote, attr, hint: directAttribute ? tag : hint,
+          ...(isOutside(tag, attr) ? { outside: true } : {}) });
         return;
       }
       case 'TSEnumDeclaration':
@@ -159,12 +182,17 @@ function scanScript(content: string, ts: boolean, emit: Emit, expression = false
         if (node.type.startsWith('TS')) return;
     }
 
+    const command = (node.type === 'CallExpression' || node.type === 'OptionalCallExpression' || node.type === 'NewExpression') &&
+      commandCalls.has(calledName(node.callee));
     for (const key of VISITOR_KEYS[node.type]) {
       if (key === 'key' || (node.type === 'SwitchCase' && key === 'test') ||
           (node.type === 'TSEnumMember' && key === 'id')) continue;
       const child = (node as unknown as Record<string, Node | Node[] | null>)[key];
       if (Array.isArray(child)) {
-        for (const item of child) if (item) walk(item, hint, tag);
+        for (const item of child) {
+          if (command && key === 'arguments' && item && /^(?:StringLiteral|TemplateLiteral|BinaryExpression)$/.test(item.type)) continue;
+          if (item) walk(item, hint, tag);
+        }
       } else if (child) walk(child, hint, tag);
     }
   }
@@ -271,7 +299,8 @@ export function afterTag(content: string, start: number, emit?: Emit, code = fal
     const attr = field[1].toLowerCase();
     if (emit && !match[1] && editableAttribute.test(attr)) {
       emit({ kind: 'markup-attr', start: begin, end, text: decodeHtml(content.slice(begin, end)),
-        attr, ...(/^img$/i.test(name) ? { imageStart: start } : {}), quote: field[2] as '"' | "'", hint: name });
+        attr, ...(/^img$/i.test(name) ? { imageStart: start } : {}), quote: field[2] as '"' | "'", hint: name,
+        ...(isOutside(name, attr) ? { outside: true } : {}) });
     }
     i = end + 1;
   }

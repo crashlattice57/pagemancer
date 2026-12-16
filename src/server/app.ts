@@ -2,9 +2,10 @@
  * The whole admin as one function: Request in, Response out. It runs the same way inside a
  * plain Node server, a serverless function, or a Next.js route.
  */
-import { Auth, type AuthProvider, passwordProblem, publicUser, sha256, token as newToken, validEmail } from './auth.ts';
+import { Auth, type AuthProvider, passwordProblem, publicUser, safeEqual, sha256, token as newToken, validEmail } from './auth.ts';
 import { classifyPath, isImagePath, isMediaPath, matcher, pageUrl, safeRelative } from './config.ts';
-import { pageMeta, riskScore, svgProblem, type PageMeta } from './pages.ts';
+import { addsRisk, codeProblem, svgProblem } from './guard.ts';
+import { pageMeta, type PageMeta } from './pages.ts';
 import { sectionOrder } from '../engine/section-order.ts';
 import { componentValues, type EditableComponent } from '../engine/components.ts';
 import { blockSite } from '../engine/block-site.ts';
@@ -14,6 +15,7 @@ import type { SourceFile } from '../engine/live-types.ts';
 import { writeEntries } from '../engine/live-write.ts';
 import { copyPage, PageError, pageSource, removePage } from '../engine/page-copy.ts';
 import { HttpError } from './errors.ts';
+import { Limiter, waitMessage, type Limit } from './limit.ts';
 import { discoverRoutes, type RouteProvider } from './modules.ts';
 import type { Change, ChangeRequest, Env, Role, SiteConfig, StateStore, Storage, User } from './types.ts';
 import { addRedirectLine, addVercelRedirect, forwardPage, updateSitemap, type SitemapOps } from './upkeep.ts';
@@ -92,6 +94,9 @@ export function replayBlocks(path: string, content: string, steps: BlockStep[]):
 const MAX_PAGE_BYTES = 3 * 1024 * 1024;
 const MAX_MEDIA_BYTES = 20 * 1024 * 1024;
 const MAX_BODY_BYTES = 60 * 1024 * 1024;
+/** Nobody has signed in yet, so all that is expected is a small form. */
+const MAX_OPEN_BODY_BYTES = 16 * 1024;
+const SETUP_TRIES: Limit = ['setup', 20];
 
 const TYPES: Record<string, string> = {
   html: 'text/html; charset=utf-8',
@@ -155,6 +160,7 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
     components.set(spec.file, spec);
     ids.add(spec.id);
   }
+  const limiter = new Limiter(state);
   const metaCache = new Map<string, PageMeta>();
   const isPage = matcher(cfg.pages);
   const isExcluded = matcher(cfg.exclude);
@@ -165,7 +171,7 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
   function json(data: unknown, status = 200, headers: Record<string, string> = {}): Response {
     return new Response(JSON.stringify(data), {
       status,
-      headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers },
+      headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...headers },
     });
   }
 
@@ -173,23 +179,36 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
     return (req.headers.get('x-forwarded-proto') || new URL(req.url).protocol.replace(':', '')) === 'https';
   }
 
-  function cookieHeader(req: Request, value: string, maxAge: number): string {
-    return `${COOKIE}=${value}; Path=${base}; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${isHttps(req) ? '; Secure' : ''}`;
+  function cookieHeader(req: Request, value: string, maxAge: number, name = COOKIE): string {
+    return `${name}=${value}; Path=${base}; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${isHttps(req) ? '; Secure' : ''}`;
   }
 
   function readCookie(req: Request): string | undefined {
     const bearer = req.headers.get('authorization');
     if (bearer && bearer.startsWith('Bearer ')) return bearer.slice(7).trim();
-    const raw = req.headers.get('cookie') || '';
-    for (const part of raw.split(';')) {
+    return cookie(req, COOKIE);
+  }
+
+  function cookie(req: Request, name: string): string | undefined {
+    for (const part of (req.headers.get('cookie') || '').split(';')) {
       const i = part.indexOf('=');
-      if (i > 0 && part.slice(0, i).trim() === COOKIE) return part.slice(i + 1).trim();
+      if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim();
     }
     return undefined;
   }
 
+  /** A signed-in answer: the session cookie, and a note that this browser has been here before. */
+  async function welcome(req: Request, u: User, data: Record<string, unknown>): Promise<Response> {
+    const session = await auth.sessionFor(u);
+    const res = json({ ...data, token: crossOrigin(req) ? session : undefined }, 200, { 'set-cookie': cookieHeader(req, session, sessionAge) });
+    const known = auth.knownFor?.(u);
+    if (known) res.headers.append('set-cookie', cookieHeader(req, known, 365 * 86400, `${COOKIE}_k`));
+    return res;
+  }
+
   function ip(req: Request): string {
-    return (req.headers.get('x-forwarded-for') || '').split(',')[0].trim() || req.headers.get('x-real-ip') || 'local';
+    // The last address was added by the server in front of this one. Anything before it was sent by the visitor.
+    return (req.headers.get('x-forwarded-for') || '').split(',').pop()!.trim() || req.headers.get('x-real-ip') || 'local';
   }
 
   function crossOrigin(req: Request): string | null {
@@ -217,16 +236,28 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
     };
   }
 
-  async function body<T>(req: Request): Promise<T> {
-    const len = Number(req.headers.get('content-length') || 0);
-    if (len > MAX_BODY_BYTES) throw new HttpError(413, 'That is too much to send at once. Try fewer or smaller files.');
-    const text = await req.text();
-    if (text.length > MAX_BODY_BYTES * 1.4) throw new HttpError(413, 'That is too much to send at once. Try fewer or smaller files.');
+  async function body<T>(req: Request, max = MAX_BODY_BYTES): Promise<T> {
+    const tooMuch = () => new HttpError(413, 'That is too much to send at once. Try fewer or smaller files.');
+    if (Number(req.headers.get('content-length') || 0) > max) throw tooMuch();
+    // The size in the header is only a claim, so count what arrives.
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    const reader = req.body?.getReader();
+    while (reader) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > max) throw tooMuch();
+      chunks.push(value);
+    }
+    let data: unknown;
     try {
-      return JSON.parse(text || '{}') as T;
+      data = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
     } catch {
       throw new HttpError(400, 'The request could not be read.');
     }
+    if (!data || typeof data !== 'object') throw new HttpError(400, 'The request could not be read.');
+    return data as T;
   }
 
   async function need(req: Request, role?: Role): Promise<User> {
@@ -309,22 +340,25 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
       });
     }
     if (path === 'setup' && m === 'POST') {
-      const b = await body<{ code: string; email: string; name: string; password: string }>(req);
+      const b = await body<{ code: string; email: string; name: string; password: string }>(req, MAX_OPEN_BODY_BYTES);
       if ((await auth.users()).length) throw new HttpError(409, 'This site already has an owner. Sign in instead.');
-      if (!env.setupCode || String(b.code || '').trim() !== env.setupCode) throw new HttpError(403, 'That setup code is not right.');
+      const wait = await limiter.wait([SETUP_TRIES]);
+      if (wait) throw new HttpError(429, waitMessage(wait));
+      if (!env.setupCode || !safeEqual(sha256(String(b.code || '').trim()), sha256(env.setupCode.trim()))) {
+        await limiter.miss([SETUP_TRIES]);
+        throw new HttpError(403, 'That setup code is not right.');
+      }
       if (!validEmail(b.email || '')) throw new HttpError(400, 'Enter a real email address.');
       const pp = passwordProblem(b.password);
       if (pp) throw new HttpError(400, pp);
       const u = await auth.createOwner(b.email.trim(), String(b.name || '').trim().slice(0, 80), b.password);
-      const session = await auth.sessionFor(u);
-      return json({ user: publicUser(u), token: crossOrigin(req) ? session : undefined }, 200, { 'set-cookie': cookieHeader(req, session, sessionAge) });
+      return welcome(req, u, { user: publicUser(u) });
     }
     if (path === 'login' && m === 'POST') {
-      const b = await body<{ email: string; password: string }>(req);
-      const r = await auth.login(String(b.email || '').trim(), String(b.password || ''), ip(req));
+      const b = await body<{ email: string; password: string }>(req, MAX_OPEN_BODY_BYTES);
+      const r = await auth.login(String(b.email || '').trim(), String(b.password || ''), ip(req), cookie(req, `${COOKIE}_k`));
       if (!r.user) throw new HttpError(401, r.error || 'That email and password do not match.');
-      const session = await auth.sessionFor(r.user);
-      return json({ user: publicUser(r.user), token: crossOrigin(req) ? session : undefined }, 200, { 'set-cookie': cookieHeader(req, session, sessionAge) });
+      return welcome(req, r.user, { user: publicUser(r.user) });
     }
     if (path === 'logout' && m === 'POST') {
       const session = readCookie(req);
@@ -337,13 +371,12 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
       return json({ email: u.email, name: u.name, isNew: !u.hash });
     }
     if (path === 'link' && m === 'POST') {
-      const b = await body<{ token: string; password: string; name?: string }>(req);
+      const b = await body<{ token: string; password: string; name?: string }>(req, MAX_OPEN_BODY_BYTES);
       const pp = passwordProblem(b.password);
       if (pp) throw new HttpError(400, pp);
       const u = await auth.useLink(String(b.token || ''), b.password, b.name ? String(b.name).trim().slice(0, 80) : undefined);
       if (!u) throw new HttpError(404, 'This link has expired or was already used. Ask for a new one.');
-      const session = await auth.sessionFor(u);
-      return json({ user: publicUser(u), token: crossOrigin(req) ? session : undefined }, 200, { 'set-cookie': cookieHeader(req, session, sessionAge) });
+      return welcome(req, u, { user: publicUser(u) });
     }
 
     // ---- signed in
@@ -356,8 +389,7 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
       const err = await auth.changePassword(me.id, String(b.current || ''), b.next);
       if (err) throw new HttpError(400, err);
       const fresh = (await auth.byId(me.id))!;
-      const session = await auth.sessionFor(fresh);
-      return json({ ok: true, token: crossOrigin(req) ? session : undefined }, 200, { 'set-cookie': cookieHeader(req, session, sessionAge) });
+      return welcome(req, fresh, { ok: true });
     }
     if (path === 'profile' && m === 'POST') {
       const b = await body<{ name: string }>(req);
@@ -476,6 +508,12 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
         const hist = await storage.history({ limit: 100 });
         const c = hist.find((x) => x.id === b.id || x.id.startsWith(b.id));
         if (!c || !c.files.length || c.files.some((f) => !classifyPath(cfg, f.path))) throw new HttpError(403, 'Only an owner can undo that change.');
+        // Undoing must not bring back a script or an embed an owner took out.
+        for (const f of c.files) {
+          if (classifyPath(cfg, f.path) !== 'page' || f.status === 'added') continue;
+          const [now, old] = await Promise.all([storage.read(f.path), storage.read(f.path, c.id + '^')]);
+          if (old && addsRisk(now ? new TextDecoder().decode(now.bytes) : '', new TextDecoder().decode(old.bytes))) throw new HttpError(403, 'Only an owner can undo that change.');
+        }
       }
       const r = await storage.revert(b.id, { name: me.name || me.email, email: me.email });
       if (r.conflict) throw new HttpError(409, 'Later changes build on this one, so it cannot be undone on its own. Open the page and change it back by hand.');
@@ -673,6 +711,7 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
       if (e instanceof PageError) throw new HttpError(400, e.message);
       return { text: new Map<string, string>(), added: new Set<string>() };
     });
+    if (Array.isArray(b.pages) && b.pages.length && !can(me, 'pages')) throw new HttpError(403, 'You do not have permission to add pages.');
     for (const c of changes) {
       const p = String(c.path || '');
       if (seen.has(p)) throw new HttpError(400, 'The same file is listed twice.');
@@ -709,7 +748,7 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
             if (!src) throw new HttpError(403, 'A new page has to start as a copy of an existing page.');
             before = new TextDecoder().decode(src.bytes);
           }
-          if (riskScore(c.content) > riskScore(before)) {
+          if (addsRisk(before, c.content)) {
             throw new HttpError(403, `The change to "${p}" adds a script, an embed or a form. Only an owner can publish that.`);
           }
         }
@@ -720,7 +759,8 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
           const steps = b.steps?.[p]?.length;
           if (steps && !can(me, 'structure')) throw new HttpError(403, 'You do not have permission to move sections.');
           // An out of date base is turned away by the commit itself, which hands back the new version to combine with.
-          if (!stale && codeShape(c.content, p) !== codeShape(planned ?? before, p)) throw new HttpError(403, `The change to "${p}" touches more than wording. Only an owner can publish that.`);
+          const problem = stale ? null : codeProblem(p, planned ?? before, c.content);
+          if (problem) throw new HttpError(403, `The change to "${p}" ${problem}. Only an owner can publish that.`);
         }
         clean.push({ path: p, content: c.content, baseSha: base });
       } else {
@@ -728,7 +768,7 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
         if (typeof c.base64 !== 'string') throw new HttpError(400, 'An upload is missing its content.');
         if (c.base64.length * 0.75 > MAX_MEDIA_BYTES) throw new HttpError(413, `"${p}" is larger than 20 MB.`);
         if (/\.svg$/i.test(p)) {
-          const problem = svgProblem(Buffer.from(c.base64, 'base64').toString('utf8'));
+          const problem = svgProblem(Buffer.from(c.base64, 'base64'));
           if (problem) throw new HttpError(400, `${problem} It was not uploaded.`);
         }
         clean.push({ path: p, base64: c.base64, baseSha: base });
@@ -864,7 +904,7 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
       const a = deps.assets[path.slice(7)];
       if (!a) return new Response('Not found', { status: 404 });
       return new Response(a.body as BodyInit, {
-        headers: { 'content-type': a.type, 'cache-control': url.searchParams.has('v') ? 'public, max-age=31536000, immutable' : 'no-cache', ...corsHeaders(req) },
+        headers: { 'content-type': a.type, 'x-content-type-options': 'nosniff', 'cache-control': url.searchParams.has('v') ? 'public, max-age=31536000, immutable' : 'no-cache', ...corsHeaders(req) },
       });
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') return new Response('Method not allowed', { status: 405 });
@@ -873,6 +913,7 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
         'content-type': 'text/html; charset=utf-8',
         'cache-control': 'no-store',
         'x-robots-tag': 'noindex, nofollow',
+        'x-content-type-options': 'nosniff',
         'x-frame-options': 'SAMEORIGIN',
         'referrer-policy': 'same-origin',
       },
@@ -926,26 +967,4 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promis
 /** Compare two copies of a page while ignoring whitespace a host may add or strip. */
 function squash(s: string): string {
   return s.replace(/\s+/g, ' ').trim();
-}
-
-/**
- * A code file with every string and every piece of text between tags blanked out. Two versions
- * with the same shape differ only in wording, which is all an editor is allowed to change.
- */
-export function codeShape(code: string, path = ''): string {
-  if (/\.(?:mdx?|mdoc|markdown|ya?ml)$/i.test(path)) {
-    // Prose has no quotes around it, so cut out what the index calls wording and compare what is left.
-    let out = '';
-    let at = 0;
-    for (const e of indexFile({ path, content: code })) {
-      if (e.start < at) continue;
-      out += code.slice(at, e.start).replace(/["'`\\]+$/, '') + '\u0000';
-      at = e.end;
-    }
-    return (out + code.slice(at)).replace(/\u0000["'`]+/g, '\u0000').replace(/\s+/g, ' ');
-  }
-  return code
-    .replace(/(["'`])(?:\\.|(?!\1)[^\\])*\1/gs, '$1$1')
-    .replace(/>[^<>{}]*</g, '><')
-    .replace(/\s+/g, ' ');
 }
