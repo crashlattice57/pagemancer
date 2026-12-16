@@ -2,11 +2,11 @@
 import { useMemo, useState } from 'preact/hooks';
 import { writeHead } from '../../engine/head.ts';
 import { SourceDoc } from '../../engine/source.ts';
-import { get, post, type PageInfo } from '../api.ts';
+import { get, post, type Committed, type PageInfo } from '../api.ts';
 import { findIssues, pageName, resolveRef } from '../lib.ts';
 import { PageSettingsModal } from '../page-settings.tsx';
-import { refreshDrafts } from '../publish.ts';
-import { dropDraft, loadSite, putDraft, toast, useStore } from '../store.ts';
+import { afterCommit, refreshDrafts } from '../publish.ts';
+import { discardDraft, dropDraft, loadSite, putDraft, toast, useStore } from '../store.ts';
 import { Btn, Confirm, Field, Icon, MenuBtn, Modal, Thumb, go } from '../ui.tsx';
 
 function folderOf(path: string): string {
@@ -85,6 +85,7 @@ export function NewPageDialog({ from, onClose }: { from?: string; onClose: () =>
     <Modal
       title="New page"
       onClose={onClose}
+      dirty={busy || !!name.trim()}
       footer={
         <>
           <Btn onClick={onClose}>Cancel</Btn>
@@ -175,10 +176,10 @@ function MoveDialog({ p, linking, onClose }: { p: PageInfo; linking: PageInfo[];
         const after = repoint(before, other.path, p.path, oldSlug, next);
         if (after !== before) changes.push({ path: other.path, content: after, baseSha: other.sha });
       }
-      await post('publish', { message: `Move "${pageName(p)}" to ${url}`, changes, moved: [{ from: p.path, to: path }] });
+      const r = await post<Committed>('publish', { message: `Move "${pageName(p)}" to ${url}`, changes, moved: [{ from: p.path, to: path }] });
       const fresh = await loadSite(true);
       if (fresh) await refreshDrafts(fresh.pages);
-      toast('Address changed. The old address now sends visitors to the new one.');
+      afterCommit(r, 'Address changed. The old address now sends visitors to the new one.');
       onClose();
     } catch (e) {
       setError((e as Error).message);
@@ -190,6 +191,7 @@ function MoveDialog({ p, linking, onClose }: { p: PageInfo; linking: PageInfo[];
     <Modal
       title="Change address"
       onClose={onClose}
+      dirty={busy || !same}
       footer={
         <>
           <Btn onClick={onClose}>Cancel</Btn>
@@ -219,7 +221,7 @@ function MoveDialog({ p, linking, onClose }: { p: PageInfo; linking: PageInfo[];
   );
 }
 
-function PageCard({ p, issues, onSettings, onCopy, onMove, onDelete }: { p: PageInfo; issues: number; onSettings: () => void; onCopy: () => void; onMove: () => void; onDelete: () => void }) {
+function PageCard({ p, issues, onSettings, onCopy, onMove, onDelete, onDiscard }: { p: PageInfo; issues: number; onSettings: () => void; onCopy: () => void; onMove: () => void; onDelete: () => void; onDiscard: () => void }) {
   const boot = useStore((s) => s.boot)!;
   const draft = useStore((s) => s.drafts[p.path]);
   const owner = boot.user!.role === 'owner';
@@ -247,7 +249,7 @@ function PageCard({ p, issues, onSettings, onCopy, onMove, onDelete }: { p: Page
               { label: 'Title and Google settings', icon: 'sliders', run: onSettings },
               boot.editor.pages || owner ? { label: 'Make a copy', icon: 'copy', run: onCopy } : null,
               owner && !isNew && !/(^|\/)index\.html?$/i.test(p.path) ? { label: 'Change address', icon: 'link', run: onMove } : null,
-              draft ? { label: isNew ? 'Throw this page away' : 'Discard unpublished changes', icon: 'undo', danger: true, run: () => { dropDraft(p.path); toast(isNew ? 'Page thrown away.' : 'Changes discarded.'); } } : null,
+              draft ? { label: isNew ? 'Throw this page away' : 'Discard unpublished changes', icon: 'undo', danger: true, run: onDiscard } : null,
               owner && !isNew ? { label: 'Delete page', icon: 'trash', danger: true, run: onDelete } : null,
             ].filter((x): x is NonNullable<typeof x> => !!x)}
           />
@@ -267,6 +269,7 @@ export function PagesScreen() {
   const [settings, setSettings] = useState<PageInfo | null>(null);
   const [deleting, setDeleting] = useState<PageInfo | null>(null);
   const [moving, setMoving] = useState<PageInfo | null>(null);
+  const [tossing, setTossing] = useState<PageInfo | null>(null);
   const canAdd = boot.user!.role === 'owner' || boot.editor.pages;
 
   const issueCount = useMemo(() => {
@@ -314,15 +317,11 @@ export function PagesScreen() {
   };
 
   async function remove(p: PageInfo) {
-    try {
-      await post('publish', { message: `Remove the page "${pageName(p)}"`, changes: [{ path: p.path, delete: true, baseSha: p.sha }] });
-      dropDraft(p.path);
-      await loadSite(true);
-      toast('Page deleted. You can bring it back from History.');
-    } catch (e) {
-      toast((e as Error).message, 'error');
-      throw e;
-    }
+    // A failure is thrown on, so the question stays open and says why.
+    const r = await post<Committed>('publish', { message: `Remove the page "${pageName(p)}"`, changes: [{ path: p.path, delete: true, baseSha: p.sha }] });
+    dropDraft(p.path);
+    await loadSite(true);
+    afterCommit(r, 'Page deleted. You can bring it back from History.');
   }
 
   if (!site) {
@@ -366,7 +365,7 @@ export function PagesScreen() {
           </div>
           <div class="grid pages">
             {g.pages.map((p) => (
-              <PageCard key={p.path} p={p} issues={issueCount.get(p.path) || 0} onSettings={() => setSettings(p)} onCopy={() => setAdding(p.path)} onMove={() => setMoving(p)} onDelete={() => setDeleting(p)} />
+              <PageCard key={p.path} p={p} issues={issueCount.get(p.path) || 0} onSettings={() => setSettings(p)} onCopy={() => setAdding(p.path)} onMove={() => setMoving(p)} onDelete={() => setDeleting(p)} onDiscard={() => setTossing(p)} />
             ))}
           </div>
         </section>
@@ -375,6 +374,20 @@ export function PagesScreen() {
       {adding ? <NewPageDialog from={typeof adding === 'string' ? adding : undefined} onClose={() => setAdding(false)} /> : null}
       {moving ? <MoveDialog p={moving} linking={linksTo(moving)} onClose={() => setMoving(null)} /> : null}
       {settings ? <PageSettingsModal path={settings.path} url={settings.url} onClose={() => setSettings(null)} /> : null}
+      {tossing ? (
+        <Confirm
+          title="Throw away these changes?"
+          danger
+          yes="Throw away"
+          body="This cannot be undone. Your live site stays as it is."
+          onClose={() => setTossing(null)}
+          onYes={() => {
+            const isNew = drafts[tossing.path]?.baseSha === null;
+            discardDraft(tossing.path);
+            toast(isNew ? 'Page thrown away.' : 'Changes discarded.');
+          }}
+        />
+      ) : null}
       {deleting ? (
         <Confirm
           title={`Delete "${pageName(deleting)}"?`}

@@ -61,7 +61,7 @@ export function createHub(sites: HubSite[], vars: EnvVars = process.env) {
       try {
         return await get().fetch(req);
       } catch {
-        return Response.json({ error: 'Check the settings for this site on the hub.' }, { status: 500, headers: { 'access-control-allow-origin': origin, vary: 'Origin' } });
+        return Response.json({ error: "This site isn't set up on the editor's server yet. Ask your developer to check its settings." }, { status: 500, headers: { 'access-control-allow-origin': origin, vary: 'Origin' } });
       }
     },
   };

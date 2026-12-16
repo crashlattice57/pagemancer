@@ -1,18 +1,19 @@
 /** One command from a site folder to the open editor. Writes nothing to the site until somebody publishes. */
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import { join, resolve, sep } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
-import { CONFIG_FILE, readConfig, startServer } from '../adapters/node.ts';
-import { detect } from './detect.ts';
+import { CONFIG_FILE, startServer } from '../adapters/node.ts';
+import { BUILT_PAGES, builtPages, detect } from './detect.ts';
 import { self } from './self.ts';
 import { settingsFor } from './setup.ts';
+import { checkOptions, listenProblem, noSiteMessage, packagesInstalled, portFrom, proxyFrom, readSettings, siteFolder, type Flags } from './site.ts';
 
-type Flags = Record<string, string | boolean>;
-const ALLOWED = ['port', 'host', 'proxy', 'open', 'no-open'];
 const PATIENCE = 120_000;
+/** How long the site's own server gets to stop when asked, before it is ended outright. */
+const GRACE = 3000;
 
 /** True when something answers at this address, whatever it says. */
 export function answers(url: string, timeout = 2000): Promise<boolean> {
@@ -68,27 +69,53 @@ export function devCommand(dir: string): { cmd: string; args: string[]; script: 
   return { cmd: manager, args: ['run', script], script };
 }
 
-function stop(child: ChildProcess): void {
-  if (!child.pid || child.exitCode !== null) return;
+/**
+ * Signal the site's server and everything it started. The package manager starts the real server as its own
+ * child, and may be gone itself by now, so on Unix the signal goes to the whole group by its id.
+ * False when nothing is left to signal.
+ */
+function signalSite(child: ChildProcess, signal: 'SIGTERM' | 'SIGKILL' | 0): boolean {
+  if (!child.pid) return false;
   try {
-    // The package manager starts the real server as its own child, so end the whole group.
-    if (process.platform === 'win32') execFileSync('taskkill', ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore' });
-    else process.kill(-child.pid, 'SIGTERM');
+    if (process.platform === 'win32') {
+      if (child.exitCode !== null || child.signalCode !== null) return false;
+      if (signal !== 0) execFileSync('taskkill', ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore' });
+      return true;
+    }
+    process.kill(-child.pid, signal);
+    return true;
   } catch {
-    /* already gone */
+    return false;
   }
 }
 
+/** Ask the site's server to stop, wait until its whole group has ended, and end it outright if it will not. */
+export async function stopSite(child: ChildProcess, grace = GRACE): Promise<void> {
+  const gone = async (within: number) => {
+    for (const until = Date.now() + within; Date.now() < until; ) {
+      if (!signalSite(child, 0)) return true;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    return !signalSite(child, 0);
+  };
+  if (!signalSite(child, 'SIGTERM') || (await gone(grace))) return;
+  signalSite(child, 'SIGKILL');
+  await gone(2000);
+}
+
 /** Start the site and wait until it answers. */
-async function startSite(dir: string, fallback: string, run: { cmd: string; args: string[] }): Promise<{ url: string; child: ChildProcess }> {
+async function startSite(dir: string, fallback: string, run: { cmd: string; args: string[] }, started: (child: ChildProcess) => void): Promise<{ url: string; child: ChildProcess }> {
   const windows = process.platform === 'win32';
   const child = spawn(run.cmd, run.args, {
     cwd: dir, shell: windows, detached: !windows, stdio: ['ignore', 'pipe', 'pipe'],
     // Astro leaves its server running on its own when a coding agent starts it. Here it has to stop with the editor.
     env: { ...process.env, BROWSER: 'none', FORCE_COLOR: '0', ASTRO_DEV_BACKGROUND: process.env.ASTRO_DEV_BACKGROUND || '0' },
   });
+  // Handed over at once, so the site is stopped with the editor even while it is still starting.
+  started(child);
   const said: string[] = [];
   let found = '';
+  let missing = false;
   let guess = '';
   let over = '';
   for (const stream of [child.stdout!, child.stderr!]) {
@@ -105,18 +132,21 @@ async function startSite(dir: string, fallback: string, run: { cmd: string; args
       said.splice(0, said.length - 20);
     });
   }
-  child.on('error', (e) => (over = e.message));
+  child.on('error', (e) => {
+    missing ||= (e as NodeJS.ErrnoException).code === 'ENOENT';
+    over ||= 'It could not be started.';
+  });
   child.on('exit', (code) => (over ||= `It stopped with code ${code ?? 'unknown'}.`));
   const ended = (why: string) => new Error(`The site did not start with "${run.cmd} ${run.args.join(' ')}". ${why}${said.length ? '\n\n' + said.map((l) => '  ' + stripVTControlCharacters(l)).join('\n') : ''}`);
   const until = Date.now() + PATIENCE;
   for (let turn = 0; Date.now() < until; turn++) {
+    if (missing) throw new Error(`${run.cmd} is not installed. Install it, or start the site yourself and add --proxy with its address.`);
     if (over) throw ended(over);
     // Prefer the line that says "Local". After a moment, any address it printed, then the usual one.
     const url = found || (turn > 8 ? guess || fallback : '');
     if (url && (await answers(url))) return { url, child };
     await new Promise((r) => setTimeout(r, 300));
   }
-  stop(child);
   throw ended('It did not answer within two minutes.');
 }
 
@@ -139,79 +169,96 @@ function git(dir: string, args: string[]): string | null {
 }
 
 export async function runStart(args: string[], flags: Flags): Promise<void> {
-  if (args.length > 1) throw new Error('Choose one site folder.');
-  const unknown = Object.keys(flags).find((f) => !ALLOWED.includes(f));
-  if (unknown) throw new Error(`Unknown option --${unknown}. Run pagemancer help to see the choices.`);
-  const dir = resolve(args[0] || '.');
-  if (!statSync(dir, { throwIfNoEntry: false })?.isDirectory()) throw new Error('That folder does not exist.');
+  checkOptions('start', args, flags);
+  // Everything typed on the command line is checked before the site is started.
+  const fixed = flags.port === undefined ? 0 : portFrom(flags.port, 0);
+  const host = typeof flags.host === 'string' ? flags.host : '127.0.0.1';
+  let proxy = proxyFrom(flags.proxy);
+  const dir = siteFolder(args[0]);
   if (git(dir, ['--version']) === null) throw new Error('Pagemancer keeps the history of your site with Git. Install Git from https://git-scm.com, then run this again.');
 
   const site = detect(dir);
-  const raw = readConfig(dir);
-  const saved = existsSync(join(dir, CONFIG_FILE));
-  const kind = saved ? (raw.kind === 'source' ? 'source' : 'html') : site.kind;
-  if (!saved && (site.framework === 'other' || (kind === 'source' && !site.sourceDirs.length))) {
-    throw new Error('No website found in this folder. Run this in the folder that holds your package.json or your HTML pages.');
-  }
+  const raw = readSettings(dir);
+  const saved = !!raw;
+  const kind = raw ? (raw.kind === 'source' ? 'source' : 'html') : site.kind;
+  if (!saved && (site.framework === 'other' || (kind === 'source' && !site.sourceDirs.length))) throw new Error(noSiteMessage(dir));
   // Here the files in this folder are edited, also when the live site saves to GitHub.
   const overrides: Record<string, unknown> = saved ? { storage: { type: 'local' }, state: { type: 'file' } } : settingsFor(site, 'local', '');
 
   console.log(`\nPagemancer\n\n  Site      ${site.label}${saved ? `, with the settings in ${CONFIG_FILE}` : ''}`);
-  let proxy = typeof flags.proxy === 'string' ? flags.proxy.replace(/\/+$/, '') : '';
-  if (proxy && !/^https?:\/\/[^/]+$/.test(proxy)) throw new Error('Give --proxy the address of your running site, such as http://localhost:3000.');
-  let child: ChildProcess | undefined;
-  if (proxy) {
-    if (!(await answers(proxy))) throw new Error(`Nothing answers at ${proxy}. Start the site first.`);
-  } else if (kind === 'source') {
-    const busy = await answers(site.dev);
-    const own = busy ? ownServer(dir, site.dev) : false;
-    if (own !== false) {
-      proxy = site.dev;
-      console.log(`  Running   ${proxy}, already started${own ? '' : '. If that is another site, stop it and run this again'}`);
-    } else {
-      const run = devCommand(dir);
-      if (!run) throw new Error('This project has no "dev" or "start" script. Start the site yourself, then add --proxy with its address.');
-      if (!existsSync(join(dir, 'node_modules')) && !existsSync(join(dir, '.pnp.cjs'))) throw new Error(`The site's own packages are not installed yet. Run "${run.cmd} install" here, then run this again.`);
-      console.log(`  Starting  ${run.cmd} ${run.args.join(' ')}`);
-      try {
-        ({ url: proxy, child } = await startSite(dir, site.dev, run));
-      } catch (e) {
-        throw busy ? new Error(`${(e as Error).message}\n\nAnother site is already using ${site.dev}. Stop it, then run this again.`) : e;
-      }
-      console.log(`  Running   ${proxy}`);
-    }
-  }
-  const end = () => child && stop(child);
-  process.on('exit', end);
-  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(signal, () => process.exit(0));
-  child?.on('exit', () => {
-    console.error('\nThe site stopped, so the editor stopped too.');
-    process.exit(1);
-  });
+  // The pages that are edited: the folder the settings name when there are settings, the one found otherwise.
+  if (kind === 'html' && builtPages(dir, site, raw)) console.log(`  Check     ${BUILT_PAGES}`);
 
-  const host = typeof flags.host === 'string' ? flags.host : '127.0.0.1';
-  const fixed = typeof flags.port === 'string' ? Number(flags.port) : 0;
-  if (flags.port !== undefined && !(Number.isInteger(fixed) && fixed > 0 && fixed < 65536)) throw new Error('Give --port a number, such as 4700.');
-  let port = fixed || 4700;
-  let started: Awaited<ReturnType<typeof startServer>> | undefined;
-  while (!started) {
-    try {
-      started = await startServer({ dir, port, host, serveSite: kind === 'html' && !proxy, proxy: proxy || undefined, overrides });
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw e;
-      if (fixed || port >= 4720) throw new Error(`Port ${port} is in use. Choose another with --port.`);
-      port += 1;
+  // The site's server is stopped with the editor, however the editor ends: Ctrl+C, a failed start, or the site stopping first.
+  let child: ChildProcess | undefined;
+  let ending: Promise<void> | undefined;
+  /** Set when the editor could not start and the site is being stopped because of that. */
+  let failed = false;
+  const shutdown = (code: number, say = ''): Promise<void> =>
+    (ending ??= (async () => {
+      if (say) console.error(say);
+      if (child) await stopSite(child);
+      process.exit(code);
+    })());
+  // Last resort, for an exit that did not go through shutdown. Nothing can be waited for here.
+  process.on('exit', () => child && signalSite(child, 'SIGKILL'));
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(signal, () => void shutdown(0));
+
+  try {
+    if (proxy) {
+      if (!(await answers(proxy))) throw new Error(`Nothing answers at ${proxy}. Start the site first.`);
+    } else if (kind === 'source') {
+      const busy = await answers(site.dev);
+      const own = busy ? ownServer(dir, site.dev) : false;
+      if (own !== false) {
+        proxy = site.dev;
+        console.log(`  Running   ${proxy}, already started${own ? '' : '. If that is another site, stop it and run this again'}`);
+      } else {
+        const run = devCommand(dir);
+        if (!run) throw new Error('This project has no "dev" or "start" script. Start the site yourself, then add --proxy with its address.');
+        if (!packagesInstalled(dir)) throw new Error(`The site's own packages are not installed yet. Run "${run.cmd} install" here, then run this again.`);
+        console.log(`  Starting  ${run.cmd} ${run.args.join(' ')}`);
+        try {
+          ({ url: proxy } = await startSite(dir, site.dev, run, (c) => (child = c)));
+        } catch (e) {
+          throw busy ? new Error(`${(e as Error).message}\n\nAnother site is already using ${site.dev}. Stop it, then run this again.`) : e;
+        }
+        console.log(`  Running   ${proxy}`);
+      }
     }
+    child?.on('exit', () => void (ending || failed || shutdown(1, '\nThe site stopped, so the editor stopped too.')));
+    // The package manager may have ended in the moment between the site answering and this line.
+    if (child && (child.exitCode !== null || child.signalCode !== null)) return await shutdown(1, '\nThe site stopped, so the editor stopped too.');
+
+    let port = fixed || 4700;
+    let started: Awaited<ReturnType<typeof startServer>> | undefined;
+    while (!started) {
+      try {
+        started = await startServer({ dir, port, host, serveSite: kind === 'html' && !proxy, proxy: proxy || undefined, overrides });
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw listenProblem(e, port, host);
+        if (fixed || port >= 4720) throw listenProblem(e, port, host);
+        port += 1;
+      }
+    }
+    const { loaded } = started;
+    const address = `http://${host === '127.0.0.1' || host === '0.0.0.0' ? 'localhost' : host}:${port}${loaded.config.basePath}`;
+    const first = !(await loaded.app.auth.users()).length;
+    // What follows # stays in the browser. It is never sent over the network or written to a log.
+    const who = new URLSearchParams({ name: git(dir, ['config', 'user.name']) || '', email: git(dir, ['config', 'user.email']) || '' });
+    const link = first ? `${address}#/setup/${encodeURIComponent(loaded.env.setupCode)}?${who}` : address;
+    const opened = flags['no-open'] !== true && openBrowser(link);
+    console.log(`  Editor    ${address}\n`);
+    if (first) console.log(`${opened ? 'Your browser is opening. If it does not, open' : 'Open'} this link to choose your password:\n\n  ${link}\n`);
+    else console.log(`${opened ? 'Your browser is opening.' : 'Open the address above.'} Sign in with the account you made before.\n`);
+    console.log(`${git(dir, ['rev-parse', '--show-toplevel']) ? '' : 'This folder has no Git history yet, so Pagemancer starts one.\n'}Nothing on your site changes until you press Publish, and nothing leaves this computer.\nTo put the editor on your live site, run: ${self()} setup\nPress Ctrl+C to stop.`);
+  } catch (e) {
+    // A site that was started and then failed, or never answered, is not left running behind the error.
+    // When the editor is already stopping (Ctrl+C while the site was starting), that is what ends this run, not the error.
+    if (ending) return await ending;
+    // Stopping the site here is on purpose. What went wrong is what the person is told, not that the site stopped.
+    failed = true;
+    if (child) await stopSite(child);
+    throw e;
   }
-  const { loaded } = started;
-  const address = `http://${host === '127.0.0.1' || host === '0.0.0.0' ? 'localhost' : host}:${port}${loaded.config.basePath}`;
-  const first = !(await loaded.app.auth.users()).length;
-  // What follows # stays in the browser. It is never sent over the network or written to a log.
-  const who = new URLSearchParams({ name: git(dir, ['config', 'user.name']) || '', email: git(dir, ['config', 'user.email']) || '' });
-  const link = first ? `${address}#/setup/${encodeURIComponent(loaded.env.setupCode)}?${who}` : address;
-  const opened = flags['no-open'] !== true && openBrowser(link);
-  console.log(`  Editor    ${address}\n`);
-  if (first) console.log(`${opened ? 'Your browser is opening. If it does not, open' : 'Open'} this link to choose your password:\n\n  ${link}\n`);
-  else console.log(`${opened ? 'Your browser is opening.' : 'Open the address above.'} Sign in with the account you made before.\n`);
-  console.log(`${git(dir, ['rev-parse', '--show-toplevel']) ? '' : 'This folder has no Git history yet, so Pagemancer starts one.\n'}Nothing on your site changes until you press Publish, and nothing leaves this computer.\nTo put the editor on your live site, run: ${self()} setup\nPress Ctrl+C to stop.`);
 }

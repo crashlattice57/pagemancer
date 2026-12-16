@@ -91,8 +91,10 @@ export class SourceDoc {
     this.text = text;
     this.byId.clear();
     this.warnings = [];
-    const doc = parse(text, { sourceCodeLocationInfo: true });
-    this.root = this.build(doc.childNodes as any[], null, 0, text.length, 0, false);
+    // A byte order mark at the start of a file is not markup. It stays in the text and the page is read from just after it.
+    const skip = text.charCodeAt(0) === 0xfeff ? 1 : 0;
+    const doc = parse(skip ? text.slice(skip) : text, { sourceCodeLocationInfo: true });
+    this.root = this.build(doc.childNodes as any[], null, skip, text.length, skip, false);
   }
 
   get(id: number): SNode | undefined {
@@ -278,7 +280,9 @@ export class SourceDoc {
       }
       if (next != null && next !== tag) edits.push({ start: n.start, end: n.startTagEnd, text: next });
     }
-    return applySplices(this.text, edits);
+    const out = applySplices(this.text, edits);
+    // The copy shown in the editor starts at the markup, as a browser reading the file would.
+    return out.charCodeAt(0) === 0xfeff ? out.slice(1) : out;
   }
 
   /** Annotated source of one element's children (after an in-place text edit). */

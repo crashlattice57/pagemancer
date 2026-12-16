@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { changedWords, changesBetween, plainText } from '../../engine/merge.ts';
-import { ApiError, get, post, type Commit } from '../api.ts';
+import { ApiError, get, post, type Commit, type Committed } from '../api.ts';
 import { codeWords, fileLabel, isWordingFile, pageName } from '../lib.ts';
+import { afterCommit } from '../publish.ts';
 import { loadSite, toast, useStore } from '../store.ts';
 import { Btn, Confirm, Icon, clock, dayLabel, go, initials } from '../ui.tsx';
 
@@ -161,17 +162,14 @@ export function HistoryScreen() {
   useEffect(() => { void load(0); }, []);
 
   async function revert(entry: Commit) {
-    try {
-      await post('revert', { id: entry.id });
-      toast('Undone. It is live as soon as the site finishes updating.');
-      setFilter('All changes');
-      setEntries([]);
-      setMore(false);
-      const [, site] = await Promise.all([load(0), loadSite(true)]);
-      if (!site) toast('Couldn’t refresh the pages. Reload to see the latest version.', 'error');
-    } catch (e) {
-      toast((e as Error).message, 'error');
-    }
+    // A failure is thrown on, so the question stays open and says why.
+    const r = await post<Committed>('revert', { id: entry.id });
+    setFilter('All changes');
+    setEntries([]);
+    setMore(false);
+    const [, site] = await Promise.all([load(0), loadSite(true)]);
+    afterCommit(r, 'Undone. It is live as soon as the site finishes updating.');
+    if (!site) toast('Couldn’t refresh the pages. Reload to see the latest version.', 'error');
   }
 
   const days = new Map<string, Commit[]>();

@@ -4,8 +4,9 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { applySetup, planSetup } from '../src/cli/setup.ts';
+import { BUILT_PAGES, builtOutput, detect } from '../src/cli/detect.ts';
 import { verifyDeployment } from '../src/cli/verify.ts';
 import { frameIssue } from '../src/cli/compatibility.ts';
 
@@ -24,6 +25,15 @@ function nextSite(t: TestContext, app = 'app') {
 }
 
 const settings = 'site-admin.config.json';
+// The command line as a person runs it. PAGEMANCER_CLI points these tests at another copy of it, built or source.
+const GIVEN = process.env.PAGEMANCER_CLI || 'src/cli/main.ts';
+const ENTRY = [...(GIVEN.endsWith('.ts') ? ['--import', import.meta.resolve('tsx')] : []), resolve(GIVEN)];
+
+/** Run the command line with its input and output in pipes, the way a script or a coding agent does. */
+function piped(args: string[], env: Record<string, string | undefined> = {}) {
+  const r = spawnSync(process.execPath, [...ENTRY, ...args], { encoding: 'utf8', timeout: 120_000, env: { ...process.env, ...env } });
+  return { status: r.status, out: r.stdout, err: r.stderr };
+}
 const route = 'pagemancer/[[...path]]/route.ts';
 
 test('setup plans the right import for both App Router layouts, then installs once', async t => {
@@ -145,9 +155,10 @@ test('CLI always previews in a pipe and doctor never writes, including with --ye
   const dir = temp(t);
   writeFileSync(join(dir, 'index.html'), '<html><title>Three Parks</title></html>');
   const run = (...args: string[]) => {
-    const result = spawnSync(process.execPath, ['--import', 'tsx', 'src/cli/main.ts', ...args, '--json', dir], { encoding: 'utf8' });
-    assert.equal(result.status, 0, result.stderr);
-    return JSON.parse(result.stdout);
+    const result = piped([...args, '--json', dir]);
+    // Setup that was neither told to write nor to only review says so with its own exit status.
+    assert.equal(result.status, args.join() === 'setup' ? 2 : 0, result.err);
+    return JSON.parse(result.out);
   };
   assert.deepEqual(run('setup').created, []);
   assert.deepEqual(run('doctor', '--yes').created, []);
@@ -242,5 +253,150 @@ test('setup puts the editor on Vercel, Netlify and Cloudflare as a function', as
     delete process.env.SITE_ADMIN_SECRET;
     const again = await planSetup(dir, options);
     assert.ok(host !== 'vercel' || again.blockers.length === 0, again.blockers.join());
+  }
+});
+
+test('setup that cannot ask and was not told to write says so first and exits with status 2', t => {
+  const dir = temp(t);
+  writeFileSync(join(dir, 'index.html'), '<html><title>Three Parks</title></html>');
+  const unasked = piped(['setup', dir]);
+  assert.equal(unasked.status, 2, unasked.err);
+  assert.equal(unasked.err.trim(), 'Nothing was written, because setup could not ask its questions here. Add --yes to create the listed files, or --dry-run to only review them.');
+  assert.match(unasked.out, /Create    site-admin\.config\.json/);
+  assert.equal(existsSync(join(dir, settings)), false);
+
+  const review = piped(['setup', dir, '--dry-run']);
+  assert.equal(review.status, 0, review.err);
+  assert.equal(review.err, '');
+  assert.equal(piped(['doctor', dir]).status, 0);
+  assert.equal(existsSync(join(dir, settings)), false);
+
+  const write = piped(['setup', dir, '--yes']);
+  assert.equal(write.status, 0, write.err);
+  assert.match(write.out, /Setup wrote 1 file\./);
+  // With the files in place there is nothing left to ask about.
+  const again = piped(['setup', dir]);
+  assert.equal(again.status, 0, again.err);
+  assert.match(again.out, /The files are already in place\./);
+});
+
+test('with something to fix, the check lists no files to create and does not point at setup', t => {
+  const dir = temp(t);
+  for (const command of ['doctor', 'setup']) {
+    const r = piped([command, dir]);
+    assert.equal(r.status, 1, command);
+    assert.match(r.out, /Fix       Could not find a site here\./);
+    assert.doesNotMatch(r.out, /^(Create|Change|Keep) /m, r.out);
+  }
+  const doctor = piped(['doctor', dir]);
+  assert.doesNotMatch(doctor.out, /run setup again/);
+  assert.match(doctor.out, /Resolve the items marked Fix, then run doctor again\. Nothing was changed\./);
+  // The plan for a script is complete either way.
+  assert.deepEqual(JSON.parse(piped(['doctor', dir, '--json']).out).files, [{ path: settings, action: 'create' }]);
+});
+
+test('on a folder it does not recognise, setup stops before its first question', { skip: process.platform !== 'linux' || spawnSync('script', ['--version']).status !== 0 }, t => {
+  const dir = temp(t);
+  // "script" gives the command a terminal, so setup believes a person is there to answer.
+  const quoted = [process.execPath, ...ENTRY, 'setup', dir].map(a => `'${a}'`).join(' ');
+  const r = spawnSync('script', ['-qec', quoted, '/dev/null'], { encoding: 'utf8', input: '', timeout: 60_000 });
+  assert.match(r.stdout, /Fix       Could not find a site here\./, r.stdout + r.stderr);
+  assert.doesNotMatch(r.stdout, /Where does the site run\?|You can review all files/);
+  assert.equal(r.status, 1, r.stdout);
+});
+
+test('the GitHub token link shows on every run that still needs the token', t => {
+  const dir = temp(t);
+  writeFileSync(join(dir, 'index.html'), '<html><title>Three Parks</title></html>');
+  const args = ['setup', dir, '--host', 'netlify', '--repo', 'owner/guide', '--branch', 'main', '--yes'];
+  const link = /Make the token here\..*\n\s+https:\/\/github\.com\/settings\/personal-access-tokens\/new\?\S*target_name=owner/;
+  const first = piped(args, { SITE_ADMIN_GITHUB_TOKEN: undefined, GITHUB_TOKEN: undefined });
+  assert.equal(first.status, 0, first.err);
+  assert.match(first.out, /Setup wrote 2 files\./);
+  assert.match(first.out, link);
+  // Secrets are still only ever shown on a person's own screen.
+  assert.doesNotMatch(first.out, /SITE_ADMIN_SECRET\s+[0-9a-f]{64}/);
+  const second = piped(args, { SITE_ADMIN_GITHUB_TOKEN: undefined });
+  assert.match(second.out, /The files are already in place\./);
+  assert.match(second.out, link);
+  const withToken = piped(args, { SITE_ADMIN_GITHUB_TOKEN: 'set-on-this-machine' });
+  assert.equal(withToken.status, 0, withToken.err);
+  assert.doesNotMatch(withToken.out, /personal-access-tokens/);
+  const asJson = piped([...args, '--json'], { SITE_ADMIN_GITHUB_TOKEN: undefined });
+  assert.doesNotMatch(asJson.out, /personal-access-tokens|owner\/guide/);
+});
+
+test('pages in a build folder get a warning, hand-written ones do not, and neither is blocked', async t => {
+  const page = '<html><title>Three Parks</title></html>';
+  const make = (files: Record<string, string>) => {
+    const dir = temp(t);
+    for (const [path, body] of Object.entries(files)) {
+      mkdirSync(join(dir, path, '..'), { recursive: true });
+      writeFileSync(join(dir, path), body);
+    }
+    return dir;
+  };
+  const built: Record<string, string>[] = [
+    { 'dist/index.html': page, 'package.json': '{"scripts":{"build":"make-the-site"}}' },
+    { 'public/index.html': page, 'hugo.toml': '' },
+    { 'public/index.html': page, 'config.toml': '', 'themes/plain/theme.toml': '' },
+    { '_site/a.html': page, '_site/b.html': page, '_config.yml': '' },
+    { 'build/index.html': page, 'eleventy.config.mjs': '' },
+  ];
+  for (const files of built) {
+    const dir = make(files);
+    assert.equal(builtOutput(dir, detect(dir)), true, Object.keys(files).join());
+    const plan = await planSetup(dir);
+    assert.ok(plan.warnings.includes(BUILT_PAGES), Object.keys(files).join());
+    assert.deepEqual(plan.blockers, []);
+  }
+  const written: Record<string, string>[] = [
+    { 'public/index.html': page },
+    { 'index.html': page, 'package.json': '{"scripts":{"build":"make-the-site"}}' },
+    { 'site/index.html': page, 'dist/index.html': page, 'package.json': '{"scripts":{"build":"make-the-site"}}' },
+    { 'public/index.html': page, 'config.toml': '' },
+  ];
+  for (const files of written) {
+    const dir = make(files);
+    assert.equal(builtOutput(dir, detect(dir)), false, Object.keys(files).join());
+    assert.ok(!(await planSetup(dir)).warnings.includes(BUILT_PAGES));
+  }
+  const dir = make(built[0]);
+  const doctor = piped(['doctor', dir]);
+  assert.equal(doctor.status, 0, doctor.err);
+  assert.ok(doctor.out.includes('Check     ' + BUILT_PAGES), doctor.out);
+});
+
+test('settings that point at a build folder get the warning from doctor and setup, however the folder is written', async t => {
+  const page = '<html><title>Three Parks</title></html>';
+  for (const root of ['dist', './dist/', './dist', 'dist/']) {
+    // Pages written by hand at the top, a build script, and settings that say the built copies are the ones to edit.
+    const dir = temp(t);
+    mkdirSync(join(dir, 'dist'));
+    writeFileSync(join(dir, 'index.html'), page);
+    writeFileSync(join(dir, 'dist/index.html'), page);
+    writeFileSync(join(dir, 'package.json'), '{"scripts":{"build":"make-the-site"}}');
+    assert.equal(detect(dir).root, '.', 'the pages found are the ones at the top');
+    writeFileSync(join(dir, 'site-admin.config.json'), JSON.stringify({ siteName: 'Three Parks', root, basePath: '/pagemancer', storage: { type: 'local' } }));
+    assert.ok((await planSetup(dir)).warnings.includes(BUILT_PAGES), root);
+    const doctor = piped(['doctor', dir]);
+    assert.ok(doctor.out.includes('Check     ' + BUILT_PAGES), root + '\n' + doctor.out + doctor.err);
+  }
+  // Settings that name the hand-written folder get no warning, though a build folder sits beside it.
+  const dir = temp(t);
+  mkdirSync(join(dir, 'dist'));
+  writeFileSync(join(dir, 'index.html'), page);
+  writeFileSync(join(dir, 'dist/index.html'), page);
+  writeFileSync(join(dir, 'package.json'), '{"scripts":{"build":"make-the-site"}}');
+  writeFileSync(join(dir, 'site-admin.config.json'), JSON.stringify({ siteName: 'Three Parks', root: './', basePath: '/pagemancer', storage: { type: 'local' } }));
+  assert.ok(!(await planSetup(dir)).warnings.includes(BUILT_PAGES));
+});
+
+test('every Wrangler settings file is recognised as Cloudflare', t => {
+  for (const name of ['wrangler.toml', 'wrangler.jsonc', 'wrangler.json']) {
+    const dir = temp(t);
+    writeFileSync(join(dir, 'index.html'), '<html></html>');
+    writeFileSync(join(dir, name), '');
+    assert.equal(detect(dir).host, 'cloudflare', name);
   }
 });

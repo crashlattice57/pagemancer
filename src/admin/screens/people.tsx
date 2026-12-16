@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { del, get, patch, post, type Me } from '../api.ts';
 import { signOut } from '../session.ts';
+import { say } from '../errors.ts';
 import { toast, useStore } from '../store.ts';
 import { Btn, Confirm, Field, MenuBtn, Modal, copyText, initials, timeAgo } from '../ui.tsx';
 
@@ -45,20 +46,22 @@ function Invite({ onClose, onInvite }: { onClose: () => void; onInvite: (result:
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<Me['role']>('editor');
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
 
   async function invite() {
     setBusy(true);
+    setError('');
     try {
       onInvite(await post<SignInLink>('users', { name: name.trim(), email: email.trim(), role }));
     } catch (e) {
-      toast((e as Error).message, 'error');
+      setError(say(e));
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <Modal title="Invite someone" onClose={() => { if (!busy) onClose(); }}>
+    <Modal title="Invite someone" dirty={busy || !!name.trim() || !!email.trim()} onClose={() => { if (!busy) onClose(); }}>
       <form class="col" style="gap:16px" onSubmit={(e) => { e.preventDefault(); void invite(); }}>
         <Field label="Name">
           <input class="input" aria-label="Name" required autofocus maxLength={80} value={name} onInput={(e) => setName(e.currentTarget.value)} />
@@ -80,6 +83,7 @@ function Invite({ onClose, onInvite }: { onClose: () => void; onInvite: (result:
             ))}
           </div>
         </div>
+        {error ? <p class="error-text" role="alert">{error}</p> : null}
         <Btn kind="primary" type="submit" busy={busy} disabled={!name.trim() || !email.trim()}>Create invitation link</Btn>
       </form>
     </Modal>
@@ -95,6 +99,7 @@ export function PeopleScreen() {
   const [result, setResult] = useState<SignInLink | null>(null);
   const [removing, setRemoving] = useState<Me | null>(null);
   const [demoting, setDemoting] = useState(false);
+  const [promoting, setPromoting] = useState<Me | null>(null);
   const [busy, setBusy] = useState('');
 
   async function load() {
@@ -174,7 +179,7 @@ export function PeopleScreen() {
                 </div>
                 {busy ? <Btn busy={busy === u.id} disabled icon="more" label="Manage access" /> :
                   <MenuBtn size="" label={`Manage access for ${displayName(u)}`} items={[
-                    { label: u.role === 'owner' ? 'Make editor' : 'Make owner', icon: 'people', run: () => u.id === me?.id ? setDemoting(true) : update(u, 'role') },
+                    { label: u.role === 'owner' ? 'Make editor' : 'Make owner', icon: 'people', run: () => u.id === me?.id ? setDemoting(true) : u.role === 'owner' ? update(u, 'role') : setPromoting(u) },
                     { label: 'New sign-in link', icon: 'link', run: () => update(u, 'link') },
                     ...(u.id === me?.id ? [] : [{ label: 'Remove', icon: 'trash', danger: true, run: () => setRemoving(u) }]),
                   ]} />}
@@ -192,6 +197,8 @@ export function PeopleScreen() {
       {result && <LinkResult result={result} onClose={() => setResult(null)} />}
       {removing && <Confirm title="Remove access?" danger yes="Remove" onClose={() => setRemoving(null)} onYes={() => update(removing, 'remove')}
         body={<p style="overflow-wrap:anywhere">{displayName(removing)} will lose access to this site. Their published changes will stay on the site.</p>} />}
+      {promoting && <Confirm title={`Make ${displayName(promoting)} an owner?`} yes="Make owner" onClose={() => setPromoting(null)} onYes={() => update(promoting, 'role')}
+        body={<p style="overflow-wrap:anywhere">Owners can add and remove people and delete pages.</p>} />}
       {demoting && me && <Confirm title="Switch to editor?" yes="Make editor" onClose={() => setDemoting(false)} onYes={() => update(me, 'role')}
         body="You’ll need to sign in again. Only another owner can give you owner access back." />}
     </>

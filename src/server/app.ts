@@ -14,10 +14,11 @@ import { indexFile } from '../engine/live-index.ts';
 import type { SourceFile } from '../engine/live-types.ts';
 import { writeEntries } from '../engine/live-write.ts';
 import { copyPage, PageError, pageSource, removePage } from '../engine/page-copy.ts';
-import { HttpError } from './errors.ts';
+import { HttpError, ownerError } from './errors.ts';
 import { Limiter, waitMessage, type Limit } from './limit.ts';
 import { discoverRoutes, type RouteProvider } from './modules.ts';
-import type { Change, ChangeRequest, Env, Role, SiteConfig, StateStore, Storage, User } from './types.ts';
+import { readText, tryText } from './text.ts';
+import type { Change, ChangeRequest, Env, NotSent, Role, SiteConfig, StateStore, Storage, User } from './types.ts';
 import { addRedirectLine, addVercelRedirect, forwardPage, updateSitemap, type SitemapOps } from './upkeep.ts';
 
 export interface AppDeps {
@@ -280,6 +281,32 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
     }).catch(() => undefined);
   }
 
+  /**
+   * The answer to anything that saved a change. A change that is saved here but has not reached the publishing branch
+   * is still a success, and the answer says so. The host is told to rebuild only once the change is there to build from.
+   */
+  function committed(r: { commit?: string; notSent?: NotSent }, event: string, data: Record<string, unknown>, more: Record<string, unknown> = {}): Response {
+    if (!r.notSent) hook(event, { ...data, commit: r.commit });
+    return json({ commit: r.commit, ...more, ...(r.notSent ? { notSent: r.notSent } : {}) });
+  }
+
+  /** Bring in changes made elsewhere. When that also sent a change an earlier publish could not, the host hears of it now. */
+  async function sync(): Promise<void> {
+    const r = await storage.sync().catch(() => undefined);
+    if (r && r.caughtUp) hook('publish', { by: '', message: 'Saved changes sent', files: [], commit: r.commit ?? (await storage.head().catch(() => '')) });
+  }
+
+  /** How a page is named in a message: by its title when it has one. */
+  function named(content: unknown): string {
+    let title = '';
+    try {
+      title = typeof content === 'string' ? pageMeta(content).title.slice(0, 80) : '';
+    } catch {
+      /* a page that cannot be read has no name to show */
+    }
+    return title ? `"${title}"` : 'this page';
+  }
+
   function linkFor(req: Request, t: string): string {
     const origin = siteOrigin(req);
     return `${origin}${base}/#/welcome/${t}`;
@@ -296,7 +323,7 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
     if (hit) return hit;
     const f = await storage.read(path);
     if (!f) return null;
-    const m = pageMeta(new TextDecoder().decode(f.bytes));
+    const m = pageMeta(readText(f.bytes));
     if (metaCache.size > 2000) metaCache.clear();
     metaCache.set(f.sha, m);
     return m;
@@ -312,7 +339,7 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
     const m = req.method;
     const mutating = m !== 'GET' && m !== 'HEAD';
     if (mutating) {
-      if (req.headers.get('x-site-admin') !== '1') throw new HttpError(400, 'The request is missing its safety header.');
+      if (req.headers.get('x-site-admin') !== '1') throw new HttpError(400, "This request didn't come from the editor, so it was refused. Reload the editor and try again.");
       const origin = crossOrigin(req);
       if (origin && !(deps.allowedOrigins || []).includes(origin)) throw new HttpError(403, 'This address is not allowed to use the admin.');
     }
@@ -413,7 +440,9 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
         hook('invite', { email: r.user.email, role, link, by: me.email });
         return json({ user: publicUser(r.user), link });
       } catch (e) {
-        throw new HttpError(409, (e as Error).message);
+        if (ownerError(e)) throw e;
+        console.error('[site-admin]', e);
+        throw new HttpError(500, 'The invite could not be made. Try again in a minute.');
       }
     }
     const userMatch = /^users\/([\w-]+)(\/link)?$/.exec(path);
@@ -441,7 +470,7 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
 
     // ---- the site
     if (path === 'site' && m === 'GET') {
-      await storage.sync().catch(() => undefined);
+      await sync();
       const [head, files] = await Promise.all([storage.head(), storage.list()]);
       const pages: Record<string, unknown>[] = [];
       const media: Record<string, unknown>[] = [];
@@ -461,17 +490,17 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
       }
       const routes = deps.source ? await discoverRoutes(deps.source, deps.routes, base) : [];
       const layouts = [...components.values()].filter(component => component.fields[0].type === 'order');
-      return json({ head, pages, media, routes, forwards, ...(layouts.length ? { layouts } : {}), hasSitemap: files.some((f) => /(^|\/)sitemap\.xml$/.test(f.path)) });
+      return json({ head, pages, media, routes, forwards, ...(layouts.length ? { layouts } : {}), hasSitemap: files.some((f) => /(^|\/)sitemap\.xml$/.test(f.path)), notSent: storage.notSent?.() ?? false });
     }
     if (path === 'file' && m === 'GET') {
       const p = url.searchParams.get('path') || '';
       const ref = url.searchParams.get('ref') || undefined;
       const wording = !!deps.source && safeRelative(p) && deps.source.canWrite(p);
       if (classifyPath(cfg, p) !== 'page' && !wording) throw new HttpError(404, 'That page does not exist.');
-      if (ref && !/^[0-9a-f]{7,40}\^?$/.test(ref)) throw new HttpError(400, 'Bad version.');
+      if (ref && !/^[0-9a-f]{7,40}\^?$/.test(ref)) throw new HttpError(400, "That saved version can't be found.");
       const f = await storage.read(p, ref);
       if (!f) throw new HttpError(404, 'That page does not exist.');
-      return json({ path: p, sha: f.sha, content: new TextDecoder().decode(f.bytes) });
+      return json({ path: p, sha: f.sha, content: readText(f.bytes) });
     }
     if (path === 'raw' && m === 'GET') {
       const p = url.searchParams.get('path') || '';
@@ -495,14 +524,14 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
       const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') || 30)));
       const skip = Math.max(0, Number(url.searchParams.get('skip') || 0));
       const p = url.searchParams.get('path') || undefined;
-      if (p && !safeRelative(p)) throw new HttpError(400, 'Bad path.');
-      await storage.sync().catch(() => undefined);
+      if (p && !safeRelative(p)) throw new HttpError(400, "That file can't be opened here.");
+      await sync();
       const commits = await storage.history({ path: p, limit, skip });
       return json({ commits });
     }
     if (path === 'revert' && m === 'POST') {
       const b = await body<{ id: string }>(req);
-      if (!/^[0-9a-f]{7,40}$/.test(b.id || '')) throw new HttpError(400, 'Bad version.');
+      if (!/^[0-9a-f]{7,40}$/.test(b.id || '')) throw new HttpError(400, "That saved version can't be found.");
       if (me.role !== 'owner') {
         // Editors may only undo changes that touched pages and media, never code.
         const hist = await storage.history({ limit: 100 });
@@ -512,14 +541,13 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
         for (const f of c.files) {
           if (classifyPath(cfg, f.path) !== 'page' || f.status === 'added') continue;
           const [now, old] = await Promise.all([storage.read(f.path), storage.read(f.path, c.id + '^')]);
-          if (old && addsRisk(now ? new TextDecoder().decode(now.bytes) : '', new TextDecoder().decode(old.bytes))) throw new HttpError(403, 'Only an owner can undo that change.');
+          if (old && addsRisk(now ? readText(now.bytes) : '', readText(old.bytes))) throw new HttpError(403, 'Only an owner can undo that change.');
         }
       }
       const r = await storage.revert(b.id, { name: me.name || me.email, email: me.email });
       if (r.conflict) throw new HttpError(409, 'Later changes build on this one, so it cannot be undone on its own. Open the page and change it back by hand.');
       metaCache.clear();
-      hook('undo', { by: me.email, commit: r.commit });
-      return json({ commit: r.commit });
+      return committed(r, 'undo', { by: me.email });
     }
     if (path === 'live' && m === 'GET') {
       const p = url.searchParams.get('path') || '';
@@ -556,7 +584,7 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
     // ---- framework source (live editing)
     if (deps.source) {
       if (path === 'source/index' && m === 'GET') {
-        await storage.sync().catch(() => undefined);
+        await sync();
         const index = await deps.source.index();
         if (url.searchParams.get('scope') === '1') return json({ head: index.head, impact: index.impact });
         return json(components.size ? { ...index, components: [...components.values()] } : index);
@@ -575,7 +603,7 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
           if (!r) throw new HttpError(404, 'File not found.');
           return json(r);
         } catch (e) {
-          if (e instanceof HttpError) throw e;
+          if (ownerError(e)) throw e;
           throw new HttpError(409, 'The site\'s code changed in that spot a moment ago. The page will reload so you can try again.', { stale: true });
         }
       }
@@ -638,7 +666,7 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
         if (components.has(p) || !['copy', 'remove', 'up', 'down'].includes(b.op)) throw new HttpError(400, 'That change could not be read.');
         const f = await storage.read(p);
         const r = changeBlock(p, content, Number(b.start), Number(b.end), b.op);
-        return json({ ...r, base: f ? new TextDecoder().decode(f.bytes) : '', sha: f ? f.sha : null, entries: indexFile({ path: p, content: r.content }) });
+        return json({ ...r, base: f ? readText(f.bytes) : '', sha: f ? f.sha : null, entries: indexFile({ path: p, content: r.content }) });
       }
       if (what === 'page-source') return json({ source: pageSource(site, files, String(b.url || '')) });
       if (what === 'page-copy') {
@@ -651,7 +679,7 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
           if (!deps.source.canWrite(file.path)) throw new HttpError(403, 'A page cannot be added at that address.');
           const now = await storage.read(file.path);
           if (now && file.isNew) throw new HttpError(400, 'A page with that address already exists. Change the address.');
-          out.push({ ...file, base: now ? new TextDecoder().decode(now.bytes) : '', sha: now ? now.sha : null });
+          out.push({ ...file, base: now ? readText(now.bytes) : '', sha: now ? now.sha : null });
         }
         return json({ page: { ...page, files: out } });
       }
@@ -665,10 +693,9 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
       }
       const r = await storage.commit({ message: `Delete the page ${url}`, author: { name: me.name || me.email, email: me.email }, changes });
       if (r.conflicts?.length) throw new HttpError(409, 'The site changed a moment ago. Try again.');
-      hook('publish', { by: me.email, message: `Delete the page ${url}`, files: changes.map((c) => c.path), commit: r.commit });
-      return json({ commit: r.commit });
+      return committed(r, 'publish', { by: me.email, message: `Delete the page ${url}`, files: changes.map((c) => c.path) });
     } catch (e) {
-      if (e instanceof HttpError) throw e;
+      if (ownerError(e)) throw e;
       if (e instanceof PageError) throw new HttpError(400, e.message);
       const message = (e as Error).message;
       if (message === 'source changed' || message === 'nothing to swap with') throw new HttpError(409, 'The site\'s code changed in that spot a moment ago. The page will reload so you can try again.', { stale: true });
@@ -718,7 +745,7 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
       seen.add(p);
       const sourceWrite = !!deps.source && deps.source.canWrite(p) && safeRelative(p) && !/\.html?$/i.test(p) && !isMediaPath(p);
       const kind = sourceWrite ? 'source' : classifyPath(cfg, p);
-      if (!kind) throw new HttpError(403, `"${p}" cannot be changed from the admin.`);
+      if (!kind) throw new HttpError(403, 'This file cannot be changed from the admin.');
       const base = c.baseSha === undefined ? undefined : c.baseSha === null ? null : String(c.baseSha);
       if (c.delete) {
         if (kind === 'page' && me.role !== 'owner') throw new HttpError(403, 'Only an owner can delete a page.');
@@ -729,7 +756,7 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
       }
       if (kind === 'page' || kind === 'source') {
         if (typeof c.content !== 'string') throw new HttpError(400, 'A page change is missing its content.');
-        if (c.content.length > MAX_PAGE_BYTES) throw new HttpError(413, `"${p}" is too large.`);
+        if (c.content.length > MAX_PAGE_BYTES) throw new HttpError(413, 'This page is too large.');
         const component = components.get(p);
         if (component?.fields[0].type === 'order' && !can(me, 'structure')) {
           throw new HttpError(403, 'You do not have permission to move sections.');
@@ -738,35 +765,37 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
           throw new HttpError(400, 'Check the fields in ' + component.label + ' before publishing.');
         }
         const existing = await storage.read(p);
+        // Text is only written over text that can be read, whoever asks. A file in an older format stays as it is.
+        if (existing) readText(existing.bytes);
         if (!existing && kind === 'source' && !plan.added.has(p)) throw new HttpError(403, 'New code files cannot be created from the admin.');
         if (!existing && !can(me, 'pages')) throw new HttpError(403, 'You do not have permission to add pages.');
         if (kind === 'page' && me.role !== 'owner') {
-          let before = existing ? new TextDecoder().decode(existing.bytes) : '';
+          let before = existing ? readText(existing.bytes) : '';
           if (!existing) {
             const from = b.copyOf && b.copyOf[p];
             const src = from && classifyPath(cfg, from) === 'page' ? await storage.read(from) : null;
             if (!src) throw new HttpError(403, 'A new page has to start as a copy of an existing page.');
-            before = new TextDecoder().decode(src.bytes);
+            before = readText(src.bytes);
           }
           if (addsRisk(before, c.content)) {
-            throw new HttpError(403, `The change to "${p}" adds a script, an embed or a form. Only an owner can publish that.`);
+            throw new HttpError(403, `The change to ${named(c.content)} adds a script, an embed or a form. Only an owner can publish that.`);
           }
         }
         if (kind === 'source' && me.role !== 'owner') {
-          const before = existing ? new TextDecoder().decode(existing.bytes) : '';
+          const before = existing ? readText(existing.bytes) : '';
           const planned = plan.text.get(p);
           const stale = !!existing && !!base && base !== existing.sha;
           const steps = b.steps?.[p]?.length;
           if (steps && !can(me, 'structure')) throw new HttpError(403, 'You do not have permission to move sections.');
           // An out of date base is turned away by the commit itself, which hands back the new version to combine with.
           const problem = stale ? null : codeProblem(p, planned ?? before, c.content);
-          if (problem) throw new HttpError(403, `The change to "${p}" ${problem}. Only an owner can publish that.`);
+          if (problem) throw new HttpError(403, `The change to this page ${problem}. Only an owner can publish that.`);
         }
         clean.push({ path: p, content: c.content, baseSha: base });
       } else {
         if (!can(me, 'media')) throw new HttpError(403, 'You do not have permission to upload files.');
         if (typeof c.base64 !== 'string') throw new HttpError(400, 'An upload is missing its content.');
-        if (c.base64.length * 0.75 > MAX_MEDIA_BYTES) throw new HttpError(413, `"${p}" is larger than 20 MB.`);
+        if (c.base64.length * 0.75 > MAX_MEDIA_BYTES) throw new HttpError(413, 'This file is larger than 20 MB.');
         if (/\.svg$/i.test(p)) {
           const problem = svgProblem(Buffer.from(c.base64, 'base64'));
           if (problem) throw new HttpError(400, `${problem} It was not uploaded.`);
@@ -781,14 +810,13 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
       const out = [];
       for (const c of r.conflicts) {
         const f = await storage.read(c.path);
-        const text = f && !isMediaPath(c.path) ? new TextDecoder().decode(f.bytes) : null;
+        const text = f && !isMediaPath(c.path) ? readText(f.bytes) : null;
         out.push({ path: c.path, sha: f ? f.sha : null, content: text });
       }
       return json({ error: 'Someone else changed these files while you were editing.', conflicts: out }, 409);
     }
-    hook('publish', { by: me.email, message, files: clean.map((c) => c.path), commit: r.commit });
     metaCache.clear();
-    return json({ commit: r.commit, also, live: r.live });
+    return committed(r, 'publish', { by: me.email, message, files: clean.map((c) => c.path) }, { also, live: r.live });
   }
 
   /**
@@ -797,7 +825,8 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
    */
   async function upkeep(me: User, clean: Change[], moved: { from: string; to: string }[]): Promise<string[]> {
     const also: string[] = [];
-    const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
+    // A file here that is not UTF-8 is left alone: it is neither read nor rewritten.
+    const text = tryText;
     const forwards = new Set<string>();
     if (moved.length) {
       if (me.role !== 'owner') throw new HttpError(403, 'Only an owner can change the address of a page.');
@@ -805,8 +834,10 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
       const vercel = await storage.read('vercel.json');
       const lines = await storage.read('_redirects');
       const netlify = lines ? null : await storage.read('netlify.toml');
-      let vercelText = vercel ? text(vercel.bytes) : null;
-      let linesText = lines ? text(lines.bytes) : netlify ? '' : null;
+      const vercelWas = vercel ? text(vercel.bytes) : null;
+      const linesWas = lines ? text(lines.bytes) : null;
+      let vercelText = vercelWas;
+      let linesText = lines ? linesWas : netlify ? '' : null;
       for (const mv of moved) {
         const from = String(mv.from || '');
         const to = String(mv.to || '');
@@ -825,17 +856,18 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
           forwards.add(from);
         }
       }
-      if (vercel && vercelText !== null && vercelText !== text(vercel.bytes)) {
+      if (vercel && vercelText !== null && vercelText !== vercelWas) {
         clean.push({ path: 'vercel.json', content: vercelText });
         also.push('vercel.json');
       }
-      if (linesText !== null && linesText !== (lines ? text(lines.bytes) : '')) {
+      if (linesText !== null && linesText !== (lines ? linesWas : '')) {
         clean.push({ path: '_redirects', content: linesText });
         also.push('_redirects');
       }
     }
     const map = await storage.read('sitemap.xml');
-    if (map) {
+    const was = map ? text(map.bytes) : null;
+    if (was !== null) {
       const ops: SitemapOps = { add: [], remove: [], touch: [] };
       for (const c of clean) {
         if (classifyPath(cfg, c.path) !== 'page') continue;
@@ -847,12 +879,12 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
         if (typeof c.content !== 'string') continue;
         const hidden = pageMeta(c.content).noindex;
         const before = await storage.read(c.path);
-        const wasHidden = before ? pageMeta(text(before.bytes)).noindex : true;
+        const old = before ? text(before.bytes) : null;
+        const wasHidden = before ? (old === null ? hidden : pageMeta(old).noindex) : true;
         if (hidden && !wasHidden) ops.remove.push(address);
         else if (!hidden && wasHidden) ops.add.push(address);
         else if (!hidden) ops.touch.push(address);
       }
-      const was = text(map.bytes);
       const now = updateSitemap(was, ops, cfg.liveUrl, new Date().toISOString().slice(0, 10));
       if (now !== was) {
         clean.push({ path: 'sitemap.xml', content: now });
@@ -871,7 +903,7 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
     try {
       const res = await doFetch(`${address}${address.includes('?') ? '&' : '?'}sa=${Date.now()}`, { headers: { 'cache-control': 'no-cache', 'user-agent': 'site-admin live check' }, redirect: 'follow' });
       const text = await res.text();
-      const want = new TextDecoder().decode(f.bytes);
+      const want = readText(f.bytes);
       return { live: res.ok && squash(text) === squash(want), url: address };
     } catch {
       return { live: false, url: address };
@@ -894,10 +926,11 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
         for (const [k, v] of Object.entries(corsHeaders(req))) res.headers.set(k, v);
         return res;
       } catch (e) {
-        const status = e instanceof HttpError ? e.status : 500;
-        const message = e instanceof HttpError ? e.message : 'Something went wrong on our side. Try again in a moment.';
+        const known = ownerError(e);
+        const status = known ? known.status : 500;
+        const message = known ? known.message : 'Something went wrong on our side. Try again in a moment.';
         if (!(e instanceof HttpError)) console.error('[site-admin]', e);
-        return json({ error: message, ...(e instanceof HttpError ? e.extra : {}) }, status, corsHeaders(req));
+        return json({ error: message, ...(known ? known.extra : {}) }, status, corsHeaders(req));
       }
     }
     if (path.startsWith('assets/')) {

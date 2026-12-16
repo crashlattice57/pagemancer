@@ -1,12 +1,13 @@
 /** The pages of a site built from code: every address the site serves, each one click away from editing. */
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { onSite, pageAddress } from '../../engine/discovery.ts';
-import { BASE, post } from '../api.ts';
+import { BASE, post, type Committed } from '../api.ts';
 import { slugFor } from './pages.tsx';
 import { discardPage, makePage } from '../new-page.ts';
 import { pageTitle } from '../lib.ts';
-import { loadSite, toast, useStore } from '../store.ts';
-import { Btn, Field, Icon, Modal, Thumb, go } from '../ui.tsx';
+import { afterCommit } from '../publish.ts';
+import { loadSite, useStore } from '../store.ts';
+import { Btn, Confirm, Field, Icon, Modal, Thumb, go } from '../ui.tsx';
 
 function open(url: string): void {
   go(`/live/${encodeURIComponent(url)}`);
@@ -60,10 +61,11 @@ function NewPageDialog({ from, onClose }: { from?: string; onClose: () => void }
   }
 
   return (
-    <Modal title="New page" onClose={onClose} footer={
+    <Modal title="New page" onClose={onClose} dirty={busy || !!name.trim()} footer={
       <>
         <Btn onClick={onClose}>Cancel</Btn>
-        <Btn kind="primary" busy={busy} disabled={!prefix} onClick={create}>Create and edit</Btn>
+        {/* While the chosen page is being checked the button shows that it is working, instead of sitting grey with no reason. */}
+        <Btn kind="primary" busy={busy || (prefix === null && !error)} disabled={!prefix} onClick={create}>Create and edit</Btn>
       </>
     }>
       <Field label="Page name" hint="Becomes the heading of the page. You can change it later.">
@@ -89,9 +91,9 @@ function DeletePageDialog({ url, onClose }: { url: string; onClose: () => void }
     setBusy(true);
     setError('');
     try {
-      await post('source/page-delete', { url });
+      const r = await post<Committed>('source/page-delete', { url });
       await loadSite(true);
-      toast('Page deleted. You can bring it back from History.');
+      afterCommit(r, 'Page deleted. You can bring it back from History.');
       onClose();
     } catch (e) {
       setError((e as Error).message);
@@ -99,7 +101,7 @@ function DeletePageDialog({ url, onClose }: { url: string; onClose: () => void }
     }
   }
   return (
-    <Modal title={`Delete "${pageTitle(url)}"?`} onClose={onClose} footer={
+    <Modal title={`Delete "${pageTitle(url)}"?`} onClose={() => { if (!busy) onClose(); }} dirty={busy} footer={
       <>
         <Btn onClick={onClose}>Keep it</Btn>
         <Btn kind="danger" busy={busy} onClick={remove}>Delete this page</Btn>
@@ -121,6 +123,7 @@ export function LivePagesScreen() {
   const [address, setAddress] = useState('');
   const [adding, setAdding] = useState<string | null>(() => (boot.parts && location.hash === '#/pages/new' ? '' : null));
   const [deleting, setDeleting] = useState('');
+  const [tossing, setTossing] = useState('');
   const drafts = useStore((s) => s.drafts);
   const fresh = Object.values(drafts).filter((d) => d.page);
   const owner = boot.user?.role === 'owner';
@@ -157,7 +160,7 @@ export function LivePagesScreen() {
           <h1>Pages</h1>
           <p role="status">
             {q.trim() ? `${filtered.length} of ` : ''}{routes.length} page{routes.length === 1 ? '' : 's'}.
-            {findingPages ? ' Checking the sitemap…' : ' Choose a page to edit its text or pictures.'}
+            {findingPages ? ' Looking for more pages…' : ' Choose a page to edit its text or pictures.'}
           </p>
         </div>
         <div class="row" style="max-width:100%">
@@ -170,6 +173,10 @@ export function LivePagesScreen() {
 
       {adding !== null ? <NewPageDialog from={adding || undefined} onClose={() => { setAdding(null); if (location.hash === '#/pages/new') go('/pages'); }} /> : null}
       {deleting ? <DeletePageDialog url={deleting} onClose={() => setDeleting('')} /> : null}
+      {tossing ? (
+        <Confirm title="Throw away these changes?" danger yes="Throw away" body="This cannot be undone. Your live site stays as it is."
+          onClose={() => setTossing('')} onYes={() => discardPage(tossing)} />
+      ) : null}
       {fresh.length ? (
         <div class="card" style="margin-bottom:16px">
           <div class="card-head"><div><h2>Not published yet</h2><span class="small muted">Only you can see these, in this browser.</span></div></div>
@@ -180,7 +187,7 @@ export function LivePagesScreen() {
                   <b class="clip" style="display:block">{d.page!.title}</b>
                   <span class="small muted clip" style="display:block">{d.page!.to}</span>
                 </div>
-                <Btn size="sm" kind="quiet" class="danger" onClick={() => discardPage(d.path)}>Discard</Btn>
+                <Btn size="sm" kind="quiet" class="danger" onClick={() => setTossing(d.path)}>Discard</Btn>
                 <Btn size="sm" kind="primary" icon="pencil" onClick={() => open(d.page!.to)}>Edit</Btn>
               </div>
             ))}
@@ -246,7 +253,7 @@ export function LivePagesScreen() {
           }}
         >
           <input class="input grow" style="min-width:200px" aria-label="Page address" aria-invalid={invalid} placeholder="/about" value={address} onInput={(e) => setAddress(e.currentTarget.value)} />
-          <Btn kind="primary" icon="pencil" disabled={!typed}>Edit this page</Btn>
+          <Btn type="submit" kind="primary" icon="pencil" disabled={!typed}>Edit this page</Btn>
           {invalid && <p class="small error-text" style="flex-basis:100%">Enter the address of a public page on this site.</p>}
         </form>
       </div>

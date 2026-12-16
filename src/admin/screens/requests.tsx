@@ -92,8 +92,8 @@ export function RequestsScreen() {
         </div>
       </div>
       <form class="card pad col" style="gap:16px" onSubmit={(e) => { e.preventDefault(); void send(); }}>
-        <Field label="Page (optional)">
-          <select class="select" aria-label="Page" disabled={!site || busy} value={page} onChange={(e) => setPage(e.currentTarget.value)}>
+        <Field label="Page (optional)" for="sa-request-page">
+          <select id="sa-request-page" class="select" aria-label="Page" disabled={!site || busy} value={page} onChange={(e) => setPage(e.currentTarget.value)}>
             <option value="">All pages</option>
             {Array.from(pages, ([path, name]) => <option key={path} value={path}>{name}</option>)}
           </select>

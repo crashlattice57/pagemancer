@@ -214,7 +214,7 @@ function scanInner(content: string, start: number, end: number, emit: Emit, expr
 }
 
 function scanJson(content: string, emit: Emit) {
-  JSON.parse(content); // Validate first, including escape sequences and nesting.
+  JSON.parse(content.charCodeAt(0) === 0xfeff ? content.slice(1) : content); // Validate first, including escape sequences and nesting.
   const parents: (string | undefined)[] = [];
   let key: string | undefined;
   for (const token of content.matchAll(/"(?:\\.|[^"\\])*"|[[\]{},]/g)) {

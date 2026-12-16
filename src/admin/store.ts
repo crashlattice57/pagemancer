@@ -43,6 +43,25 @@ export interface NewPage {
   files: string[];
 }
 
+/** Wording changes on a site built from code that have not reached their draft yet. Kept up to date by live-store. */
+export interface LiveState {
+  /** Files with a change that is on its way, waiting or stuck. */
+  unsaved: string[];
+  /** Files whose save will be tried again on its own. */
+  waiting: string[];
+  /** Files whose change the site refused, with the site's reason. */
+  stuck: Record<string, string>;
+}
+
+export interface Toast {
+  id: number;
+  text: string;
+  kind: 'ok' | 'error' | 'info';
+  action?: { label: string; run: () => void };
+  /** Stays until it is closed. */
+  sticky?: boolean;
+}
+
 export interface State {
   boot: Boot | null;
   site: Site | null;
@@ -52,10 +71,13 @@ export interface State {
   staged: Record<string, StagedFile>;
   /** Goes up when someone throws unpublished work away, so an open page can go back to what is live. */
   discards: number;
-  toasts: { id: number; text: string; kind: 'ok' | 'error' | 'info'; action?: { label: string; run: () => void } }[];
+  toasts: Toast[];
+  /** This browser cannot keep unpublished work (private window, storage full). */
+  notKept: boolean;
+  live: LiveState;
 }
 
-let state: State = { boot: null, site: null, siteLoading: false, findingPages: false, drafts: {}, staged: {}, discards: 0, toasts: [] };
+let state: State = { boot: null, site: null, siteLoading: false, findingPages: false, drafts: {}, staged: {}, discards: 0, toasts: [], notKept: false, live: { unsaved: [], waiting: [], stuck: {} } };
 const listeners = new Set<() => void>();
 let siteRequest = 0;
 let discovery: AbortController | undefined;
@@ -87,10 +109,22 @@ export function useStore<T>(pick: (s: State) => T): T {
 }
 
 let toastId = 1;
-export function toast(text: string, kind: 'ok' | 'error' | 'info' = 'ok', action?: { label: string; run: () => void }): void {
+/** Show a short message. One that reports a problem stays until it is closed; the others leave on their own. */
+export function toast(text: string, kind: 'ok' | 'error' | 'info' = 'ok', action?: { label: string; run: () => void }, sticky = kind === 'error'): number {
+  // The same problem is said once, not stacked.
+  const same = sticky ? state.toasts.find((t) => t.sticky && t.text === text && t.kind === kind) : undefined;
+  if (same) return same.id;
   const id = toastId++;
-  setState({ toasts: [...state.toasts, { id, text, kind, action }] });
-  setTimeout(() => setState({ toasts: state.toasts.filter((t) => t.id !== id) }), action ? 9000 : kind === 'error' ? 7000 : 4000);
+  let toasts = [...state.toasts, { id, text, kind, action, sticky }];
+  const standing = toasts.filter((t) => t.sticky);
+  if (standing.length > 4) toasts = toasts.filter((t) => t !== standing[0]);
+  setState({ toasts });
+  if (!sticky) setTimeout(() => dismissToast(id), action ? 9000 : 4000);
+  return id;
+}
+
+export function dismissToast(id: number): void {
+  if (state.toasts.some((t) => t.id === id)) setState({ toasts: state.toasts.filter((t) => t.id !== id) });
 }
 
 export async function loadSite(quiet = false): Promise<Site | null> {
@@ -143,6 +177,16 @@ function db(): Promise<IDBDatabase> {
   });
 }
 
+/** Where keeping work in this browser failed last time it was tried. */
+const lost = { db: false, local: false };
+
+/** Record whether this browser could keep unpublished work, in its database or in its small storage. */
+export function keptIn(where: 'db' | 'local', ok: boolean): void {
+  lost[where] = !ok;
+  const notKept = lost.db || lost.local;
+  if (notKept !== state.notKept) setState({ notKept });
+}
+
 function draftKey(): string {
   return `${location.host}${window.__SA__?.base || ''}`;
 }
@@ -158,17 +202,35 @@ export async function flushDrafts(): Promise<void> {
   clearTimeout(saveTimer);
   try {
     const d = await db();
-    const staged: Record<string, { base64: string; size: number }> = {};
-    for (const [k, v] of Object.entries(state.staged)) staged[k] = { base64: v.base64, size: v.size };
-    d.transaction(STORE, 'readwrite').objectStore(STORE).put({ drafts: state.drafts, staged }, draftKey());
+    try {
+      const staged: Record<string, { base64: string; size: number }> = {};
+      for (const [k, v] of Object.entries(state.staged)) staged[k] = { base64: v.base64, size: v.size };
+      await new Promise<void>((ok, bad) => {
+        const tx = d.transaction(STORE, 'readwrite');
+        tx.oncomplete = () => ok();
+        tx.onerror = () => bad(tx.error);
+        tx.onabort = () => bad(tx.error);
+        tx.objectStore(STORE).put({ drafts: state.drafts, staged }, draftKey());
+      });
+    } finally {
+      d.close();
+    }
+    keptIn('db', true);
   } catch {
-    /* drafts stay in memory */
+    // Drafts stay in memory, and the person is told to publish before closing the tab.
+    keptIn('db', false);
   }
 }
 
 export async function restoreDrafts(): Promise<void> {
+  let d: IDBDatabase;
   try {
-    const d = await db();
+    d = await db();
+  } catch {
+    keptIn('db', false);
+    return;
+  }
+  try {
     const saved: any = await new Promise((ok) => {
       const r = d.transaction(STORE).objectStore(STORE).get(draftKey());
       r.onsuccess = () => ok(r.result);
@@ -222,26 +284,48 @@ export function unstageFile(path: string): void {
   persist();
 }
 
-export function clearPublished(paths: string[]): void {
+/**
+ * Forget what a publish sent. Pass what was sent, and a draft or an upload that changed while the
+ * request was on its way stays: it is newer than what went out. Returns the drafts that stayed.
+ */
+export function clearPublished(paths: string[], sent?: { drafts: Record<string, Draft>; staged: Record<string, StagedFile> }): Draft[] {
   const drafts = { ...state.drafts };
   const staged = { ...state.staged };
+  const newer: Draft[] = [];
   for (const p of paths) {
-    delete drafts[p];
-    if (staged[p]) {
+    if (drafts[p] && sent && drafts[p] !== sent.drafts[p]) newer.push(drafts[p]);
+    else delete drafts[p];
+    if (staged[p] && (!sent || staged[p] === sent.staged[p])) {
       URL.revokeObjectURL(staged[p].url);
       delete staged[p];
     }
   }
   setState({ drafts, staged });
   persist();
+  return newer;
 }
 
 export function changeCount(s: State = state): number {
   return Object.values(s.drafts).filter((d) => !d.listsPages).length + Object.keys(s.staged).length;
 }
 
+/**
+ * Everything that exists only in this browser: drafts, uploads waiting to be published, and wording
+ * changes that are on their way to a draft, waiting for a connection, or refused by the site.
+ */
+export function unsavedWork(s: State = state): number {
+  return changeCount(s) + s.live.unsaved.filter((f) => !s.drafts[f] || s.drafts[f].listsPages).length;
+}
+
+let forgetLive: (path: string) => void = () => undefined;
+/** The wording editor registers how to forget a file's unsaved changes, so a discard takes those too. */
+export function onDiscard(fn: (path: string) => void): void {
+  forgetLive = fn;
+}
+
 /** Throw away unpublished work the person no longer wants. */
 export function discardDraft(path: string): void {
+  forgetLive(path);
   dropDraft(path);
   setState({ discards: state.discards + 1 });
 }

@@ -1,9 +1,9 @@
 import { render } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
-import { BASE, get, setSignedOutHandler, type Boot } from './api.ts';
-import { changeCount, getState, loadSite, restoreDrafts, setState, toast, useStore } from './store.ts';
+import { BASE, get, setSignedOutHandler, type Boot, type Site } from './api.ts';
+import { getState, loadSite, restoreDrafts, setState, toast, unsavedWork, useStore } from './store.ts';
 import { markSvg } from './brand.ts';
-import { Btn, Icon, SiteIcon, ProductBadge, Toasts, initials } from './ui.tsx';
+import { Btn, Icon, NotKept, SiteIcon, ProductBadge, Toasts, initials } from './ui.tsx';
 import { signOut } from './session.ts';
 import { AuthScreen } from './screens/auth.tsx';
 import { OverviewScreen } from './screens/overview.tsx';
@@ -12,7 +12,7 @@ import { EditorScreen } from './screens/editor.tsx';
 import { LiveScreen } from './screens/live.tsx';
 import { LivePagesScreen } from './screens/live-pages.tsx';
 import { clearIndex, readIndex } from './source-index.ts';
-import { syncDrafts } from './live-store.ts';
+import { savePending, syncDrafts } from './live-store.ts';
 import { MediaScreen } from './screens/media.tsx';
 import { SeoScreen } from './screens/seo.tsx';
 import { HistoryScreen } from './screens/history.tsx';
@@ -20,7 +20,7 @@ import { PeopleScreen } from './screens/people.tsx';
 import { RequestsScreen } from './screens/requests.tsx';
 import { SettingsScreen } from './screens/settings.tsx';
 import { PublishDialog } from './screens/publish-dialog.tsx';
-import { refreshDrafts } from './publish.ts';
+import { clearCommitNotice, refreshDrafts } from './publish.ts';
 
 function useHash(): string {
   const [h, setH] = useState(location.hash.replace(/^#/, '') || '/');
@@ -70,12 +70,17 @@ function App() {
   const [publishing, setPublishing] = useState(false);
   // Moving to another screen (Back in the browser, a link) closes the publish window, so it never sits over a screen it was not opened on.
   useEffect(() => setPublishing(false), [hash]);
-  const pending = useStore((s) => changeCount(s));
+  // Counts work that has not reached a draft yet too, so a first change that could not be saved still shows the way to Publish.
+  const pending = useStore((s) => unsavedWork(s));
+  const notSent = useStore((s) => !!s.site?.notSent);
+  /** Signed out in the middle of work: the sign-in screen says the work is still here. */
+  const [keptWork, setKeptWork] = useState(false);
 
   async function start() {
     clearIndex();
     try {
       const b = await get<Boot>('boot');
+      if (b.user) setKeptWork(false);
       if (b.brand.accent) {
         document.documentElement.style.setProperty('--accent', b.brand.accent);
         document.documentElement.style.setProperty('--accent-ink', inkOn(b.brand.accent));
@@ -102,11 +107,38 @@ function App() {
     setSignedOutHandler(() => {
       clearIndex();
       const b = getState().boot;
-      if (b && b.user) setState({ boot: { ...b, user: null } });
+      if (b && b.user) {
+        setKeptWork(unsavedWork() > 0);
+        setState({ boot: { ...b, user: null } });
+      }
     });
     start();
     // Unpublished changes are kept in this browser, so closing the tab loses nothing and needs no warning.
+    // The one exception is a browser that cannot keep them: then leaving would lose the work.
+    const leaving = (e: BeforeUnloadEvent) => {
+      if (unsavedWork() === 0) return;
+      const kept = savePending();
+      if (kept && !getState().notKept) return;
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', leaving);
+    return () => window.removeEventListener('beforeunload', leaving);
   }, []);
+
+  // While a saved change is still on its way to the live site, ask now and then whether it has arrived.
+  useEffect(() => {
+    if (!notSent) return clearCommitNotice();
+    const timer = window.setInterval(() => {
+      get<Site>('site')
+        .then((r) => {
+          const now = getState().site;
+          if (!r.notSent && now?.notSent) setState({ site: { ...now, notSent: false } });
+        })
+        .catch(() => undefined);
+    }, 30_000);
+    return () => clearInterval(timer);
+  }, [notSent]);
 
   if (failed) {
     return (
@@ -131,7 +163,7 @@ function App() {
   if (!boot.user || hash.startsWith('/welcome/')) {
     return (
       <>
-        <AuthScreen boot={boot} hash={hash} onDone={start} />
+        <AuthScreen boot={boot} hash={hash} onDone={start} keptWork={keptWork} />
         <Toasts />
       </>
     );
@@ -170,9 +202,10 @@ function App() {
     route === '/people' && me.role === 'owner' ? <PeopleScreen /> :
     route === '/requests' ? <RequestsScreen /> :
     route === '/settings' ? <SettingsScreen /> :
-    <OverviewScreen />;
+    <OverviewScreen onReview={() => setPublishing(true)} />;
 
-  const mobile = [items[0], items[1], items[2], items[4], items[items.length - 1]];
+  // The five places a phone shows along the bottom, chosen by what they are, not by where they sit in the list.
+  const mobile = ['/', '/pages', '/media', '/history', '/settings'].flatMap((to) => items.find((n) => n.to === to) ?? []);
   const siteAddress = boot.liveUrl || location.origin;
   const domain = siteAddress.replace(/^https?:\/\//, '').replace(/\/$/, '');
   return (
@@ -204,6 +237,8 @@ function App() {
               <p>Visitors do not see {pending === 1 ? 'it' : 'them'} yet.</p>
               <Btn kind="go" size="sm" block onClick={() => setPublishing(true)}>Review and publish</Btn>
             </div>
+          ) : notSent ? (
+            <div class="side-live"><span class="dot wait" />Saved changes are waiting to reach the live site.</div>
           ) : (
             <div class="side-live"><span class="dot live" />The live site is up to date</div>
           )}
@@ -244,8 +279,13 @@ function App() {
             </span>
             <Btn kind="go" size="sm" onClick={() => setPublishing(true)}>Review and publish</Btn>
           </div>
+        ) : notSent ? (
+          <div class="pending-bar">
+            <span class="dot wait" />
+            <span class="grow">Saved changes are waiting to reach the live site.</span>
+          </div>
         ) : null}
-        <div class="page" key={route}>{screen}</div>
+        <div class="page" key={route}><NotKept />{screen}</div>
       </main>
       <nav class="tabbar">
         {mobile.map((n) => (

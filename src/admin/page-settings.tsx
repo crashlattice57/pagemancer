@@ -1,6 +1,7 @@
 /** Title, description and sharing image for one page. Used inside the editor and from the Google screen. */
 import { useEffect, useState } from 'preact/hooks';
 import { get } from './api.ts';
+import { say } from './errors.ts';
 import { readHead, writeHead, type HeadFields } from '../engine/head.ts';
 import { SourceDoc } from '../engine/source.ts';
 import { MediaPicker, fileUrl } from './media-lib.tsx';
@@ -20,12 +21,13 @@ export function siteOrigin(): string {
   return getState().boot?.liveUrl || location.origin;
 }
 
-export function PageSettingsForm({ path, url, initial, onSave, busy }: { path: string; url: string; initial: HeadFields; onSave: (patch: Partial<HeadFields>) => void; busy?: boolean }) {
+export function PageSettingsForm({ path, url, initial, onSave, busy, onDirty }: { path: string; url: string; initial: HeadFields; onSave: (patch: Partial<HeadFields>) => void; busy?: boolean; onDirty?: (dirty: boolean) => void }) {
   const [v, setV] = useState<HeadFields>(initial);
   const [picking, setPicking] = useState(false);
   const canSeo = useStore((s) => s.boot?.user?.role === 'owner' || !!s.boot?.editor.seo);
   useEffect(() => setV(initial), [path, initial.title, initial.description, initial.ogImage, initial.noindex, initial.ogTitle, initial.ogDescription]);
   const dirty = (Object.keys(v) as (keyof HeadFields)[]).some((k) => v[k] !== initial[k]);
+  useEffect(() => onDirty?.(dirty), [dirty]);
   const origin = siteOrigin();
   const shown = `${origin.replace(/^https?:\/\//, '')}${url === '/' ? '' : url.replace(/\//g, ' › ')}`;
   const media = useStore((s) => s.site?.media);
@@ -115,16 +117,17 @@ export function PageSettingsModal({ path, url, onClose }: { path: string; url: s
   const [draft, setDraft] = useState<Draft | null>(null);
   const [fields, setFields] = useState<HeadFields | null>(null);
   const [error, setError] = useState('');
+  const [dirty, setDirty] = useState(false);
   useEffect(() => {
     loadDraft(path)
       .then((d) => {
         setDraft(d);
         setFields(readHead(new SourceDoc(d.content)));
       })
-      .catch((e) => setError((e as Error).message));
+      .catch((e) => setError(say(e)));
   }, [path]);
   return (
-    <Modal title="Page settings" onClose={onClose}>
+    <Modal title="Page settings" onClose={onClose} dirty={dirty}>
       {error ? <p class="error-text">{error}</p> : !draft || !fields ? (
         <div style="display:grid;place-items:center;padding:30px"><span class="spin" /></div>
       ) : (
@@ -132,6 +135,7 @@ export function PageSettingsModal({ path, url, onClose }: { path: string; url: s
           path={path}
           url={url}
           initial={fields}
+          onDirty={setDirty}
           onSave={(patch) => {
             try {
               const doc = new SourceDoc(draft.content);
@@ -140,7 +144,7 @@ export function PageSettingsModal({ path, url, onClose }: { path: string; url: s
               toast('Saved. Publish when you are ready.');
               onClose();
             } catch (e) {
-              toast((e as Error).message, 'error');
+              toast(say(e), 'error');
             }
           }}
         />

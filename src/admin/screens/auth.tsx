@@ -16,7 +16,7 @@ const fromLink = (() => {
   }
 })();
 
-export function AuthScreen({ boot, hash, onDone }: { boot: Boot; hash: string; onDone: () => void }) {
+export function AuthScreen({ boot, hash, onDone, keptWork }: { boot: Boot; hash: string; onDone: () => void; keptWork?: boolean }) {
   const linkToken = hash.startsWith('/welcome/') ? hash.slice(9) : '';
   const address = (boot.liveUrl || location.origin).replace(/^https?:\/\//, '').replace(/\/$/, '');
   const heading = linkToken ? 'Welcome' : boot.needsSetup ? 'Set up your site admin' : 'Sign in';
@@ -33,6 +33,7 @@ export function AuthScreen({ boot, hash, onDone }: { boot: Boot; hash: string; o
             <h1>{heading}</h1>
             <p>{sub}</p>
           </div>
+          {keptWork && !linkToken && !boot.needsSetup ? <div class="banner" role="status">You were signed out. Your unpublished changes are still saved in this browser. Sign in to carry on.</div> : null}
           {linkToken ? <Welcome token={linkToken} onDone={onDone} /> : boot.needsSetup ? <Setup onDone={onDone} /> : <SignIn onDone={onDone} support={boot.brand.supportEmail} />}
         </div>
         <footer>

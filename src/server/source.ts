@@ -8,6 +8,7 @@ import { blockSite } from '../engine/block-site.ts';
 import { routerPages } from '../engine/page-copy.ts';
 import { routesFromFiles } from '../engine/routes.ts';
 import type { SourceReader } from './app.ts';
+import { readText, tryText } from './text.ts';
 import type { Storage } from './types.ts';
 
 export function createSourceReader(storage: Storage, dirs?: string[]): SourceReader {
@@ -36,7 +37,9 @@ export function createSourceReader(storage: Storage, dirs?: string[]): SourceRea
             const i = next++;
             if (i >= wanted.length) return;
             const f = await storage.read(wanted[i].path);
-            if (f) out.push({ path: wanted[i].path, content: new TextDecoder().decode(f.bytes) });
+            // One file in an older text format is left out. It must not stop every other page from opening.
+            const content = f ? tryText(f.bytes) : null;
+            if (content !== null) out.push({ path: wanted[i].path, content });
           }
         }),
       );
@@ -53,7 +56,7 @@ export function createSourceReader(storage: Storage, dirs?: string[]): SourceRea
     },
     async read(path) {
       const f = await storage.read(path);
-      return f ? { content: new TextDecoder().decode(f.bytes), sha: f.sha } : null;
+      return f ? { content: readText(f.bytes), sha: f.sha } : null;
     },
     canWrite(path) {
       return isIndexable(path) && inDirs(path);
@@ -61,7 +64,7 @@ export function createSourceReader(storage: Storage, dirs?: string[]): SourceRea
     async apply(path, edits, from) {
       const f = await storage.read(path);
       if (!f && from === undefined) return null;
-      const base = f ? new TextDecoder().decode(f.bytes) : '';
+      const base = f ? readText(f.bytes) : '';
       const start = from ?? base;
       const byStart = new Map(indexFile({ path, content: start }).map((e) => [e.start, e]));
       const list = edits.map((e) => {
@@ -74,7 +77,7 @@ export function createSourceReader(storage: Storage, dirs?: string[]): SourceRea
     async diff(path, content, from) {
       const f = await storage.read(path);
       if (!f && from === undefined) return null;
-      const base = f ? new TextDecoder().decode(f.bytes) : '';
+      const base = f ? readText(f.bytes) : '';
       const sha = f ? f.sha : null;
       const a = indexFile({ path, content: from ?? base });
       const b = indexFile({ path, content });

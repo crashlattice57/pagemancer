@@ -10,13 +10,15 @@ Open a page, click the words or picture you want to change, review the edit and 
 
 ## Try it on your site
 
-You need Git and Node.js 22.18+ on the 22 line, or 24.11+. In your site's folder:
+You need Git and Node.js 20 or newer. In your site's folder:
 
 ```sh
 npx https://pagemancer.com/get
 ```
 
-It works out what the site is built with, starts it, and opens the editor in your browser. Choose a password and click the words you want to change. Your site's files stay as they are until you press Publish, and nothing leaves your computer.
+It works out what the site is built with, starts it, and opens the editor in your browser. Choose a password and click the words you want to change. Your site's files stay as they are until you press Publish, and nothing leaves your computer. Press Ctrl+C to stop the editor and the site together.
+
+When a command can't go on, it stops with one sentence that says what is wrong and what to do next. `pagemancer help` lists the commands, and `pagemancer help serve` shows the options of one.
 
 ## Put it on your live site
 
@@ -38,6 +40,7 @@ Set up Pagemancer on this website so the owner can edit it at /pagemancer.
 2. Run: npx https://pagemancer.com/get doctor --json
 3. Tell me what it found and which host it will use. Fix anything listed under blockers.
 4. Run the same command with "setup --yes" in place of "doctor --json". Show me the files it made.
+   Exit status 1 means something has to be fixed first. Status 2 means nothing was written because --yes was missing.
 5. Tell me which three environment variables to add on my host. Do not make up or print their values.
 6. Do not commit or deploy until I say so.
 ```
@@ -68,6 +71,7 @@ The site's files in Git are the only copy of the content.
 
 - A visual edit changes only the characters that were edited. Formatting, comments and everything around them stay byte for byte the same.
 - Every publish is one Git commit under the name of the person who made it.
+- When a publish is saved but can't reach the Git remote, the editor says so and sends it again by itself. If a developer changed the same lines in the meantime, the owner's change is kept and the editor asks for a developer to bring the two together.
 - A code change shows up in the editor the next time a page is opened. If someone was in the middle of editing that file, their changes are carried over to the new version. If both changed the same words, the editor shows both and asks which to keep.
 - History lists code changes and visual edits in one timeline.
 
@@ -109,7 +113,7 @@ Some text cannot be changed by clicking: sentences the code assembles from sever
 
 A hosted Next.js sample saved changes to GitHub, rebuilt after a publish and undid a heading change while preserving a later edit to another page. The static Vercel integration used a local stand-in. Netlify and Cloudflare checks used local runtimes with test storage. The static shell and hub ran on separate local servers.
 
-Step by step for each: [docs/install.md](docs/install.md). Every setting: [docs/settings.md](docs/settings.md).
+Step by step for each: [docs/install.md](docs/install.md). Every setting: [docs/settings.md](docs/settings.md). A settings file with a misspelled or unknown setting stops the command with a message that names it.
 
 ## Sign-in and safety
 

@@ -60,6 +60,102 @@ export function normalizeConfig(raw: Partial<SiteConfig> & Record<string, unknow
   return cfg;
 }
 
+/** The closest of the known names when a typed one is a slip of up to two letters. */
+export function nearest(word: string, known: readonly string[]): string | undefined {
+  const a = word.toLowerCase();
+  let best: string | undefined;
+  let bestD = 3;
+  for (const k of known) {
+    const b = k.toLowerCase();
+    if (Math.abs(a.length - b.length) > 2) continue;
+    let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) {
+      const next = [i];
+      for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      row = next;
+    }
+    if (row[b.length] < bestD) {
+      bestD = row[b.length];
+      best = k;
+    }
+  }
+  return best;
+}
+
+type Check = 'string' | 'boolean' | 'strings' | 'boolean or string' | readonly string[];
+const TOP: Record<string, Check | 'storage' | 'state' | 'editor' | 'brand' | 'collections'> = {
+  siteName: 'string', root: 'string', kind: ['source', 'html'], sourceDirs: 'strings', pages: 'strings', exclude: 'strings',
+  collections: 'collections', mediaDir: 'string', mediaExtraDirs: 'strings', cleanUrls: 'boolean', liveUrl: 'string',
+  sitemap: 'boolean or string', basePath: 'string', storage: 'storage', state: 'state', editor: 'editor', brand: 'brand',
+  blockInEditor: 'strings', webhook: 'string', allowedOrigins: 'strings',
+};
+const HUB: Record<string, Check> = { origins: 'strings', tokenEnv: 'string', setupCodeEnv: 'string' };
+const EDITOR: Record<string, Check> = { structure: 'boolean', pages: 'boolean', seo: 'boolean', media: 'boolean' };
+const BRAND: Record<string, Check> = { name: 'string', url: 'string', logo: 'string', accent: 'string', supportEmail: 'string' };
+
+function plain(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+
+/**
+ * Check a settings file before it is used, so a slip stops with a sentence that names it instead of being ignored.
+ * Storage and sign-in stores made in code are passed as modules, never named in this file.
+ */
+export function validateConfig(raw: unknown, file = 'site-admin.config.json', o: { hub?: boolean } = {}): void {
+  const fail = (what: string): never => {
+    throw new Error(`${file}: ${what} See docs/settings.md.`);
+  };
+  const oneOf = (list: readonly string[]) => list.map((x) => `"${x}"`).join(' or ');
+  const value = (path: string, v: unknown, check: Check) => {
+    if (check === 'string' && typeof v !== 'string') fail(`"${path}" must be text in quotes.`);
+    if (check === 'boolean' && typeof v !== 'boolean') fail(`"${path}" must be true or false.`);
+    if (check === 'boolean or string' && typeof v !== 'boolean' && typeof v !== 'string') fail(`"${path}" must be true, false or text in quotes.`);
+    if (check === 'strings' && !(Array.isArray(v) && v.every((x) => typeof x === 'string'))) fail(`"${path}" must be a list of text values, such as ["one", "two"].`);
+    if (Array.isArray(check) && !check.includes(v as string)) fail(`"${path}" must be ${oneOf(check)}.`);
+  };
+  const keys = (path: string, obj: Record<string, unknown>, known: Record<string, unknown>, each: (key: string, v: unknown) => void) => {
+    for (const [key, v] of Object.entries(obj)) {
+      // Notes and editor hints, such as "_comment" and "$schema".
+      if (/^[_$]/.test(key)) continue;
+      const name = path ? `${path}.${key}` : key;
+      if (!(key in known)) {
+        const close = nearest(key, Object.keys(known));
+        fail(`"${name}" is not a setting.${close ? ` Did you mean "${path ? `${path}.${close}` : close}"?` : ''}`);
+      }
+      each(key, v);
+    }
+  };
+  const group = (path: string, v: unknown, known: Record<string, Check>) => {
+    if (!plain(v)) return fail(`"${path}" must be a group of settings between { and }.`);
+    keys(path, v, known, (key, x) => value(`${path}.${key}`, x, known[key]));
+  };
+  if (!plain(raw)) return fail('the settings must be one group between { and }.');
+  const top = o.hub ? { ...TOP, ...HUB } : TOP;
+  keys('', raw, top, (key, v) => {
+    const check = top[key];
+    if (check === 'editor') group(key, v, EDITOR);
+    else if (check === 'brand') group(key, v, BRAND);
+    else if (check === 'storage') {
+      // A group with no type has always meant this checkout, so it still does.
+      if (!plain(v) || (v.type !== undefined && v.type !== 'local' && v.type !== 'github')) return fail('"storage.type" must be "local" or "github".');
+      if (v.type === 'github') {
+        group(key, v, { type: 'string', repo: 'string', branch: 'string', apiUrl: 'string' });
+        if (!/^[\w.-]+\/[\w.-]+$/.test(String(v.repo ?? ''))) fail('"storage.repo" must look like "owner/name".');
+      } else group(key, v, { type: 'string', remote: 'string', branch: 'string', ...(o.hub ? { dir: 'string' } : {}) });
+    } else if (check === 'state') {
+      if (!plain(v) || (v.type !== undefined && v.type !== 'file' && v.type !== 'branch')) return fail('"state.type" must be "file" or "branch".');
+      group(key, v, v.type === 'branch' ? { type: 'string', branch: 'string' } : { type: 'string', dir: 'string' });
+    } else if (check === 'collections') {
+      if (!Array.isArray(v)) return fail('"collections" must be a list, such as [{ "name": "Blog posts", "dir": "post" }].');
+      v.forEach((c, i) => {
+        // The folder stands in for a missing name, as it always has.
+        if (!plain(c) || ![c.name, c.dir].some((x) => typeof x === 'string' && x.trim())) return fail(`"collections[${i}]" must be a group with a "name", such as { "name": "Blog posts", "dir": "post" }.`);
+        for (const k of ['name', 'dir', 'template']) if (c[k] !== undefined) value(`collections[${i}].${k}`, c[k], 'string');
+      });
+    } else value(key, v, check);
+  });
+}
+
 function arr(v: unknown, fallback: string[]): string[] {
   return Array.isArray(v) ? v.map(String) : fallback;
 }

@@ -3,8 +3,9 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { detect, type Detected } from './detect.ts';
+import { BUILT_PAGES, builtPages, detect, type Detected } from './detect.ts';
 import { self } from './self.ts';
+import { readSettingsFile, workspaceSites } from './site.ts';
 import { checkOrigin, inspectSiteFiles, siteOrigin } from './compatibility.ts';
 
 export const DEFAULT_ADMIN_PATH = '/pagemancer';
@@ -55,6 +56,13 @@ export function settingsFor(site: Detected, storage: SetupStorage, liveUrl: stri
 type File = { path: string; body: string; existing: boolean; was?: string };
 // Keep config and bundle contents out of JSON and logs, and never accept a caller-supplied write path.
 const pending = new WeakMap<SetupPlan, { dir: string; files: File[]; token: string }>();
+// Plans for a folder where no site was found. No answer to a setup question can change that.
+const noSite = new WeakSet<SetupPlan>();
+
+/** True when the folder holds no site this tool can work with, so there is nothing to ask about. */
+export function siteMissing(plan: SetupPlan): boolean {
+  return noSite.has(plan);
+}
 
 function safeTarget(dir: string, path: string): string {
   if (realpathSync(dir) !== dir) throw new Error('The installation folder moved. Run setup again.');
@@ -181,7 +189,7 @@ export async function planSetup(folder: string, options: SetupOptions = {}): Pro
   const dir = realpathSync(folder);
   if (!statSync(dir).isDirectory()) throw new Error('Choose a site folder.');
   const path = safeTarget(dir, SETTINGS);
-  const saved = existsSync(path) ? json(path) : undefined;
+  const saved: Record<string, any> | undefined = existsSync(path) ? readSettingsFile(path) : undefined;
   const pkg = existsSync(join(dir, 'package.json')) ? json(join(dir, 'package.json')) : {};
   const site = detect(dir);
   const host = options.host || site.host;
@@ -209,8 +217,17 @@ export async function planSetup(folder: string, options: SetupOptions = {}): Pro
     files: [], blockers: [], warnings: [], missingEnv: [], nextSteps: [],
   };
   const { blockers, warnings, nextSteps } = plan;
-  if (site.framework === 'other') blockers.push('Could not find a site here. Choose the folder with package.json or your HTML pages.');
-  if (site.kind === 'source' && !site.sourceDirs.length) blockers.push('No page sources found. Choose the project folder that holds your pages.');
+  if (site.framework === 'other') {
+    const inside = workspaceSites(dir);
+    blockers.push(inside.length ? 'This folder holds several projects. Run this inside the one with your website, for example: ' + inside.join(', ')
+      : 'Could not find a site here. Choose the folder with package.json or your HTML pages.');
+    noSite.add(plan);
+  }
+  if (site.kind === 'source' && !site.sourceDirs.length) {
+    blockers.push('No page sources found. Choose the project folder that holds your pages.');
+    noSite.add(plan);
+  }
+  if (builtPages(dir, site, saved)) warnings.push(BUILT_PAGES);
   if (site.framework === 'next' && !appRouter) {
     warnings.push('This Next.js project uses a static export, a base path or the Pages Router. Use a standalone preview or the static shell and hub.');
   }

@@ -1,8 +1,13 @@
 import { Buffer } from 'node:buffer';
 import { gunzipSync } from 'node:zlib';
+import { GitHubError } from '../errors.ts';
 import type { Author, Change, CommitInfo, CommitResult, Storage } from '../types.ts';
 
-type Options = { repo: string; branch: string; token: string; apiUrl?: string; fetch?: typeof fetch };
+type Options = {
+  repo: string; branch: string; token: string; apiUrl?: string; fetch?: typeof fetch;
+  /** How long to wait for GitHub to answer one request, in milliseconds. */
+  timeout?: number;
+};
 type Id = { sha: string };
 type Entry = Id & { path: string; type: string; mode: string; size: number };
 type TreeChange = { path: string; mode: string; type: 'blob'; sha: string | null };
@@ -12,11 +17,10 @@ type Revision = Id & {
   files: { filename: string; status: string; previous_filename?: string }[];
 };
 
-class GitHubError extends Error {
-  constructor(readonly status: number, message: string) {
-    super(`GitHub ${status}: ${message.slice(0, 180)}`);
-  }
-}
+export { GitHubError };
+
+const TIMEOUT = 20_000;
+const RETRY_AFTER = 500;
 
 async function parallel<T, R>(items: T[], fn: (item: T) => Promise<R>): Promise<R[]> {
   const results: R[] = [];
@@ -42,13 +46,39 @@ export function githubClient(opts: Options) {
     'Content-Type': 'application/json',
   };
 
-  async function request<T>(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST'): Promise<T> {
-    const response = await (opts.fetch ?? fetch)(url + path, { method, headers, body: JSON.stringify(body) });
-    if (!response.ok) {
-      const error = await response.json().catch(() => null);
-      throw new GitHubError(response.status, error?.message || response.statusText || 'Request failed');
+  /**
+   * One call to GitHub that always ends: with an answer that was read to its end, or with a GitHubError of status 0
+   * when none came in time or it broke off partway. Reading is tried once more after a short wait. Writing is not,
+   * because the first try may have gone through.
+   */
+  async function send<T>(path: string, init: RequestInit, again: boolean, read: (response: Response) => Promise<T>, limit = opts.timeout ?? TIMEOUT): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+      const retry = again && attempt === 0;
+      try {
+        let response: Response;
+        try {
+          response = await (opts.fetch ?? fetch)(url + path, { ...init, signal: AbortSignal.timeout(limit) });
+        } catch {
+          throw new GitHubError(0, 'No answer');
+        }
+        if (!retry || ![502, 503, 504].includes(response.status)) return await read(response);
+      } catch (error) {
+        // What GitHub answered in full is passed on. Anything else is an answer that never came, or started and then stopped.
+        if (error instanceof GitHubError && error.status !== 0) throw error;
+        if (!retry) throw new GitHubError(0, 'No answer');
+      }
+      await new Promise(done => setTimeout(done, RETRY_AFTER));
     }
-    return response.json();
+  }
+
+  async function request<T>(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST'): Promise<T> {
+    return send<T>(path, { method, headers, body: JSON.stringify(body) }, method === 'GET', async response => {
+      if (!response.ok) {
+        const error = await response.json().catch(() => null);
+        throw new GitHubError(response.status, error?.message || response.statusText || 'Request failed', response.headers);
+      }
+      return await response.json();
+    });
   }
 
   async function head(allowMissing = false) {
@@ -79,9 +109,12 @@ export function githubClient(opts: Options) {
 
   /** Every file of one commit in a single download, for reading many files without one request each. */
   async function archive(id: string): Promise<Map<string, Buffer>> {
-    const response = await (opts.fetch ?? fetch)(url + '/tarball/' + encodeURIComponent(id), { headers });
-    if (!response.ok) throw new GitHubError(response.status, response.statusText || 'Download failed');
-    const tar = gunzipSync(Buffer.from(await response.arrayBuffer()));
+    // A whole site in one download takes longer than one small answer.
+    // Unpacking is part of reading the answer, so a download that arrives cut short or damaged is asked for once more.
+    const tar = await send('/tarball/' + encodeURIComponent(id), { headers }, true, async response => {
+      if (!response.ok) throw new GitHubError(response.status, response.statusText || 'Download failed', response.headers);
+      return gunzipSync(Buffer.from(await response.arrayBuffer()));
+    }, (opts.timeout ?? TIMEOUT) * 3);
     const out = new Map<string, Buffer>();
     let long = '';
     for (let at = 0; at + 512 <= tar.length; ) {

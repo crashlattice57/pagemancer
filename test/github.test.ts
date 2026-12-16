@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { createGitHubStorage } from '../src/server/storage/github.ts';
+import { createAdmin } from '../src/core.ts';
+import { gzipSync } from 'node:zlib';
+import { createGitHubStorage, githubClient } from '../src/server/storage/github.ts';
 import { createBranchState } from '../src/server/state/branch.ts';
 
 const author = { name: 'Site Admin Test', email: 'site-admin@example.com' };
@@ -55,7 +57,9 @@ test('live GitHub commit, read, conflict, history and undo', { skip: !repo || !t
 type Tree = Map<string, string>;
 type Commit = { tree: string; parents: string[]; message: string; author: typeof author & { date: string } };
 
-function fakeGitHub() {
+type Intercept = (path: string, init: RequestInit) => Response | Promise<Response> | undefined;
+
+function fakeGitHub(extra: { timeout?: number } = {}) {
   const apiUrl = 'https://fake.invalid/api/v3';
   const prefix = '/api/v3/repos/example/site';
   const refs = new Map([['main', 'initial']]);
@@ -68,6 +72,7 @@ function fakeGitHub() {
   }]]);
   const stats = { writes: 0, trees: 0, blobs: 0, patches: 0 };
   let race: (() => void) | undefined;
+  let intercept: Intercept | undefined;
 
   function snapshot(id?: string): Tree {
     if (!id) return new Map();
@@ -90,6 +95,8 @@ function fakeGitHub() {
     const { pathname, searchParams: query } = new URL(String(input));
     assert.ok(pathname.startsWith(prefix));
     const path = pathname.slice(prefix.length);
+    const early = intercept?.(path, init!);
+    if (early) return early;
     const headers = new Headers(init?.headers);
     assert.equal(headers.get('authorization'), 'Bearer test');
     assert.equal(headers.get('user-agent'), 'site-admin');
@@ -193,12 +200,14 @@ function fakeGitHub() {
     refs.set(branch, id);
   }
 
-  const opts = { repo: 'example/site', token: 'test', apiUrl, fetch: fake };
+  const opts = { repo: 'example/site', token: 'test', apiUrl, fetch: fake, ...extra };
   const site = createGitHubStorage({ ...opts, branch: 'main', root: 'web' });
   const state = createBranchState({ ...opts, branch: 'state' });
   return {
-    site, state, stats, refs, snapshot, commits, move,
+    site, state, stats, refs, snapshot, commits, move, blobs,
     onRef(fn: () => void) { race = fn; },
+    /** Answer some requests in place of the double, to play a GitHub that is failing. */
+    answer(fn: Intercept | undefined) { intercept = fn; },
   };
 }
 
@@ -311,4 +320,207 @@ test('state retries when another writer creates the branch first', async () => {
   const { state, onRef, move } = fakeGitHub();
   onRef(() => move('state', 'count.json', '9'));
   assert.equal(await state.update<number>('count', n => (n ?? 0) + 1), 10);
+});
+
+// ---------------------------------------------------------------- when GitHub or the saved data fails
+
+/** The admin over the offline double, with an owner signed in. */
+async function adminOn(fake: ReturnType<typeof fakeGitHub>) {
+  const app = createAdmin({ basePath: '/pagemancer' }, { secret: randomUUID(), setupCode: 'the-setup-code' }, { storage: fake.site, state: fake.state });
+  const call = async (method: string, op: string, body?: unknown, session?: string) => {
+    const r = await app.fetch(new Request('https://example.invalid/pagemancer/api/' + op, {
+      method, headers: { 'x-site-admin': '1', ...(session ? { authorization: 'Bearer ' + session } : {}) }, body: body === undefined ? undefined : JSON.stringify(body),
+    }));
+    return { status: r.status, body: await r.json() as any };
+  };
+  return { app, call };
+}
+
+const SITE_BRANCH = '/git/ref/heads/main';
+
+test('each way GitHub can fail gets its own plain message, and none of GitHub\'s own words', async () => {
+  const fake = fakeGitHub();
+  const { app, call } = await adminOn(fake);
+  const session = await app.auth.sessionFor(await app.auth.createOwner('owner@example.invalid', 'Owner', 'right-password-1'));
+  const cases: [string, () => Response, number, string][] = [
+    ['an expired key', () => Response.json({ message: 'Bad credentials' }, { status: 401 }), 502,
+      "GitHub no longer accepts this site's access key. Ask your developer to renew it."],
+    ['the hourly limit', () => Response.json({ message: 'API rate limit exceeded for installation' }, { status: 403, headers: { 'x-ratelimit-remaining': '0' } }), 503,
+      'GitHub is limiting requests from this site right now. Try again in a few minutes.'],
+    ['a short-term limit', () => Response.json({ message: 'You have exceeded a secondary rate limit' }, { status: 403, headers: { 'retry-after': '60' } }), 503,
+      'GitHub is limiting requests from this site right now. Try again in a few minutes.'],
+    ['too many requests', () => Response.json({ message: 'Slow down' }, { status: 429, headers: { 'retry-after': '5' } }), 503,
+      'GitHub is limiting requests from this site right now. Try again in a few minutes.'],
+    ['a key that may not do this', () => Response.json({ message: 'Resource not accessible by personal access token' }, { status: 403 }), 502,
+      "GitHub refused this change. Ask your developer to check what the site's access key is allowed to do."],
+    ['a missing branch', () => Response.json({ message: 'Not Found' }, { status: 404 }), 502,
+      "GitHub can't find this site's repository or branch. Ask your developer to check the editor's settings."],
+    ['an outage', () => Response.json({ message: 'Server Error' }, { status: 500 }), 503,
+      "GitHub isn't answering right now. Nothing was lost. Try again in a minute."],
+    ['a bad gateway', () => new Response('<html>502 Bad Gateway</html>', { status: 502 }), 503,
+      "GitHub isn't answering right now. Nothing was lost. Try again in a minute."],
+    ['no network', () => { throw new TypeError('fetch failed: getaddrinfo ENOTFOUND api.github.com'); }, 503,
+      "GitHub isn't answering right now. Nothing was lost. Try again in a minute."],
+    ['an answer nobody expected', () => Response.json({ message: 'Validation Failed' }, { status: 422 }), 502,
+      'GitHub could not save that. Try again in a minute, and if it keeps happening ask your developer.'],
+  ];
+  for (const [name, answer, status, message] of cases) {
+    await fake.site.sync();
+    fake.answer(path => (path === SITE_BRANCH ? answer() : undefined));
+    const r = await call('GET', 'site', undefined, session);
+    assert.equal(r.status, status, name);
+    assert.deepEqual(r.body, { error: message }, name);
+  }
+  fake.answer(undefined);
+  await fake.site.sync();
+  assert.equal((await call('GET', 'site', undefined, session)).status, 200);
+});
+
+test('a connection that hangs ends with a message, and reading is tried once more', async t => {
+  // A real connection keeps the process alive while it waits. The double has none, so a timer stands in for it.
+  const open = setInterval(() => undefined, 1000);
+  t.after(() => clearInterval(open));
+  const fake = fakeGitHub({ timeout: 40 });
+  const { app, call } = await adminOn(fake);
+  const session = await app.auth.sessionFor(await app.auth.createOwner('owner@example.invalid', 'Owner', 'right-password-1'));
+  let hung = 0;
+  fake.answer((path, init) => {
+    if (path !== SITE_BRANCH) return undefined;
+    hung++;
+    return new Promise<Response>((_, fail) => init.signal!.addEventListener('abort', () => fail(init.signal!.reason)));
+  });
+  const started = Date.now();
+  const r = await call('GET', 'site', undefined, session);
+  assert.equal(r.status, 503);
+  assert.equal(r.body.error, "GitHub isn't answering right now. Nothing was lost. Try again in a minute.");
+  assert.equal(hung, 2);
+  assert.ok(Date.now() - started < 5000, 'the wait is bounded');
+
+  // One bad answer while reading is passed over.
+  let bad = 1;
+  await fake.site.sync();
+  fake.answer(path => (path === SITE_BRANCH && bad-- > 0 ? new Response('busy', { status: 503 }) : undefined));
+  assert.equal((await call('GET', 'site', undefined, session)).status, 200);
+
+  // A write is sent once only: the first try may have gone through.
+  let writes = 0;
+  fake.answer((path, init) => {
+    if (init.method === 'GET' || path !== '/git/blobs') return undefined;
+    writes++;
+    return new Response('busy', { status: 503 });
+  });
+  await assert.rejects(fake.site.commit({ ...input, changes: [input.changes[0]] }), { status: 503 });
+  assert.equal(writes, 1);
+});
+
+/** An answer whose first lines arrive and whose content then stops, as a dropped connection leaves it. */
+function cutShort(start: string): Response {
+  let sent = false;
+  return new Response(new ReadableStream<Uint8Array>({
+    pull(stream) {
+      if (sent) return stream.error(new Error('connection reset'));
+      sent = true;
+      stream.enqueue(new TextEncoder().encode(start));
+    },
+  }), { status: 200, headers: { 'content-type': 'application/json' } });
+}
+
+test('an answer that breaks off while it is read is asked for once more when reading, never when writing', async () => {
+  const fake = fakeGitHub();
+  const { app, call } = await adminOn(fake);
+  const session = await app.auth.sessionFor(await app.auth.createOwner('owner@example.invalid', 'Owner', 'right-password-1'));
+  await fake.site.sync();
+  let asked = 0;
+  fake.answer(path => (path === SITE_BRANCH && asked++ === 0 ? cutShort('{"object":{"sh') : undefined));
+  const r = await call('GET', 'site', undefined, session);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(asked, 2, 'the broken answer was asked for a second time');
+
+  // Twice in a row is told to the person, in the same words as no answer at all.
+  await fake.site.sync();
+  asked = 0;
+  fake.answer(path => (path === SITE_BRANCH ? (asked++, cutShort('{"object":{"sh')) : undefined));
+  const twice = await call('GET', 'site', undefined, session);
+  assert.equal(twice.status, 503);
+  assert.equal(twice.body.error, "GitHub isn't answering right now. Nothing was lost. Try again in a minute.");
+  assert.equal(asked, 2);
+
+  // The whole-site download is read the same way.
+  const tar = Buffer.alloc(512 * 4);
+  tar.write('site-abc123/index.html', 0);
+  tar.write('00000000005\0', 124);
+  tar.write('0', 156);
+  tar.write('Hello', 512);
+  let downloads = 0;
+  const client = githubClient({ repo: 'example/site', branch: 'main', token: 'test', apiUrl: 'https://fake.invalid/api/v3', fetch: (async () => (downloads++ === 0 ? cutShort('\x1f\x8b') : new Response(gzipSync(tar)))) as typeof fetch });
+  assert.deepEqual([...await client.archive('abc123')], [['index.html', Buffer.from('Hello')]]);
+  assert.equal(downloads, 2);
+
+  // A write is sent once only: the first try may have gone through.
+  let writes = 0;
+  fake.answer((path, init) => {
+    if (init.method === 'GET' || path !== '/git/blobs') return undefined;
+    writes++;
+    return cutShort('{"sh');
+  });
+  await assert.rejects(fake.site.commit({ ...input, changes: [input.changes[0]] }), { status: 0 });
+  assert.equal(writes, 1);
+});
+
+test('a whole-site download that arrives cut short or damaged is asked for once more, then counts as no answer', async () => {
+  const tar = Buffer.alloc(512 * 4);
+  tar.write('site-abc123/index.html', 0);
+  tar.write('00000000005\0', 124);
+  tar.write('0', 156);
+  tar.write('Hello', 512);
+  const whole = gzipSync(tar);
+  // The answer itself is complete, with status 200. What it carries is not.
+  const damaged: [string, Buffer][] = [['cut short', whole.subarray(0, whole.length - 12)], ['not an archive', Buffer.from('<html>busy</html>')]];
+  for (const [what, body] of damaged) {
+    let downloads = 0;
+    const once = githubClient({ repo: 'example/site', branch: 'main', token: 'test', apiUrl: 'https://fake.invalid/api/v3', fetch: (async () => new Response(new Uint8Array(downloads++ === 0 ? body : whole))) as typeof fetch });
+    assert.deepEqual([...await once.archive('abc123')], [['index.html', Buffer.from('Hello')]], what);
+    assert.equal(downloads, 2, what + ': asked for a second time');
+
+    downloads = 0;
+    const always = githubClient({ repo: 'example/site', branch: 'main', token: 'test', apiUrl: 'https://fake.invalid/api/v3', fetch: (async () => (downloads++, new Response(new Uint8Array(body)))) as typeof fetch });
+    // Status 0 is what the admin answers with "GitHub isn't answering right now. Nothing was lost. Try again in a minute."
+    await assert.rejects(always.archive('abc123'), { status: 0 }, what);
+    assert.equal(downloads, 2, what + ': two tries, no more');
+  }
+});
+
+for (const [name, damage] of [['cut short', '[{"id":"a","email":"owner@exa'], ['emptied', 'null'], ['the wrong kind', '{}']] as const) {
+  test(`sign-ins kept on a branch that are ${name} stop sign-in and are never replaced by a first-time setup`, async () => {
+    const fake = fakeGitHub();
+    const { app, call } = await adminOn(fake);
+    await app.auth.createOwner('owner@example.invalid', 'Owner', 'right-password-1');
+    fake.move('state', 'users.json', damage);
+    const saved = fake.refs.get('state');
+    const writes = fake.stats.writes;
+    const message = "The saved sign-ins on this site can't be read, so nobody can sign in. Ask your developer to check the editor's data.";
+    const boot = await call('GET', 'boot');
+    assert.equal(boot.status, 503);
+    assert.deepEqual(boot.body, { error: message });
+    const setup = await call('POST', 'setup', { code: 'the-setup-code', email: 'new@example.invalid', name: 'New', password: 'another-password-1' });
+    assert.equal(setup.status, 503);
+    assert.deepEqual(setup.body, { error: message });
+    assert.equal(fake.refs.get('state'), saved);
+    assert.equal(fake.stats.writes, writes);
+    assert.equal(fake.blobs.get(fake.snapshot(saved).get('users.json')!)!.toString(), damage);
+  });
+}
+
+test('damaged requests on a branch say so while sign-in still works', async () => {
+  const fake = fakeGitHub();
+  const { app, call } = await adminOn(fake);
+  await app.auth.createOwner('owner@example.invalid', 'Owner', 'right-password-1');
+  fake.move('state', 'requests.json', '{"oops":');
+  const login = await call('POST', 'login', { email: 'owner@example.invalid', password: 'right-password-1' });
+  assert.equal(login.status, 200);
+  const session = await app.auth.sessionFor((await app.auth.users())[0]);
+  const list = await call('GET', 'requests', undefined, session);
+  assert.equal(list.status, 503);
+  assert.deepEqual(list.body, { error: "The saved requests on this site can't be read right now. Ask your developer to check the editor's data." });
+  assert.equal((await call('GET', 'boot', undefined, session)).body.needsSetup, false);
 });

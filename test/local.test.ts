@@ -38,13 +38,16 @@ test('local: a published file and an undone one keep the permissions the site fi
   }
 });
 
-test('local: a rejected push does not report a successful publish or expose the remote address', async t => {
+test('local: a change that cannot be pushed is saved and says so, without exposing the remote address', async t => {
   const dir = await fs.mkdtemp(join(tmpdir(), 'pm-local-push-'));
   t.after(() => fs.rm(dir, { recursive:true, force:true }));
   const storage = createLocalStorage({ dir, branch: 'main', remote: join(dir, 'missing-remote') });
-  await assert.rejects(storage.commit({
+  const done = await storage.commit({
     author, message: 'Add a page', changes: [{ path: 'index.html', content: '<h1>New page</h1>' }],
-  }), { status: 502, message: 'The change is saved locally, but Git could not push it to the publishing branch.' });
+  });
+  assert.deepEqual(Object.keys(done).sort(), ['commit', 'notSent']);
+  assert.equal(done.notSent, 'unreachable');
+  assert.match(done.commit!, /^[0-9a-f]{40}$/);
   assert.equal(await fs.readFile(join(dir, 'index.html'), 'utf8'), '<h1>New page</h1>');
 });
 

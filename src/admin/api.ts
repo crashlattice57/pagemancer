@@ -76,6 +76,18 @@ export interface Site {
   hasSitemap: boolean;
   /** Old addresses that send visitors on to a new page. */
   forwards?: { from: string; to: string }[];
+  /** A saved change has not reached the live site yet. */
+  notSent?: boolean;
+}
+
+/** Why a saved change is not on the live site yet. */
+export type NotSent = 'conflict' | 'unreachable';
+
+/** What the site answers after it saved a change. */
+export interface Committed {
+  commit?: string;
+  live?: boolean;
+  notSent?: NotSent;
 }
 
 export interface Commit {
@@ -174,7 +186,7 @@ export async function call<T = any>(method: string, path: string, body?: unknown
   }
   if (!res.ok) {
     if (res.status === 401 && path !== 'login' && path !== 'boot') onSignedOut();
-    throw new ApiError(res.status, (data && data.error) || 'Something went wrong. Try again.', data);
+    throw new ApiError(res.status, (data && typeof data.error === 'string' && data.error) || 'The site could not do that just now. Try again in a minute.', data);
   }
   if (path === 'boot') sourceSite = data.mode === 'source';
   return data as T;

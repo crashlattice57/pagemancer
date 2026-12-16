@@ -1,6 +1,7 @@
 /** Uploading and choosing images. Uploads wait as unpublished changes until the person publishes. */
 import { useMemo, useRef, useState } from 'preact/hooks';
-import { rawUrl } from './api.ts';
+import { ApiError, rawUrl } from './api.ts';
+import { Said } from './errors.ts';
 import { getState, stageFile, toast, useStore } from './store.ts';
 import { Btn, Modal, bytes } from './ui.tsx';
 
@@ -128,6 +129,8 @@ export function MediaPicker({ onPick, onClose, title = 'Choose an image' }: { on
     try {
       const done = await stageUploads(Array.from(files));
       if (done.length === 1) onPick(done[0].path, done[0].width ? { width: done[0].width, height: done[0].height } : undefined);
+    } catch (e) {
+      toast(e instanceof ApiError || e instanceof Said ? e.message : 'That file could not be added. Try again, or choose another file.', 'error');
     } finally {
       setBusy(false);
     }
@@ -136,7 +139,7 @@ export function MediaPicker({ onPick, onClose, title = 'Choose an image' }: { on
   return (
     <Modal title={title} onClose={onClose} wide>
       <div class="row wrap">
-        <input class="input search grow" placeholder="Search by file name" value={q} onInput={(e) => setQ(e.currentTarget.value)} style="min-width:180px" />
+        <input class="input search grow" placeholder="Search by file name" aria-label="Search by file name" value={q} onInput={(e) => setQ(e.currentTarget.value)} style="min-width:180px" />
         <input ref={input} type="file" accept="image/*" class="hide" onChange={(e) => upload(e.currentTarget.files)} />
         <Btn kind="primary" icon="upload" busy={busy} onClick={() => input.current?.click()}>Upload a new image</Btn>
       </div>

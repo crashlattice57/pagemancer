@@ -1,5 +1,6 @@
 import { useState } from 'preact/hooks';
 import { keepToken, post } from '../api.ts';
+import { say } from '../errors.ts';
 import { signOut } from '../session.ts';
 import { getState, setState, toast, useStore } from '../store.ts';
 import { Btn, Field, Icon, initials } from '../ui.tsx';
@@ -13,10 +14,13 @@ export function SettingsScreen() {
   const [saving, setSaving] = useState(false);
   const [changing, setChanging] = useState(false);
   const [leaving, setLeaving] = useState(false);
+  const [nameError, setNameError] = useState('');
+  const [passwordError, setPasswordError] = useState('');
 
   async function saveName() {
     const trimmed = name.trim();
     setSaving(true);
+    setNameError('');
     try {
       await post('profile', { name: trimmed });
       const latest = getState().boot;
@@ -26,7 +30,7 @@ export function SettingsScreen() {
         toast('Name saved.');
       }
     } catch (e) {
-      toast((e as Error).message, 'error');
+      setNameError(say(e));
     } finally {
       setSaving(false);
     }
@@ -34,6 +38,7 @@ export function SettingsScreen() {
 
   async function changePassword() {
     setChanging(true);
+    setPasswordError('');
     try {
       const { token } = await post<{ token?: string }>('password', { current, next });
       if (token) keepToken(token);
@@ -41,7 +46,7 @@ export function SettingsScreen() {
       setNext('');
       toast('Password changed. Other devices were signed out.');
     } catch (e) {
-      toast((e as Error).message, 'error');
+      setPasswordError(say(e));
     } finally {
       setChanging(false);
     }
@@ -79,6 +84,7 @@ export function SettingsScreen() {
               <Field label="Email">
                 <input class="input" aria-label="Email" type="email" readOnly autocomplete="username" value={user.email} style="background:var(--bg)" />
               </Field>
+              {nameError ? <p class="error-text" role="alert">{nameError}</p> : null}
               <div><Btn type="submit" kind="primary" busy={saving} disabled={leaving || !name.trim() || name.trim() === user.name}>Save name</Btn></div>
             </form>
           </section>
@@ -92,6 +98,7 @@ export function SettingsScreen() {
               <Field label="New password" hint="At least 10 characters.">
                 <input class="input" aria-label="New password" type="password" required minLength={10} autocomplete="new-password" disabled={changing} value={next} onInput={(e) => setNext(e.currentTarget.value)} />
               </Field>
+              {passwordError ? <p class="error-text" role="alert">{passwordError}</p> : null}
               <div><Btn type="submit" busy={changing} disabled={leaving || !current || next.length < 10}>Change password</Btn></div>
             </form>
           </section>

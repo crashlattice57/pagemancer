@@ -1,13 +1,14 @@
 /** The full-screen visual editor for one page. */
 import { patchLandmark, sharedEdits } from '../../engine/shared.ts';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { get, rawUrl } from '../api.ts';
+import { ApiError, get, rawUrl } from '../api.ts';
+import { say } from '../errors.ts';
 import { HtmlEditor, type Selected } from '../editor/html-editor.ts';
 import { readHead, writeHead, type HeadFields } from '../../engine/head.ts';
 import { MediaPicker } from '../media-lib.tsx';
 import { PageSettingsForm, loadDraft } from '../page-settings.tsx';
 import { changeCount, flushDrafts, getState, putDraft, toast, useStore, type Draft } from '../store.ts';
-import { Btn, Field, Icon, Modal, go } from '../ui.tsx';
+import { Btn, Field, Icon, Modal, NotKept, go } from '../ui.tsx';
 
 type Device = 'desktop' | 'tablet' | 'phone';
 const WIDTHS: Record<Device, string> = { desktop: '100%', tablet: '820px', phone: '390px' };
@@ -42,6 +43,8 @@ export function EditorScreen({ path, onPublish }: { path: string; onPublish: () 
   const stage = useRef<HTMLDivElement>(null);
   const tools = useRef<HTMLDivElement>(null);
   const ed = useRef<HTMLEditorHandle>({ editor: null, draft: null });
+  const sharing = useRef(false);
+  const [sharedBusy, setSharedBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [sel, setSel] = useState<Selected | null>(null);
@@ -179,7 +182,7 @@ export function EditorScreen({ path, onPublish }: { path: string; onPublish: () 
     try {
       fn();
     } catch (err) {
-      toast((err as Error).message, 'error');
+      toast(say(err), 'error');
     }
     setTick((n) => n + 1);
   };
@@ -234,20 +237,29 @@ export function EditorScreen({ path, onPublish }: { path: string; onPublish: () 
 
   async function applyShared(tag: string, pages: string[]) {
     const st = sharedState.current[tag];
-    if (!st) return;
-    let done = 0;
-    for (const p of pages) {
-      const c = await contentOf(p);
-      const content = c ? sharedResult(c.content, tag, st) : null;
-      if (!c || content === null) continue;
-      const d: Draft = c.draft ? { ...c.draft, content } : { path: p, baseSha: c.sha, baseContent: c.content, content, updatedAt: Date.now() };
-      putDraft(d);
-      done++;
+    if (!st || sharing.current) return;
+    sharing.current = true;
+    setSharedBusy(true);
+    try {
+      // Read every page first, so a page that cannot be read leaves the others as they were.
+      const next: Draft[] = [];
+      for (const p of pages) {
+        const c = await contentOf(p);
+        const content = c ? sharedResult(c.content, tag, st) : null;
+        if (!c || content === null) continue;
+        next.push(c.draft ? { ...c.draft, content } : { path: p, baseSha: c.sha, baseContent: c.content, content, updatedAt: Date.now() });
+      }
+      for (const d of next) putDraft(d);
+      st.origin = st.latest;
+      st.auto = true;
+      setShared(null);
+      if (next.length) toast(`Updated on ${next.length} other page${next.length === 1 ? '' : 's'} too.`);
+    } catch (e) {
+      toast(e instanceof ApiError ? e.message : 'The other pages could not be updated. Check your connection and try again.', 'error');
+    } finally {
+      sharing.current = false;
+      setSharedBusy(false);
     }
-    st.origin = st.latest;
-    st.auto = true;
-    setShared(null);
-    if (done) toast(`Updated on ${done} other page${done === 1 ? '' : 's'} too.`);
   }
 
   /** Write a link to another page the way this page already writes them (about.html next to it, or /about). */
@@ -305,6 +317,8 @@ export function EditorScreen({ path, onPublish }: { path: string; onPublish: () 
       <div class="ed-body">
         <div ref={stage} class={`ed-stage ${device !== 'desktop' ? 'device' : ''}`}>
           <iframe ref={frame} class="ed-frame" title="Page being edited" style={`width:${WIDTHS[device]}`} />
+          {/* Over the page, under the bar: the bar's buttons and the toolbar beside a selection stay free. */}
+          <NotKept floating />
           {loading ? (
             <div class="ed-load">
               <div class="col" style="align-items:center">
@@ -379,8 +393,8 @@ export function EditorScreen({ path, onPublish }: { path: string; onPublish: () 
               <span>
                 This {landmarkName(shared.tag)} is on {shared.pages.length} other page{shared.pages.length === 1 ? '' : 's'}.
               </span>
-              <Btn size="sm" kind="go" onClick={() => applyShared(shared.tag, shared.pages)}>Update them too</Btn>
-              <Btn size="sm" kind="quiet" style="color:#fff" onClick={() => setShared(null)}>Only this page</Btn>
+              <Btn size="sm" kind="go" busy={sharedBusy} onClick={() => applyShared(shared.tag, shared.pages)}>Update them too</Btn>
+              <Btn size="sm" kind="quiet" style="color:#fff" disabled={sharedBusy} onClick={() => setShared(null)}>Only this page</Btn>
             </div>
           ) : !sel && !loading && !error ? (
             <div class="ed-hint">Click any text or picture to change it</div>
@@ -404,7 +418,7 @@ export function EditorScreen({ path, onPublish }: { path: string; onPublish: () 
                       editor().apply('Changed page settings', (doc) => writeHead(doc, patch));
                       toast('Saved. Publish when you are ready.');
                     } catch (e) {
-                      toast((e as Error).message, 'error');
+                      toast(say(e), 'error');
                     }
                   }}
                 />
@@ -461,7 +475,7 @@ export function EditorScreen({ path, onPublish }: { path: string; onPublish: () 
               e.setImage(sel.id, e.srcFor(p, sel.src), null, size);
               if (sel.kind === 'image' && !sel.alt) toast('Picture replaced. Add a short description so everyone knows what it shows.', 'info', { label: 'Add', run: () => setDialog('alt') });
             } catch (err) {
-              toast((err as Error).message, 'error');
+              toast(say(err), 'error');
             }
           }}
         />
@@ -495,6 +509,7 @@ function LinkDialog({ href, newTab, addressFor, onSave, onClose }: { href: strin
     <Modal
       title="Where should this go?"
       onClose={onClose}
+      dirty={final !== normalizeHref(href.replace(/^mailto:/, '').replace(/^tel:/, '')) || tab !== newTab}
       footer={
         <>
           <Btn onClick={onClose}>Cancel</Btn>
@@ -527,6 +542,7 @@ function AltDialog({ value, onSave, onClose }: { value: string; onSave: (v: stri
     <Modal
       title="Describe this picture"
       onClose={onClose}
+      dirty={v !== value}
       footer={
         <>
           <Btn onClick={onClose}>Cancel</Btn>

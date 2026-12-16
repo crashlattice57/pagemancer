@@ -85,8 +85,13 @@ export interface CommitInfo {
   files: { path: string; status: 'added' | 'modified' | 'removed' }[];
 }
 
+/** Why a saved change has not reached the publishing branch: someone changed the same lines there, or it could not be reached. */
+export type NotSent = 'conflict' | 'unreachable';
+
 export interface CommitResult {
   commit?: string;
+  /** Set when the change is saved here but could not be pushed. It is sent again on a later sync. */
+  notSent?: NotSent;
   /** Set only after confirming every file is already served to visitors. */
   live?: boolean;
   /** Files that changed underneath the person, with what they hold now. */
@@ -107,9 +112,11 @@ export interface Storage {
   /** Newest first. Only commits that touched the site root. */
   history(opts: { path?: string; limit: number; skip?: number }): Promise<CommitInfo[]>;
   /** Undo one commit with a new commit. */
-  revert(id: string, author: Author): Promise<{ commit?: string; conflict?: boolean }>;
-  /** Bring in changes made elsewhere (a pushed code change). Safe to call often. */
-  sync(): Promise<void>;
+  revert(id: string, author: Author): Promise<{ commit?: string; conflict?: boolean; notSent?: NotSent }>;
+  /** Bring in changes made elsewhere (a pushed code change). Safe to call often. `caughtUp` means it sent changes an earlier push could not, and `commit` is the one it sent. */
+  sync(): Promise<{ caughtUp?: boolean; commit?: string } | void>;
+  /** True while a saved change is waiting to reach the publishing branch. */
+  notSent?(): boolean;
   /** Get ready to read these files. Lets a remote store fetch them together instead of one by one. */
   warm?(paths: string[]): Promise<void>;
 }

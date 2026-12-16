@@ -128,7 +128,7 @@ export function detect(dir: string): Detected {
 
   if (has(dir, 'vercel.json') || has(dir, '.vercel')) out.host = 'vercel';
   else if (has(dir, 'netlify.toml') || has(dir, '.netlify')) out.host = 'netlify';
-  else if (has(dir, 'wrangler.toml') || has(dir, 'wrangler.jsonc')) out.host = 'cloudflare';
+  else if (has(dir, 'wrangler.toml') || has(dir, 'wrangler.jsonc') || has(dir, 'wrangler.json')) out.host = 'cloudflare';
   else if (has(dir, 'Dockerfile') || has(dir, 'Caddyfile') || has(dir, 'docker-compose.yml') || has(dir, 'nginx.conf')) out.host = 'server';
 
   const source = (framework: Detected['framework'], label: string, dirs: string[], dev: string) => {
@@ -205,6 +205,38 @@ export function detect(dir: string): Detected {
   }
   if (!out.siteName) out.siteName = String(pkg.name || '').replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
   return out;
+}
+
+export const BUILT_PAGES = 'These pages look like they are made by a build step. Edits made here are replaced the next time the site is built.';
+
+/**
+ * True when the HTML pages found are most likely the output of a build: they sit in a folder that build tools
+ * write to, and the project has a build script or a site generator's own file. A hand-written public/index.html
+ * looks the same from here, so this is only ever a warning.
+ */
+export function builtOutput(dir: string, site: Detected): boolean {
+  if (site.framework !== 'html' || !['public', 'dist', 'build', '_site', 'out'].includes(site.root)) return false;
+  if (typeof json(dir, 'package.json')?.scripts?.build === 'string') return true;
+  if (['hugo.toml', 'hugo.yaml', '_config.yml', '.eleventy.js'].some((f) => has(dir, f))) return true;
+  if (has(dir, 'config.toml') && firstDir(dir, ['themes'])) return true;
+  return safeList(dir).some((f) => f.startsWith('eleventy.config.'));
+}
+
+/**
+ * The folder whose HTML pages are edited: the one the settings name when there are settings, written one way
+ * ("./dist/" is "dist"), and the one found otherwise. null when the settings say the site is edited in its code.
+ */
+export function htmlRoot(site: Detected, saved?: Record<string, unknown> | null): string | null {
+  if (!saved) return site.root;
+  if (saved.kind === 'source') return null;
+  return String(saved.root ?? '.').replace(/\\/g, '/').replace(/^(\.\/+)+|\/+$/g, '') || '.';
+}
+
+/** True when the pages that are edited look like the output of a build. The same answer for start, doctor and setup. */
+export function builtPages(dir: string, site: Detected, saved?: Record<string, unknown> | null): boolean {
+  if (!saved) return builtOutput(dir, site);
+  const root = htmlRoot(site, saved);
+  return root !== null && builtOutput(dir, { ...site, framework: 'html', root });
 }
 
 function safeList(dir: string): string[] {

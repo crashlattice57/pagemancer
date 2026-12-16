@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { get, type Commit } from '../api.ts';
 import { ISSUE_LABEL, fileLabel, findIssues, pageName, type IssueKind } from '../lib.ts';
-import { changeCount, loadSite, useStore } from '../store.ts';
+import { loadSite, unsavedWork, useStore } from '../store.ts';
 import { BrowserFrame, Btn, Icon, Thumb, bytes, go, initials, timeAgo } from '../ui.tsx';
 import { NewPageDialog } from './pages.tsx';
 
@@ -94,14 +94,19 @@ function greeting(): string {
   return h < 5 ? 'Good evening' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
 }
 
-export function OverviewScreen() {
+export function OverviewScreen({ onReview }: { onReview: () => void }) {
   const site = useStore((s) => s.site);
   const loading = useStore((s) => s.siteLoading);
   const boot = useStore((s) => s.boot)!;
   const drafts = useStore((s) => s.drafts);
   const staged = useStore((s) => s.staged);
-  const pending = useStore((s) => changeCount(s));
+  const pending = useStore((s) => unsavedWork(s));
+  /** Wording that has not reached a draft yet, so it has no row of its own below. */
+  const unsaved = useStore((s) => s.live.unsaved.filter((f) => !s.drafts[f] || s.drafts[f].listsPages).length);
   const [commits, setCommits] = useState<Commit[] | null>(null);
+  /** The list of changes could not be read. That is not the same as a site nobody has changed yet. */
+  const [failed, setFailed] = useState(false);
+  const [again, setAgain] = useState(0);
   const [adding, setAdding] = useState<string | boolean>(false);
   const me = boot.user!;
   const owner = me.role === 'owner';
@@ -109,13 +114,18 @@ export function OverviewScreen() {
   useEffect(() => {
     if (!site) return;
     let gone = false;
+    setFailed(false);
     get<{ commits: Commit[] }>('history?limit=100')
       .then((r) => !gone && setCommits(r.commits))
-      .catch(() => !gone && setCommits([]));
+      .catch(() => {
+        if (gone) return;
+        setCommits([]);
+        setFailed(true);
+      });
     return () => {
       gone = true;
     };
-  }, [site?.head]);
+  }, [site?.head, again]);
 
   const issues = useMemo(() => (site ? findIssues(site, window.__SA__?.base) : []), [site]);
   const byKind = useMemo(() => {
@@ -146,6 +156,9 @@ export function OverviewScreen() {
   const images = site.media.filter((m) => m.image);
   const weight = site.media.reduce((n, m) => n + m.size, 0);
   const last = commits && commits[0];
+  const notSent = !!site.notSent;
+  /** The page a changed code file makes, when it makes exactly one. */
+  const pageOf = (path: string) => routes.find((r) => r.file === path)?.url;
   const nameOf = (path: string) => {
     const p = site.pages.find((x) => x.path === path);
     return p ? pageName(p) : code && !/\.html?$/i.test(path) ? fileLabel(path) : path.split('/').pop() || path;
@@ -173,7 +186,9 @@ export function OverviewScreen() {
           <p>
             {last
               ? `Last changed ${timeAgo(last.date)}${last.viaEditor ? ` by ${last.author || last.email}` : ' by a code update'}.`
-              : 'Nothing has been changed here yet. Open a page and click what you want to change.'}
+              : failed
+                ? 'The list of changes could not be loaded.'
+                : 'Nothing has been changed here yet. Open a page and click what you want to change.'}
           </p>
         </div>
         <div class="row wrap">
@@ -195,18 +210,18 @@ export function OverviewScreen() {
           <div class="v">{site.media.length}</div>
           <div class="s">{images.length} image{images.length === 1 ? '' : 's'}, {bytes(weight)}</div>
         </a>
-        <a class="card stat" href="#/history" style="text-decoration:none;color:inherit">
-          <span class={`ic ${pending ? 'warn' : 'ok'}`}><Icon name={pending ? 'clock' : 'check'} size={18} /></span>
+        <button type="button" class="card stat" onClick={onReview}>
+          <span class={`ic ${pending || notSent ? 'warn' : 'ok'}`}><Icon name={pending || notSent ? 'clock' : 'check'} size={18} /></span>
           <div class="k">Waiting to publish</div>
           <div class="v">{pending}</div>
-          <div class="s">{pending ? 'Visitors do not see these yet' : 'The live site is up to date'}</div>
-        </a>
+          <div class="s">{pending ? 'Visitors do not see these yet' : notSent ? 'Saved changes are waiting to reach the live site.' : 'The live site is up to date'}</div>
+        </button>
         {code ? (
           <a class="card stat" href="#/history" style="text-decoration:none;color:inherit">
             <span class="ic orange"><Icon name="history" size={18} /></span>
             <div class="k">Last change</div>
-            <div class="v word">{last ? timeAgo(last.date) : 'None yet'}</div>
-            <div class="s clip">{last ? (last.viaEditor ? `By ${last.author || last.email}` : 'A code update') : 'Your first edit will show up here'}</div>
+            <div class="v word">{last ? timeAgo(last.date) : failed ? 'Not loaded' : 'None yet'}</div>
+            <div class="s clip">{last ? (last.viaEditor ? `By ${last.author || last.email}` : 'A code update') : failed ? 'The list of changes could not be loaded.' : 'Your first edit will show up here'}</div>
           </a>
         ) : (
           <a class="card stat" href="#/seo" style="text-decoration:none;color:inherit">
@@ -248,6 +263,11 @@ export function OverviewScreen() {
             </div>
             {commits === null ? (
               <div class="empty"><span class="spin" /></div>
+            ) : failed ? (
+              <div class="empty">
+                <p>The list of changes could not be loaded.</p>
+                <Btn onClick={() => { setCommits(null); setAgain((n) => n + 1); }}>Try again</Btn>
+              </div>
             ) : !commits.length ? (
               <div class="empty"><p>Nothing has been changed yet. Your first edit will show up here.</p></div>
             ) : (
@@ -257,8 +277,8 @@ export function OverviewScreen() {
                   {commits.slice(0, 5).map((c) => {
                     const pages = c.files.filter((f) => /\.html?$/i.test(f.path));
                     const target = pages.find((f) => f.status !== 'removed' && site.pages.some((p) => p.path === f.path));
-                    return (
-                      <div key={c.id} class={`item ${target ? 'tap' : ''}`} onClick={() => target && edit(target.path)}>
+                    const row = (
+                      <>
                         <span class={`avatar ${c.viaEditor ? '' : 'code'}`}>{c.viaEditor ? initials(c.author || c.email) : <Icon name="code" size={16} />}</span>
                         <div class="grow">
                           <div class="clip" style="font-weight:560">{c.message.split('\n')[0]}</div>
@@ -267,8 +287,11 @@ export function OverviewScreen() {
                             {pages.length ? ` · ${pages.slice(0, 2).map((f) => nameOf(f.path)).join(', ')}${pages.length > 2 ? ` and ${pages.length - 2} more` : ''}` : ''}
                           </div>
                         </div>
-                      </div>
+                      </>
                     );
+                    return target
+                      ? <button type="button" key={c.id} class="item tap" onClick={() => edit(target.path)}>{row}</button>
+                      : <div key={c.id} class="item">{row}</div>;
                   })}
                 </div>
               </>
@@ -285,15 +308,21 @@ export function OverviewScreen() {
               </div>
               <div class="list">
                 {Object.values(drafts).filter((d) => !d.listsPages).slice(0, 6).map((d) => (
-                  <div key={d.path} class="item tap" onClick={() => (d.page ? go(`/live/${encodeURIComponent(d.page.to)}`) : code && !/\.html?$/i.test(d.path) ? go('/pages') : edit(d.path))}>
+                  <button type="button" key={d.path} class="item tap" onClick={() => (d.page ? editLive(d.page.to) : code && !/\.html?$/i.test(d.path) ? (pageOf(d.path) ? editLive(pageOf(d.path)!) : go('/pages')) : edit(d.path))}>
                     <span class="ic warn"><Icon name="pages" size={18} /></span>
                     <div class="grow">
                       <div class="clip" style="font-weight:560">{d.page ? d.page.title : nameOf(d.path)}</div>
                       <div class="small muted">{d.baseSha === null ? 'New page' : d.steps?.length ? 'Parts and wording changed' : code ? 'Wording changed' : 'Edited'} {timeAgo(new Date(d.updatedAt).toISOString())}</div>
                     </div>
                     <Icon name="pencil" size={16} />
-                  </div>
+                  </button>
                 ))}
+                {unsaved ? (
+                  <button type="button" class="item tap" onClick={onReview}>
+                    <span class="ic warn"><Icon name="clock" size={18} /></span>
+                    <div class="grow" style="font-weight:560">{unsaved} change{unsaved === 1 ? '' : 's'} not saved yet</div>
+                  </button>
+                ) : null}
                 {Object.keys(staged).length ? (
                   <a class="item tap" href="#/media" style="text-decoration:none;color:inherit">
                     <span class="ic warn"><Icon name="image" size={18} /></span>
@@ -333,12 +362,12 @@ export function OverviewScreen() {
                   <span class="ic teal"><Icon name="people" size={20} /></span>
                   <span><b>Invite someone</b><small>Give a teammate their own sign-in</small></span>
                 </a>
-              ) : (
-                <a class="action" href="#/requests">
-                  <span class="ic purple"><Icon name="chat" size={20} /></span>
-                  <span><b>Ask for a change</b><small>For anything you cannot change yourself</small></span>
-                </a>
-              )}
+              ) : null}
+              {/* On a phone this is the way to the requests, which have no tab of their own. */}
+              <a class="action" href="#/requests">
+                <span class="ic purple"><Icon name="chat" size={20} /></span>
+                <span><b>Ask for a change</b><small>For anything you cannot change yourself</small></span>
+              </a>
             </div>
           </div>
 

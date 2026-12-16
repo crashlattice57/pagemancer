@@ -28,7 +28,7 @@ export function validField(field: ComponentField, value: unknown): value is stri
 
 export function componentValues(spec: EditableComponent, content: string): Record<string, string> | null {
   try {
-    const data = JSON.parse(content);
+    const data = JSON.parse(content.charCodeAt(0) === 0xfeff ? content.slice(1) : content);
     if (!data || typeof data !== 'object' || Array.isArray(data) || Object.keys(data).length !== spec.fields.length) return null;
     if (!spec.fields.every(f => Object.hasOwn(data, f.key) && validField(f, data[f.key]))) return null;
     return Object.fromEntries(spec.fields.map(f => [f.key, data[f.key]]));

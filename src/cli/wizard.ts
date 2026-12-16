@@ -1,8 +1,8 @@
 import { createInterface } from 'node:readline/promises';
 import { randomBytes } from 'node:crypto';
-import { resolve } from 'node:path';
 import { self } from './self.ts';
-import { applySetup, planSetup, tokenPage, type SetupOptions, type SetupPlan } from './setup.ts';
+import { applySetup, planSetup, siteMissing, tokenPage, type SetupOptions, type SetupPlan } from './setup.ts';
+import { checkOptions, siteFolder } from './site.ts';
 
 function describe(plan: SetupPlan) {
   const git = { local: 'Local repository', github: 'GitHub remote found', missing: 'No repository found' };
@@ -12,23 +12,19 @@ function describe(plan: SetupPlan) {
   console.log('Admin     ' + (plan.mode === 'next' ? 'Next.js route at ' + plan.basePath : plan.mode === 'function' ? 'Function at ' + plan.basePath : 'Standalone server'));
   console.log('Edits     ' + (plan.storage === 'github' ? 'GitHub' : 'Local files'));
   console.log('');
-  for (const file of plan.files) console.log(({ keep: 'Keep      ', change: 'Change    ', create: 'Create    ' })[file.action] + file.path);
+  // With something to fix first, no file would be written, so none is listed.
+  if (!plan.blockers.length) for (const file of plan.files) console.log(({ keep: 'Keep      ', change: 'Change    ', create: 'Create    ' })[file.action] + file.path);
   for (const message of plan.warnings) console.log('Check     ' + message);
   if (plan.missingEnv.length) console.log('Unset in this shell    ' + plan.missingEnv.join(', '));
   for (const message of plan.blockers) console.log('Fix       ' + message);
 }
 
 export async function runWizard(command: 'setup' | 'doctor', args: string[], flags: Record<string, string | boolean>): Promise<number> {
-  if (args.length > 1) throw new Error('Choose one site folder.');
-  const dir = resolve(args[0] || '.');
+  checkOptions(command, args, flags);
+  const dir = siteFolder(args[0]);
   const options: SetupOptions = {};
   for (const [key, value] of Object.entries(flags)) {
-    if (['yes', 'json', 'dry-run'].includes(key)) {
-      if (value !== true) throw new Error('Use --' + key + ' without a value.');
-    } else if (['mode', 'storage', 'host', 'repo', 'branch', 'url'].includes(key)) {
-      if (typeof value !== 'string' || !value.trim()) throw new Error('Provide a value for --' + key + '.');
-      Object.assign(options, { [key]: value });
-    } else throw new Error('Unknown setup option. Run pagemancer help to see the choices.');
+    if (['mode', 'storage', 'host', 'repo', 'branch', 'url'].includes(key)) Object.assign(options, { [key]: value });
   }
 
   const reviewOnly = command === 'doctor' || !!flags['dry-run'];
@@ -37,6 +33,12 @@ export async function runWizard(command: 'setup' | 'doctor', args: string[], fla
   try {
     if (rl) {
       const initial = await planSetup(dir, { ...options, url: undefined });
+      // No site here: say so and stop, before asking questions whose answers could not matter.
+      if (siteMissing(initial)) {
+        describe(initial);
+        console.log('\nResolve the items marked Fix and run setup again. No files changed.');
+        return 1;
+      }
       console.log('\nFound ' + initial.label + '. You can review all files before setup writes them.');
       async function choose<const T extends string>(question: string, choices: readonly T[], fallback: T): Promise<T> {
         while (true) {
@@ -63,8 +65,12 @@ export async function runWizard(command: 'setup' | 'doctor', args: string[], fla
     }
 
     const plan = await planSetup(dir, options);
-    if (!flags.json) describe(plan);
     const bad = plan.blockers.length > 0;
+    const waiting = plan.files.some(file => file.action !== 'keep');
+    // Setup that could not ask and was not told to write has done nothing. A script has to be able to tell.
+    const unasked = command === 'setup' && !bad && !reviewOnly && !rl && flags.yes !== true && waiting;
+    if (unasked) console.error('Nothing was written, because setup could not ask its questions here. Add --yes to create the listed files, or --dry-run to only review them.');
+    if (!flags.json) describe(plan);
     let install = !bad && !reviewOnly && flags.yes === true;
     if (rl && !bad && plan.files.some(file => file.action !== 'keep')) {
       const changes = plan.files.some(file => file.action === 'change');
@@ -74,22 +80,25 @@ export async function runWizard(command: 'setup' | 'doctor', args: string[], fla
     const created = install ? applySetup(plan) : [];
     if (flags.json) console.log(JSON.stringify({ ...plan, created }));
     else {
-      if (bad) console.log('\nResolve the items marked Fix and run setup again. No files changed.');
+      if (bad) console.log(command === 'doctor' ? '\nResolve the items marked Fix, then run doctor again. Nothing was changed.' : '\nResolve the items marked Fix and run setup again. No files changed.');
       else {
         if (created.length) console.log('\nSetup wrote ' + created.length + (created.length === 1 ? ' file.' : ' files.'));
         else if (!plan.files.some(file => file.action !== 'keep')) console.log('\nThe files are already in place.');
         else console.log('\nNo files changed. Run ' + self() + ' setup in the project folder and confirm the plan, or add --yes.');
         for (const [index, step] of plan.nextSteps.entries()) console.log((index + 1) + '. ' + step);
+        // The link holds no secret, so it is shown on every run that still needs the token, with or without prompts.
+        if (token && plan.missingEnv.includes('SITE_ADMIN_GITHUB_TOKEN')) {
+          console.log('\nMake the token here. GitHub fills in the form. Under Repository access, choose "Only select repositories" and pick this one:\n  ' + token);
+        }
         // Only on a person's own screen, never in a log. Nothing keeps a copy.
         if (created.length && plan.storage === 'github' && process.stdout.isTTY) {
-          console.log('\nMake the token here. GitHub fills in the form. Under Repository access, choose "Only select repositories" and pick this one:\n  ' + token);
           console.log('\nCopy these two into your host now. They are shown once and saved nowhere.');
           console.log('  SITE_ADMIN_SECRET      ' + randomBytes(32).toString('hex'));
           console.log('  SITE_ADMIN_SETUP_CODE  ' + randomBytes(8).toString('hex'));
         }
       }
     }
-    return bad || (command === 'doctor' && plan.missingEnv.length > 0) ? 1 : 0;
+    return bad || (command === 'doctor' && plan.missingEnv.length > 0) ? 1 : unasked ? 2 : 0;
   } finally {
     rl?.close();
   }

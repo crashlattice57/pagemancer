@@ -69,7 +69,7 @@ test('registered components use private source access, typed validation, shared 
   assert.equal(await readFile(join(dir,spec.file),'utf8'),content);
   const result = await (await publish(edited.content)).json();
   assert.ok(result.commit);
-  assert.equal((await publish(edited.content)).status,409);
+  assert.equal((await publish(edited.content)).status,200);
   assert.deepEqual(JSON.parse(await readFile(join(dir,spec.file),'utf8')),{...original,start:'10:30'});
   assert.equal((await call('revert',{id:result.commit})).status,200);
   assert.equal(await readFile(join(dir,spec.file),'utf8'),content);

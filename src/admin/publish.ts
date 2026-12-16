@@ -1,8 +1,10 @@
 /** Sends unpublished work to the site and brings in code changes that landed in the meantime. */
-import { ApiError, get, post, type ChangeIn, type PageInfo } from './api.ts';
-import { merge3, type Conflict } from '../engine/merge.ts';
-import { fileLabel } from './lib.ts';
-import { clearPublished, getState, loadSite, putDraft, type Draft } from './store.ts';
+import { ApiError, get, post, type ChangeIn, type Committed, type NotSent, type PageInfo } from './api.ts';
+import { changesBetween, merge3, type Conflict } from '../engine/merge.ts';
+import { say } from './errors.ts';
+import { fileLabel, pageTitle } from './lib.ts';
+import { flushEdits, generation, unsettled } from './live-store.ts';
+import { clearPublished, dismissToast, flushDrafts, getState, loadSite, putDraft, setState, toast, type Draft, type State } from './store.ts';
 
 export interface PendingConflict {
   path: string;
@@ -23,6 +25,99 @@ export interface PublishResult {
   /** Paths that went out. */
   published?: string[];
   error?: string;
+  /** The change is saved but has not reached the live site yet. */
+  notSent?: NotSent;
+  /** Nothing went out, because a change has not reached its draft yet. */
+  notSaved?: boolean;
+  /** A page that was removed from the site while it was being edited here. */
+  removed?: string;
+  /** Paths that stayed behind because a change in them, or in a page they belong to, was refused or is missing. */
+  leftOut?: string[];
+  /** New pages, by name, that stayed behind because one of their files has no unpublished version here. */
+  incomplete?: string[];
+}
+
+export const NOT_SAVED = 'Some changes are not saved yet. Check your connection, then publish again.';
+
+const NOT_SENT: Record<NotSent, string> = {
+  conflict: 'Your change is saved, but it is not on the live site yet because a developer changed the same part of the page. Ask your developer to bring the two together.',
+  unreachable: 'Your change is saved, but it could not be sent to the live site yet. It will be sent again in a moment. If this message stays, ask your developer to check the site\'s connection.',
+};
+
+let standing = 0;
+
+/**
+ * Say how a change that was just saved went. Every screen that saves straight to the site ends here.
+ * Returns true when the change is on its way to visitors, false when it is saved but not sent yet.
+ */
+export function afterCommit(response: { notSent?: NotSent } | null | undefined, doneMessage: string): boolean {
+  const why = response?.notSent;
+  if (!why) {
+    if (doneMessage) toast(doneMessage);
+    return true;
+  }
+  const site = getState().site;
+  if (site && !site.notSent) setState({ site: { ...site, notSent: true } });
+  dismissToast(standing);
+  // A standing notice, not a success message: it stays until it is closed or the change has been sent.
+  standing = toast(NOT_SENT[why] || NOT_SENT.unreachable, 'info', undefined, true);
+  return false;
+}
+
+/** The saved changes reached the live site, so the notice about them goes away. */
+export function clearCommitNotice(): void {
+  dismissToast(standing);
+  standing = 0;
+}
+
+/** New pages that cannot go out because a file made for them has no unpublished version here any more. */
+export function incompletePages(drafts: Record<string, Draft>): Draft[] {
+  return Object.values(drafts).filter((d) => d.page?.files.some((f) => !drafts[f]));
+}
+
+const quoted = (titles: string[]) => titles.map((t) => `"${t}"`).join(', ');
+
+/** What to do about new pages that were left out because a part of them is missing. */
+export function incompleteSaid(titles: string[]): string {
+  return titles.length === 1
+    ? `Part of the new page ${quoted(titles)} is missing. Throw that page away and make it again.`
+    : `Parts of the new pages ${quoted(titles)} are missing. Throw those pages away and make them again.`;
+}
+
+/**
+ * Files that stay out of a publish because the site refused a change in them, or because a new page
+ * they belong to is missing one of its files. A new page goes out whole or not at all, so one such
+ * file holds back the page and every file made for it.
+ * Maps each path to the refused or missing file that holds it back.
+ */
+export function leftOut(drafts: Record<string, Draft>, stuck: string[]): Map<string, string> {
+  const out = new Map<string, string>(stuck.map((f) => [f, f]));
+  for (const d of incompletePages(drafts)) for (const f of d.page!.files) if (!drafts[f] && !out.has(f)) out.set(f, f);
+  const groups = Object.values(drafts).filter((d) => d.page).map((d) => [...new Set([d.path, ...d.page!.files])]);
+  for (let grew = out.size > 0; grew; ) {
+    grew = false;
+    for (const files of groups) {
+      const hit = files.find((f) => out.has(f));
+      if (!hit) continue;
+      for (const f of files) {
+        if (out.has(f)) continue;
+        out.set(f, out.get(hit)!);
+        grew = true;
+      }
+    }
+  }
+  return out;
+}
+
+/** A name for a file that a person who does not read code would recognise. */
+function nameFor(path: string): string {
+  const s = getState();
+  const d = s.drafts[path];
+  if (d?.page) return d.page.title;
+  const p = s.site?.pages.find((x) => x.path === path);
+  if (p) return p.h1 || p.title || pageTitle(p.url);
+  if (/^index\.html?$/i.test(path)) return 'The home page';
+  return /\.html?$/i.test(path) ? pageTitle('/' + path) : fileLabel(path);
 }
 
 /** Bring a draft up to date with what the site holds now. Returns the spots that need a human choice. */
@@ -51,6 +146,74 @@ export async function refreshDrafts(pages: PageInfo[]): Promise<PendingConflict[
   return out;
 }
 
+export const CLASH = 'A code change touched the same spot as one of your unpublished edits. You will be asked which to keep when you publish.';
+
+/** A file's work that stays behind after a publish, as it was put in the list the moment the publish landed. */
+interface Kept {
+  path: string;
+  /** What went out for the file. */
+  sent: string;
+  /** The draft that was put in the list. Another one in its place later is newer work. */
+  mine: Draft;
+  /** The file's count of thrown-away work at that moment. */
+  gen: number;
+}
+
+/**
+ * The moment a publish lands, put what did not go out for a file back in the list: changes that
+ * were switched off, or ones made while the request was on its way. `sent` is what went out.
+ *
+ * Nothing is read from the site yet, so the draft keeps the version it started from. Should the
+ * tab close before the file is read, the next publish is stopped and asks which to keep. Positions
+ * and the record of a new page describe the file as it was before this publish, so they are dropped.
+ */
+function keepNow(d: Draft, sent: string): Kept | undefined {
+  putDraft({ path: d.path, baseSha: d.baseSha, baseContent: sent, content: d.content, updatedAt: d.updatedAt, ...(d.listsPages ? { listsPages: true } : {}) });
+  const mine = getState().drafts[d.path];
+  return mine ? { path: d.path, sent, mine, gen: generation(d.path) } : undefined;
+}
+
+/**
+ * Bring what was kept for a file up to date with the site.
+ *
+ * The site may hold more than what was sent, because a developer's change to another part of the
+ * same file is combined with a publish. So the file is read as it is now and the work is carried
+ * over onto that. When the two cannot be combined, or the file cannot be read, the draft keeps the
+ * version it started from, so the next publish is stopped and asks which to keep.
+ *
+ * The person can keep working while the file is read. Work that was thrown away meanwhile is never
+ * put back, and a newer edit is carried over in place of the one that was kept.
+ */
+async function keepRest(k: Kept): Promise<'kept' | 'merged' | 'clash'> {
+  const gone = () => generation(k.path) !== k.gen || !getState().drafts[k.path];
+  if (gone()) return 'kept';
+  let now: { content: string; sha: string } | undefined;
+  try {
+    now = await get<{ content: string; sha: string }>(`file?path=${encodeURIComponent(k.path)}`);
+  } catch {
+    /* read again at the next publish */
+  }
+  if (gone()) return 'kept';
+  // The draft already in the list is the conservative one, so nothing is written here.
+  if (!now || typeof now.content !== 'string' || typeof now.sha !== 'string') return 'clash';
+  const cur = getState().drafts[k.path];
+  if (cur !== k.mine) {
+    // Saved again from the site's present version: it is up to date already.
+    if (cur.baseSha === now.sha) return 'kept';
+    // Not an edit on top of the draft that was kept. Its own starting point stands, and the next publish checks it.
+    if (cur.baseSha !== k.mine.baseSha || cur.baseContent !== k.mine.baseContent) return 'kept';
+  }
+  const rest: Draft = { path: cur.path, baseSha: now.sha, baseContent: k.sent, content: cur.content, updatedAt: cur.updatedAt, ...(cur.listsPages ? { listsPages: true } : {}) };
+  if (now.content === k.sent) {
+    putDraft(rest);
+    return 'kept';
+  }
+  const r = merge3(k.sent, cur.content, now.content);
+  if (r.conflicts.length) return 'clash';
+  putDraft({ ...rest, baseContent: now.content, content: r.text });
+  return 'merged';
+}
+
 /**
  * Decides what to send for one page. Return the text to publish, 'skip' to leave the page out,
  * or 'stale' when the choice was made against a version that has since been combined with a code change.
@@ -62,8 +225,13 @@ const STALE = 'stale';
 
 export async function publish(message: string, paths?: string[], pick?: Picker): Promise<PublishResult> {
   const merged: string[] = [];
+  // Every way to publish comes through here, so this is where unsaved wording is checked.
+  const saved = await flushEdits();
+  if (saved.waiting.length) return { ok: false, merged, notSaved: true, error: NOT_SAVED };
   for (let attempt = 0; attempt < 3; attempt++) {
     const s = getState();
+    const left = leftOut(s.drafts, saved.stuck);
+    const incomplete = incompletePages(s.drafts).filter((d) => !paths || paths.includes(d.path)).map((d) => d.page!.title);
     const changes: ChangeIn[] = [];
     const copyOf: Record<string, string> = {};
     const pages: { from: string; to: string; title: string; day: string }[] = [];
@@ -72,6 +240,7 @@ export async function publish(message: string, paths?: string[], pick?: Picker):
     const partial: { path: string; sent: string; full: string; draft: Draft }[] = [];
     for (const d of Object.values(s.drafts)) {
       if (paths && !paths.includes(d.path)) continue;
+      if (left.has(d.path)) continue;
       let content = d.content;
       if (pick && d.baseSha !== null) {
         const r = pick(d, attempt);
@@ -89,23 +258,41 @@ export async function publish(message: string, paths?: string[], pick?: Picker):
       if (paths && !paths.includes(path)) continue;
       changes.push({ path, base64: f.base64 });
     }
-    if (!changes.length) return { ok: false, error: 'There is nothing to publish.' };
+    if (!changes.length) {
+      const why = incomplete.length && !saved.stuck.length ? incompleteSaid(incomplete) : 'The changes that are left can\'t be saved.';
+      return { ok: false, merged, leftOut: [...left.keys()], incomplete, error: left.size ? `Nothing was published. ${why}` : 'There is nothing to publish.' };
+    }
     try {
-      const r = await post<{ commit: string; live?: boolean }>('publish', { message, changes, copyOf, pages, steps });
-      clearPublished(changes.map((c) => c.path));
-      const site = await loadSite(true);
-      for (const p of partial) {
-        const page = site?.pages.find((x) => x.path === p.path);
-        putDraft({ ...p.draft, baseSha: page ? page.sha : p.draft.baseSha, baseContent: page ? p.sent : p.draft.baseContent, content: p.full });
+      // A change that is saved but could not be sent on yet still counts as published here.
+      const r = await post<Committed>('publish', { message, changes, copyOf, pages, steps });
+      // Only what was sent is forgotten. Work that changed while the request was on its way is newer and stays.
+      const newer = clearPublished(changes.map((c) => c.path), s);
+      // What did not go out is back in the list in the same breath, and written to the browser
+      // before anything is asked of the site: closing the tab now loses none of it.
+      const rest = [
+        ...partial.filter((p) => !newer.some((d) => d.path === p.path)).map((p) => keepNow({ ...p.draft, content: p.full }, p.sent)),
+        ...newer.map((d) => keepNow(d, changes.find((c) => c.path === d.path)!.content!)),
+      ].filter((k) => k !== undefined);
+      if (rest.length) await flushDrafts();
+      await loadSite(true);
+      let clash = false;
+      for (const k of rest) {
+        const how = await keepRest(k);
+        if (how === 'merged') merged.push(k.path);
+        clash ||= how === 'clash';
       }
-      return { ok: true, commit: r.commit, live: r.live, merged, published: changes.map((c) => c.path) };
+      if (clash) toast(CLASH, 'info');
+      return { ok: true, commit: r.commit, live: r.live, merged, published: changes.map((c) => c.path), notSent: r.notSent, leftOut: [...left.keys()], incomplete };
     } catch (e) {
-      if (!(e instanceof ApiError) || e.status !== 409 || !e.data?.conflicts) return { ok: false, error: (e as Error).message };
+      if (!(e instanceof ApiError) || e.status !== 409 || !e.data?.conflicts) return { ok: false, merged, error: say(e) };
       const need: PendingConflict[] = [];
       for (const c of e.data.conflicts as { path: string; sha: string | null; content: string | null }[]) {
         const d = getState().drafts[c.path];
-        if (!d || c.content === null || c.sha === null) {
-          return { ok: false, error: `"${c.path}" was changed or removed by someone else. Reload the page and try again.` };
+        if (c.sha === null) {
+          return { ok: false, merged, removed: c.path, error: `${nameFor(c.path)} was removed from the site while you were editing. Throw away your changes to it, or ask for a change.` };
+        }
+        if (!d || c.content === null) {
+          return { ok: false, merged, error: `${nameFor(c.path)} was changed by someone else while you were editing. Look over the list once more, then publish.` };
         }
         const conflicts = rebase(d, c.content, c.sha);
         if (conflicts.length) need.push({ path: c.path, theirs: c.content, theirSha: c.sha, conflicts });
@@ -116,6 +303,90 @@ export async function publish(message: string, paths?: string[], pick?: Picker):
     }
   }
   return { ok: false, error: 'The site keeps changing while you publish. Wait a moment and try again.' };
+}
+
+/** What the review list was drawn from. */
+export type Reviewed = Pick<State, 'drafts' | 'staged' | 'site'>;
+
+export type ReviewStep = { go: true; off: Record<string, boolean> } | { go: false; why: 'changed' | 'confirm' };
+
+/**
+ * Move the switches of one file onto its list of changes as it is after a save. A switch belongs
+ * to a change, not to its place in the list, so it follows the change when the save adds one above
+ * it. Returns null when a switched-off change cannot be found again for certain.
+ */
+function carryOff(off: Record<string, boolean>, was: Draft, now: Draft | undefined): Record<string, boolean> | null {
+  const mark = was.path + '#';
+  const mine = Object.keys(off).filter((k) => off[k] && k.startsWith(mark));
+  if (!mine.length) return off;
+  const next = Object.fromEntries(Object.entries(off).filter(([k]) => !k.startsWith(mark)));
+  if (!now) return next;
+  const same = (a: { before: string; after: string }, b: { before: string; after: string }) => a.before === b.before && a.after === b.after;
+  const old = changesBetween(was.baseContent, was.content);
+  const fresh = changesBetween(now.baseContent, now.content);
+  for (const k of mine) {
+    const row = old[Number(k.slice(mark.length))];
+    if (!row) continue;
+    const hits = fresh.flatMap((r, i) => (same(r, row) ? [i] : []));
+    if (hits.length !== 1 || old.filter((r) => same(r, row)).length !== 1) return null;
+    next[mark + hits[0]] = true;
+  }
+  return next;
+}
+
+/**
+ * Decide what a press on Publish does once the wording typed a moment ago has been saved.
+ *
+ * `shown` is what the list was drawn from, `before` and `after` are the store around that save,
+ * and `pending` names the files the save was for. `shared` gives the files whose change reaches
+ * more than one page, which is what the tick in the review covers.
+ *  - the list was already out of date when the button was pressed: stop
+ *  - the save changed the list, for the files it was for: carry on with the list as it is now
+ *  - anything else changed meanwhile, or a switched-off change cannot be found again: stop
+ *  - the save added a shared change the tick did not cover: ask for the tick again
+ */
+export function reviewStep(p: {
+  shown: Reviewed;
+  before: Reviewed;
+  after: Reviewed;
+  pending: string[];
+  off: Record<string, boolean>;
+  shared: (drafts: Record<string, Draft>, off: Record<string, boolean>) => string[];
+}): ReviewStep {
+  const same = (a: Reviewed, b: Reviewed) => a.drafts === b.drafts && a.staged === b.staged && a.site === b.site;
+  if (!same(p.shown, p.before)) return { go: false, why: 'changed' };
+  if (same(p.before, p.after)) return { go: true, off: p.off };
+  if (p.after.staged !== p.before.staged || p.after.site !== p.before.site) return { go: false, why: 'changed' };
+  let off = p.off;
+  for (const path of new Set([...Object.keys(p.before.drafts), ...Object.keys(p.after.drafts)])) {
+    const was = p.before.drafts[path];
+    const now = p.after.drafts[path];
+    if (was === now) continue;
+    if (!p.pending.includes(path)) return { go: false, why: 'changed' };
+    if (!was) continue;
+    const next = carryOff(off, was, now);
+    if (!next) return { go: false, why: 'changed' };
+    off = next;
+  }
+  const covered = p.shared(p.before.drafts, p.off);
+  if (p.shared(p.after.drafts, off).some((f) => !covered.includes(f))) return { go: false, why: 'confirm' };
+  return { go: true, off };
+}
+
+/**
+ * The first half of a press on Publish in the review: check the list is still the one on screen,
+ * save the wording typed a moment ago, and say whether the publish goes ahead. A change the save
+ * itself made to the list never stops it.
+ */
+export async function saveForPublish(shown: Reviewed, off: Record<string, boolean>, shared: (drafts: Record<string, Draft>, off: Record<string, boolean>) => string[]): Promise<ReviewStep | { go: false; why: 'unsaved' }> {
+  const view = (): Reviewed => ({ drafts: getState().drafts, staged: getState().staged, site: getState().site });
+  const before = view();
+  // Looked at before anything is saved, so only a change made somewhere else counts as one.
+  if (before.drafts !== shown.drafts || before.staged !== shown.staged || before.site !== shown.site) return { go: false, why: 'changed' };
+  const pending = unsettled();
+  const saved = await flushEdits();
+  if (saved.waiting.length) return { go: false, why: 'unsaved' };
+  return reviewStep({ shown, before, after: view(), pending, off, shared });
 }
 
 /** A short line for the history: which pages changed. */

@@ -7,50 +7,70 @@ import { createHub } from '../adapters/hub.ts';
 import { sendResponse, toRequest } from '../adapters/http.ts';
 import { shellHtml } from '../server/app.ts';
 import { normalizeConfig } from '../server/config.ts';
-import { CONFIG_FILE, readConfig, loadSite, startServer } from '../adapters/node.ts';
+import { CONFIG_FILE, loadSite, startServer } from '../adapters/node.ts';
 import { SourceDoc, ID_ATTR, isTextBlock } from '../engine/source.ts';
 import { ASSETS, VERSION } from '../server/assets.gen.ts';
 import { detect } from './detect.ts';
 import { DEFAULT_ADMIN_PATH, settingsFor } from './setup.ts';
-import { runStart } from './start.ts';
+import { answers, runStart } from './start.ts';
 import { runWizard } from './wizard.ts';
 import { verifyDeployment } from './verify.ts';
+import { checkOptions, listenProblem, nodeTooOld, noSiteMessage, portFrom, proxyFrom, readSettings, readSettingsFile, siteFolder } from './site.ts';
+import pkg from '../../package.json' with { type: 'json' };
 
-const HELP = `pagemancer: a /pagemancer page for any website
+const INTRO = 'pagemancer: a /pagemancer page for any website\n';
 
-  pagemancer [folder]                       Open the editor for the site in this folder
+/** The lines of help for each command, in the order they are listed. */
+const HELP: Record<string, string> = {
+  start: `  pagemancer [folder]                       Open the editor for the site in this folder
+  pagemancer start [folder]                 The same, with the command spelled out
       --port 4700  --no-open          Choose the port, or keep the browser closed
-      --proxy http://localhost:3000   Use a site that is already running
-  pagemancer setup [folder]                 Put the editor on your live site
+      --host 127.0.0.1                Choose the address the editor listens on
+      --proxy http://localhost:3000   Use a site that is already running`,
+  setup: `  pagemancer setup [folder]                 Put the editor on your live site
       --mode next|function|standalone    Add a Next.js route, a function on your host, or run a separate server
       --host server|vercel|netlify|cloudflare    Confirm where the site runs
       --storage local|github         Save in this checkout or on GitHub
       --repo owner/name  --branch main          Choose where GitHub publishes
       --yes                          Create the listed files without prompts
-      --dry-run                      Review the plan without writing files
-  pagemancer verify --url https://example.com    Check the deployed sign-in and private API
+      --dry-run                      Review the plan without writing files`,
+  verify: `  pagemancer verify --url https://example.com    Check the deployed sign-in and private API
       --path /edit                   Check a custom admin path
-  pagemancer doctor [folder]                Check compatibility without changing files
+      --json                         Print the result for a script`,
+  doctor: `  pagemancer doctor [folder]                Check compatibility without changing files
       --url https://example.com      Check live preview headers with setup or doctor
-      --json                         Print the plan for a script
-  pagemancer init [folder]                  Look at the site and set the admin up for it
+      --json                         Print the plan for a script`,
+  init: `  pagemancer init [folder]                  Look at the site and set the admin up for it
       --url https://example.com       The site's address     --branch main   The branch the host publishes
-  pagemancer shell [folder] --hub https://admin.example.com/pagemancer [--out folder]
-                                      Write the admin files for a static site
-  pagemancer hub <folder>                   Run the admin for several sites
-      --port 4700  --host 127.0.0.1
-  pagemancer serve [folder]                 Run the admin
+      --force                         Write the settings again when they are already there`,
+  shell: `  pagemancer shell [folder] --hub https://admin.example.com/pagemancer [--out folder]
+                                      Write the admin files for a static site`,
+  hub: `  pagemancer hub <folder>                   Run the admin for several sites
+      --port 4700  --host 127.0.0.1`,
+  serve: `  pagemancer serve [folder]                 Run the admin
       --serve-site                    Also serve the site's own files (preview, or as the only server)
       --proxy http://localhost:3000   Pass visitors on to a running site or dev server
       --port 4700  --host 127.0.0.1
-  pagemancer check [folder]                 Check that every page can be edited without changing anything else
-  pagemancer invite <email> [folder]        Make a sign-in link for someone
+      --live-url https://example.com  The site's public address, used for links and previews
+      --root site                     The folder that holds the pages, for HTML sites`,
+  check: `  pagemancer check [folder]                 Check that every page can be edited without changing anything else`,
+  invite: `  pagemancer invite <email> [folder]        Make a sign-in link for someone
       --url https://example.com       The site's address     --owner   Give them full rights
-  pagemancer reset <email> [folder]         Make a link that lets someone choose a new password
-  pagemancer code [folder]                  Show the one-time code for making the first account
-`;
+      --name "Ada Park"               The name shown for them in the admin`,
+  reset: `  pagemancer reset <email> [folder]         Make a link that lets someone choose a new password
+      --url https://example.com       The site's address`,
+  code: `  pagemancer code [folder]                  Show the one-time code for making the first account`,
+  help: `  pagemancer help [command]                 Show every command, or the options of one`,
+  version: `  pagemancer version                        Show which version this is`,
+};
 
-const COMMANDS = new Set(['start', 'setup', 'doctor', 'verify', 'init', 'shell', 'hub', 'serve', 'check', 'invite', 'reset', 'code', 'help', 'version']);
+const COMMANDS = new Set(Object.keys(HELP));
+
+function helpFor(command?: string): string {
+  if (!command) return INTRO + '\n' + Object.values(HELP).join('\n') + '\n';
+  // Doctor takes the choices of setup too, so its help shows both.
+  return (command === 'doctor' ? HELP.doctor + '\n' + HELP.setup.split('\n').slice(1, 5).join('\n') : HELP[command]) + '\n';
+}
 
 function readJson(file: string): Record<string, any> {
   try {
@@ -89,24 +109,44 @@ function defaults(dir: string) {
   return existsSync(join(dir, CONFIG_FILE)) ? {} : { basePath: DEFAULT_ADMIN_PATH };
 }
 
+/** The admin for a site folder, after checking that the folder holds a site and its settings file is sound. */
 function loadFolder(folder?: string) {
-  const dir = resolve(folder || '.');
+  const dir = siteFolder(folder, { needSite: true });
+  readSettings(dir);
   return loadSite(dir, defaults(dir));
 }
 
+function emailFrom(given: string | undefined, missing: string): string {
+  if (!given) throw new Error(missing);
+  if (!/^[^\s@]+@[^\s@]+$/.test(given)) throw new Error(`"${given}" is not an email address. Give the email address first, then the site folder.`);
+  return given;
+}
+
 async function main(): Promise<void> {
+  const old = nodeTooOld(process.versions.node);
+  if (old) {
+    console.error(old);
+    process.exitCode = 1;
+    return;
+  }
   const argv = process.argv.slice(2);
   // With no command, or with only a folder, open the editor.
   const folder = !!argv[0] && !COMMANDS.has(argv[0]) && !/^-/.test(argv[0]) && !!statSync(argv[0], { throwIfNoEntry: false })?.isDirectory();
   const bare = !argv.length || folder || (/^--/.test(argv[0]) && !['--help', '--version'].includes(argv[0]));
   const [cmd, ...rest] = bare ? ['start', ...argv] : argv;
   const { args, flags } = parse(rest);
-  if (cmd === 'help' || cmd === '--help' || cmd === '-h' || flags.help) {
-    console.log(HELP);
+  if (cmd === 'help' || cmd === '--help' || cmd === '-h') {
+    if (args[0] && !COMMANDS.has(args[0])) throw new Error(`"${args[0]}" is not a command. Run pagemancer help to see the commands.`);
+    console.log(helpFor(args[0]));
     return;
   }
   if (cmd === 'version' || cmd === '--version') {
-    console.log(VERSION);
+    console.log(`${pkg.version} (${VERSION})`);
+    return;
+  }
+  if (!COMMANDS.has(cmd)) throw new Error(`"${cmd}" is not a command or a folder here. Run pagemancer help to see the commands.`);
+  if (flags.help) {
+    console.log(helpFor(cmd));
     return;
   }
 
@@ -129,15 +169,18 @@ async function main(): Promise<void> {
     process.exitCode = await runWizard(cmd, args, flags);
     return;
   }
+  checkOptions(cmd, args, flags);
 
   if (cmd === 'init') {
-    const dir = resolve(args[0] || '.');
+    const dir = siteFolder(args[0]);
     const target = join(dir, CONFIG_FILE);
     if (existsSync(target) && !flags.force) {
       console.log(`${CONFIG_FILE} is already there. Use --force to write it again.`);
       return;
     }
     const d = detect(dir);
+    // Nothing is written for a folder this tool cannot tell a site from.
+    if (d.framework === 'other') throw new Error(noSiteMessage(dir));
     if (typeof flags.branch === 'string') d.branch = flags.branch;
     const serverless = d.host === 'vercel' || d.host === 'netlify' || d.host === 'cloudflare';
     const config = settingsFor(d, serverless && d.repo ? 'github' : 'local', typeof flags.url === 'string' ? flags.url : '');
@@ -186,12 +229,12 @@ async function main(): Promise<void> {
   }
 
   if (cmd === 'shell') {
-    const dir = resolve(args[0] || '.');
+    const dir = siteFolder(args[0], { needSite: true });
     const hub = typeof flags.hub === 'string' ? flags.hub.replace(/\/+$/, '') : '';
     if (!/^https?:\/\/[^/?#@]+\/(?:pagemancer|site-admin)$/.test(hub)) throw new Error('Give the hub address with --hub, including /pagemancer.');
     const api = hub + '/api';
     const basePath = new URL(hub).pathname;
-    const raw = readConfig(dir);
+    const raw = readSettings(dir) || {};
     const detected = detect(dir);
     const source = (raw.kind ?? (raw.root === undefined ? detected.kind : 'html')) === 'source';
     const root = source ? ['public', 'static'].find((p) => statSync(join(dir, p), { throwIfNoEntry: false })?.isDirectory()) || '.' : String(raw.root ?? detected.root);
@@ -205,15 +248,16 @@ async function main(): Promise<void> {
 
   if (cmd === 'hub') {
     if (!args[0]) throw new Error('Give the folder with the site settings.');
-    const sites = readdirSync(args[0]).filter((name) => name.endsWith('.json')).map((name) => {
-      const { origins, ...config } = readJson(join(args[0], name));
+    const folder = siteFolder(args[0]);
+    const port = portFrom(flags.port, 4700);
+    const host = String(flags.host || '127.0.0.1');
+    const sites = readdirSync(folder).filter((name) => name.endsWith('.json')).map((name) => {
+      const { origins, ...config } = readSettingsFile(join(folder, name), { hub: true });
       if (!Array.isArray(origins)) throw new Error(`Check ${name} and add the site addresses to origins.`);
-      return { origins, config };
+      return { origins: origins as string[], config };
     });
     if (!sites.length) throw new Error('Add a JSON file for each site in this folder.');
     const hub = createHub(sites);
-    const port = Number(flags.port || 4700);
-    const host = String(flags.host || '127.0.0.1');
     const server = createServer(async (req, res) => {
       try {
         await sendResponse(res, await hub.fetch(await toRequest(req)));
@@ -222,22 +266,38 @@ async function main(): Promise<void> {
         res.end('The hub could not answer this request.');
       }
     });
-    server.on('error', () => { console.error('The hub could not start. Check the address and port.'); process.exitCode = 1; });
+    server.on('error', (e) => {
+      const known = listenProblem(e, port, host);
+      console.error(known === e ? 'The hub could not start. Check the address and port.' : known.message);
+      process.exitCode = 1;
+    });
     server.listen(port, host, () => console.log(`The hub is running at http://${host}:${port}`));
     return;
   }
 
   if (cmd === 'serve') {
-    const dir = resolve(args[0] || '.');
-    const port = Number(flags.port || process.env.PORT || 4700);
+    let port = portFrom(flags.port, 0);
+    if (!port) {
+      // A host that picks the port says so in PORT.
+      const fromHost = process.env.PORT;
+      port = fromHost ? Number(fromHost) : 4700;
+      if (!(Number.isInteger(port) && port > 0 && port < 65536)) throw new Error('PORT is set to something that is not a port number. Give --port a number, such as 4700.');
+    }
     const host = String(flags.host || '127.0.0.1');
+    const proxy = proxyFrom(flags.proxy);
+    const dir = siteFolder(args[0], { needSite: true });
+    readSettings(dir);
     const overrides: Record<string, unknown> = defaults(dir);
     if (typeof flags['live-url'] === 'string') overrides.liveUrl = flags['live-url'];
     if (typeof flags.root === 'string') overrides.root = flags.root;
-    const { loaded } = await startServer({ dir, port, host, serveSite: !!flags['serve-site'], proxy: typeof flags.proxy === 'string' ? flags.proxy : undefined, overrides });
+    const { loaded } = await startServer({ dir, port, host, serveSite: !!flags['serve-site'], proxy: proxy || undefined, overrides }).catch((e) => {
+      throw listenProblem(e, port, host);
+    });
     const users = await loaded.app.auth.users();
     console.log(`Site admin for "${loaded.config.siteName}" is running: http://${host === '0.0.0.0' ? 'localhost' : host}:${port}${loaded.config.basePath}`);
     if (!users.length) console.log(`No account yet. Open the address above and use this setup code: ${loaded.env.setupCode}`);
+    // A server may start the admin before the site, so this is said and not enforced.
+    if (proxy && !(await answers(proxy))) console.error(`Nothing answers at ${proxy} yet. Pages will show once the site is running there.`);
     return;
   }
 
@@ -248,8 +308,7 @@ async function main(): Promise<void> {
   }
 
   if (cmd === 'invite') {
-    const email = args[0];
-    if (!email) throw new Error('Give the email address of the person to invite.');
+    const email = emailFrom(args[0], 'Give the email address of the person to invite.');
     const loaded = loadFolder(args[1]);
     const { token } = await loaded.app.auth.invite(email, typeof flags.name === 'string' ? flags.name : '', flags.owner ? 'owner' : 'editor');
     const origin = String(flags.url || loaded.config.liveUrl || 'http://localhost:4700').replace(/\/+$/, '');
@@ -258,8 +317,7 @@ async function main(): Promise<void> {
   }
 
   if (cmd === 'reset') {
-    const email = (args[0] || '').toLowerCase();
-    if (!email) throw new Error('Give the email address of the person who needs a new password.');
+    const email = emailFrom(args[0], 'Give the email address of the person who needs a new password.').toLowerCase();
     const loaded = loadFolder(args[1]);
     const user = (await loaded.app.auth.users()).find((u) => u.email.toLowerCase() === email);
     if (!user) throw new Error(`Nobody with the address ${email} has access to this site.`);
@@ -270,10 +328,10 @@ async function main(): Promise<void> {
   }
 
   if (cmd === 'check') {
-    const dir = resolve(args[0] || '.');
+    const dir = siteFolder(args[0], { needSite: true });
     const d = detect(dir);
-    const cfgPath = join(dir, CONFIG_FILE);
-    const root = existsSync(cfgPath) ? resolve(dir, String(JSON.parse(readFileSync(cfgPath, 'utf8')).root || '.')) : resolve(dir, d.root);
+    const saved = readSettings(dir);
+    const root = saved ? resolve(dir, String(saved.root || '.')) : resolve(dir, d.root);
     const files = htmlFiles(root);
     if (!files.length) {
       console.log(`No HTML pages in ${root}. For a site built from code, run "pagemancer serve --proxy <address of the running site>".`);
@@ -287,7 +345,8 @@ async function main(): Promise<void> {
       const stripped = doc.annotated().replace(new RegExp(` ${ID_ATTR}="\\d+"`, 'g'), '');
       const editable = doc.elements().filter((e) => isTextBlock(doc, e));
       blocks += editable.length;
-      let ok = stripped === src;
+      // The copy made for the editor leaves out a byte order mark at the start of the file. The file itself keeps it.
+      let ok = stripped === (src.charCodeAt(0) === 0xfeff ? src.slice(1) : src);
       for (const b of editable) {
         if (!ok) break;
         const copy = new SourceDoc(src);
@@ -305,12 +364,21 @@ async function main(): Promise<void> {
     if (bad) process.exitCode = 1;
     return;
   }
+}
 
-  console.log(HELP);
-  process.exitCode = 1;
+/** What to print for a failure: the sentence written for it, never a stack. */
+function explain(e: unknown): string {
+  const err = e as NodeJS.ErrnoException;
+  const message = err?.message || String(e);
+  // An error straight from the system, such as a file that cannot be read, has no sentence of its own.
+  if (typeof err?.errno !== 'number' || typeof err.code !== 'string') return message;
+  if (err.code === 'EACCES' || err.code === 'EPERM') return `This account is not allowed to use ${err.path || 'a file this needs'}. Check who owns it and what they may do with it.`;
+  if (err.code === 'ENOSPC') return 'The disk is full. Free some space, then run this again.';
+  return `That did not work: ${message}`;
 }
 
 main().catch((e) => {
-  console.error((e as Error).message);
+  console.error(explain(e));
+  if (process.env.PAGEMANCER_DEBUG) console.error(e);
   process.exit(1);
 });

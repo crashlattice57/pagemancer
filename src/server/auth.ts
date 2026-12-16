@@ -210,7 +210,7 @@ export class Auth {
       list.push(made);
       return list;
     });
-    if (!made) throw new Error('An owner account already exists.');
+    if (!made) throw new HttpError(409, 'An owner account already exists.');
     return made;
   }
 
@@ -241,7 +241,7 @@ export class Auth {
       list.push(made);
       return list;
     });
-    if (clash) throw new Error('Someone with that email already has access.');
+    if (clash) throw new HttpError(409, 'Someone with that email already has access.');
     return { user: made!, token: t };
   }
 

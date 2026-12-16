@@ -16,10 +16,11 @@ import type { ImpactMap } from '../../engine/impact.ts';
 import { otherFiles, otherPages, scopeFor } from '../../engine/impact-scope.ts';
 import { ScopeNotice } from '../shared-content.tsx';
 import { pageTitle, publicAddress, resolveAsset, whereLabel } from '../lib.ts';
-import { aliasFor, editedText, editsIn, flushEdits, forgetPositions, isLocked, restoreDraft, setEdit, setLiveHandlers, settleShape, syncDrafts, takeStale } from '../live-store.ts';
+import { say } from '../errors.ts';
+import { aliasFor, editedText, editsIn, flushEdits, forgetPositions, holdWording, isLocked, restoreDraft, setEdit, setLiveHandlers, settleShape, stuckTrouble, syncDrafts, takeStale } from '../live-store.ts';
 import { MediaPicker, stageOver } from '../media-lib.tsx';
-import { changeCount, flushDrafts, getState, loadSite, toast, unstageFile, useStore, type Draft, type NewPage } from '../store.ts';
-import { Btn, Field, go } from '../ui.tsx';
+import { flushDrafts, getState, loadSite, toast, unsavedWork, unstageFile, useStore, type Draft, type NewPage } from '../store.ts';
+import { Btn, Field, NotKept, Trouble, go } from '../ui.tsx';
 
 type Device = 'desktop' | 'tablet' | 'phone';
 const WIDTHS: Record<Device, string> = { desktop: '100%', tablet: '820px', phone: '390px' };
@@ -35,7 +36,9 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
   const site = useStore((s) => s.site);
   const drafts = useStore((s) => s.drafts);
   const staged = useStore((s) => s.staged);
-  const pending = useStore((s) => changeCount(s));
+  // Counts wording that has not reached its draft yet, so a first change that could not be saved still leads to Publish.
+  const pending = useStore((s) => unsavedWork(s));
+  const unsaved = useStore((s) => s.live);
   const frame = useRef<HTMLIFrameElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const live = useRef<LiveEditor | null>(null);
@@ -52,6 +55,9 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
   const standing = useRef<(NewPage & { path: string }) | null>(null);
   const [parts, setParts] = useState<{ list: Block[]; at: number } | null>(null);
   const [partBusy, setPartBusy] = useState(false);
+  /** The file whose part is being moved, copied or removed right now. It takes no wording until that is done. */
+  const moving = useRef('');
+  const WAIT_FOR_PART = 'This part of the page is being changed. Wait a moment, then try again.';
   const partAsk = useRef(0);
   const skipCache = useRef<{ graph: ImpactMap | undefined; url: string; routes: unknown; exclude: Set<string> } | null>(null);
   const session = useRef<{ key: string; start: string } | null>(null);
@@ -60,6 +66,10 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
   const [cur, setCur] = useState(url);
   const [ready, setReady] = useState(false);
   const [indexed, setIndexed] = useState(false);
+  const indexedOnce = useRef(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  /** A page name or summary that was emptied: 'blank' while it is empty, 'back' once the old words returned. */
+  const [metaNote, setMetaNote] = useState<Record<string, 'blank' | 'back' | undefined>>({});
   const [outside, setOutside] = useState(false);
   const [mode, setMode] = useState<'edit' | 'browse'>('edit');
   const [device, setDevice] = useState<Device>('desktop');
@@ -163,10 +173,15 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
       forgetPositions(componentFiles.current);
       const stuck = await syncDrafts(textAt, true);
       if (stuck.length) toast('A code change touched the same spot as one of your unpublished edits. You will be asked which to keep when you publish.', 'info');
+      indexedOnce.current = true;
+      setLoadFailed(false);
       setIndexed(true);
       live.current?.scan();
     } catch (e) {
-      toast((e as Error).message, 'error');
+      if (indexRequest.current !== request) return;
+      // The first read failing leaves nothing to edit, so the page says so instead of spinning for ever.
+      if (!indexedOnce.current) setLoadFailed(true);
+      else toast(say(e), 'error');
     }
   }
 
@@ -300,14 +315,15 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
             let lost = 0;
             for (const x of takeStale()) {
               const hits = again ? [] : entries.current.filter((e) => e.file === x.file && e.text === x.was);
-              if (hits.length === 1) setEdit(hits[0], x.newText);
-              else lost++;
+              if (hits.length !== 1 || !setEdit(hits[0], x.newText)) lost++;
             }
             toast(lost ? 'The site\'s code changed a moment ago. The page was refreshed, so make your last change once more.' : 'The site\'s code changed a moment ago. Your changes were kept.', 'info');
             ed.reload();
           });
       },
-      (m) => toast(m, 'error'),
+      // Said once. After that the chip in the bar, or the note beside the change, is what stays, so nothing is left
+      // on screen once the change is saved or thrown away.
+      (m, _file, state) => toast(m, state === 'stuck' ? 'error' : 'info', undefined, false),
     );
     ed.open(url);
     loadIndex();
@@ -386,7 +402,7 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
     // Empty text would leave a hole in the page, so the saved words stay until something is typed.
     const next = v.trim() ? withSpaces(entry.text, v) : entry.text;
     if (!setEdit(entry, next)) {
-      toast('This part of the site has a change waiting that has to be published first.', 'info');
+      toast(moving.current === entry.file ? WAIT_FOR_PART : 'This part of the site has a change waiting that has to be published first.', 'info');
       return;
     }
     ed().show(piece!.entry, next);
@@ -397,7 +413,7 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
     const e = p ? entryAt(p.entry) : null;
     if (!e || p!.entry === null) return;
     if (!setEdit(e, v)) {
-      toast('This part of the site has a change waiting that has to be published first.', 'info');
+      toast(moving.current === e.file ? WAIT_FOR_PART : 'This part of the site has a change waiting that has to be published first.', 'info');
       return;
     }
     ed().show(p!.entry, v);
@@ -405,6 +421,8 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
   }
 
   function takeBack(): void {
+    // Undo waits for a part that is being changed: what it would take back is about to be replaced.
+    if (moving.current) return;
     endSession();
     const last = undo.current.pop();
     if (!last) return;
@@ -431,7 +449,10 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
       endSession();
       session.current = { key, start: editedText(e) ?? e.text };
     }
-    if (!setEdit(e, next)) return toast('Resolve the other change to this section before editing it.', 'info');
+    if (!setEdit(e, next)) {
+      toast(moving.current === e.file ? WAIT_FOR_PART : 'Publish the change waiting on this section first, then edit it.', 'info');
+      return;
+    }
     preview();
     bump();
   }
@@ -505,9 +526,22 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
     const b = parts?.list[parts.at];
     if (!b || partBusy) return;
     setPartBusy(true);
+    // From here until the site has answered, the file takes no wording: it would be worked out from
+    // the file as it was before the part changed, and lost or written back over the change.
+    const release = holdWording(b.file);
+    moving.current = b.file;
     try {
       endSession();
-      await flushEdits();
+      // Moving parts rewrites the file from its saved draft, so wording that is not saved yet would be lost.
+      const saved = await flushEdits();
+      if (saved.stuck.includes(b.file)) {
+        toast(say(stuckTrouble(b.file)), 'error');
+        return;
+      }
+      if (saved.waiting.includes(b.file)) {
+        toast('Some changes are not saved yet. Check your connection, then try again.', 'info');
+        return;
+      }
       const draft = getState().drafts[b.file];
       const now = entries.current.filter((e) => e.file === b.file);
       const texts = editsIn(b.file, now);
@@ -531,8 +565,10 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
       toast(shown ? done : `${done} It will show here after you publish.`, 'ok', { label: 'Undo', run: takeBack });
       bump();
     } catch (e) {
-      toast((e as Error).message, 'error');
+      toast(say(e), 'error');
     } finally {
+      release();
+      moving.current = '';
       setPartBusy(false);
     }
   }
@@ -596,12 +632,14 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
   const selected = panel.startsWith('component:') ? components.current.get(panel.slice(10)) : undefined;
   const arranging = panel === 'arrange' && layouts.length > 0 && mode === 'edit' && (boot.user?.role === 'owner' || boot.editor.structure);
   const stats = live.current?.stats() || { total: 0, editable: 0 };
-  const hasDraft = Object.keys(drafts).length + Object.keys(staged).length > 0;
+  const hasDraft = pending > 0;
   const linkPiece = pick && pick.link && live.current ? live.current.attrPiece(pick.link, 'href') : null;
   const linkEntry = linkPiece ? entryAt(linkPiece.entry) : null;
   const altPiece = pick && pick.image && live.current ? live.current.attrPiece(pick.image, 'alt') : null;
   const altEntry = altPiece ? entryAt(altPiece.entry) : null;
   const srcEntry = pick?.image ? entryAt(live.current?.attrPiece(pick.image, 'src')?.entry) : null;
+  /** The file behind what is open in the small box, when the site refused a change to it. */
+  const refused = [entry, srcEntry, altEntry, linkEntry].find((e) => e && unsaved.stuck[e.file])?.file;
   const canReplace = !!pick && !!pick.image && (!!resolveAsset(pick.imageSrc || '', mediaPaths) || !!srcEntry);
   // A large site can have thousands of URLs. Resolve once per file, not per keystroke.
   const scope = useMemo(() => {
@@ -664,7 +702,7 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
           <Btn class={selected ? 'on' : 'line'} onClick={() => {
             close();
             setPanel(selected || panel === 'components' ? '' : active.length === 1 ? 'component:' + active[0] : 'components');
-          }}>{active.length === 1 ? components.current.get(active[0])?.label : 'Components'}</Btn>
+          }}>{active.length === 1 ? components.current.get(active[0])?.label : 'Editable sections'}</Btn>
         ) : null}
         <div class="row hide-sm" style="gap:2px">
           {(['desktop', 'tablet', 'phone'] as Device[]).map((d) => (
@@ -676,6 +714,7 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
         <Btn icon="sliders" label="Page name on Google" class={panel === 'settings' ? 'on' : ''} onClick={() => setPanel(panel === 'settings' ? '' : 'settings')}>
           <span class="hide-sm">Google</span>
         </Btn>
+        {unsaved.waiting.length ? <span class="wait-chip" role="status">Not saved yet. Trying again.</span> : null}
         <span class={`status hide-sm ${hasDraft ? '' : 'saved'}`}>
           <span class="dot" />
           {hasDraft ? 'Unpublished changes' : 'Matches the live site'}
@@ -688,7 +727,19 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
       <div class="ed-body">
         <div ref={stage} class={`ed-stage ${device !== 'desktop' ? 'device' : ''}`}>
           <iframe ref={frame} class="ed-frame" title="Page being edited" style={`width:${WIDTHS[device]}`} />
-          {!ready || !indexed ? (
+          <NotKept floating />
+          {loadFailed && !indexed ? (
+            <div class="ed-load">
+              <div class="col" style="align-items:center;max-width:360px;text-align:center">
+                <b>This page could not be opened.</b>
+                <span class="muted">Check your connection and try again.</span>
+                <div class="row" style="gap:8px;justify-content:center">
+                  <Btn kind="primary" onClick={() => { setLoadFailed(false); void loadIndex(); }}>Try again</Btn>
+                  <Btn onClick={leave}>Back to pages</Btn>
+                </div>
+              </div>
+            </div>
+          ) : !ready || !indexed ? (
             <div class="ed-load">
               <div class="col" style="align-items:center">
                 <span class="spin" />
@@ -725,9 +776,9 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
                     <p class="small muted">This picture comes from outside the site's files, so it cannot be replaced here.</p>
                   )}
                   {altEntry ? (
-                    <Field label="Description" hint="Read aloud to people who cannot see the picture, and used by Google.">
+                    <Field label="Description" for="sa-live-alt" hint="Read aloud to people who cannot see the picture, and used by Google.">
                       {altEntry.file !== srcEntry?.file ? <ScopeNotice scope={scope(altEntry)} /> : null}
-                      <input class="input" value={edited(altEntry)} onInput={(e) => setOther(altPiece, e.currentTarget.value)} />
+                      <input id="sa-live-alt" class="input" value={edited(altEntry)} onInput={(e) => setOther(altPiece, e.currentTarget.value)} />
                     </Field>
                   ) : null}
                 </>
@@ -735,12 +786,13 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
                 <>
                   <div class="head">
                     <b>{piece!.attr === 'placeholder' ? 'Hint inside the box' : piece!.attr ? 'Label' : 'Text'}</b>
-                    <span class="small muted clip grow" title={entry.file}>{where(entry)}</span>
+                    <span class="small muted clip grow">{where(entry)}</span>
                     <Btn kind="quiet" size="sm" icon="x" label="Close" onClick={close} />
                   </div>
                   <ScopeNotice scope={scope(entry)} />
                   <textarea
                     class="input"
+                    aria-label={piece!.attr === 'placeholder' ? 'Hint inside the box' : piece!.attr ? 'Label' : 'Text'}
                     rows={Math.min(8, Math.max(2, Math.ceil(value.length / 44)))}
                     value={value}
                     ref={(el) => {
@@ -799,11 +851,13 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
                 </>
               )}
               {linkEntry ? (
-                <Field label="Where this link goes">
+                <Field label="Where this link goes" for="sa-live-link">
                   {linkEntry.file !== entry?.file ? <ScopeNotice scope={scope(linkEntry)} label="Link" /> : null}
-                  <input class="input" value={edited(linkEntry)} onInput={(e) => setOther(linkPiece, e.currentTarget.value)} />
+                  <input id="sa-live-link" class="input" value={edited(linkEntry)} onInput={(e) => setOther(linkPiece, e.currentTarget.value)} />
                 </Field>
               ) : null}
+              {/* The site said no to a change here. It is kept, and these are the two ways on. */}
+              {refused ? <Trouble error={stuckTrouble(refused)} onAct={close} /> : null}
               {parts ? (
                 <div class="parts">
                   <div class="row between">
@@ -850,7 +904,7 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
           close={() => { endSession(); setPanel(''); }} /> : null}
         {panel === 'components' ? (
           <aside class="ed-panel">
-            <header><h2>Components</h2><Btn label="Close" icon="x" onClick={() => setPanel('')} /></header>
+            <header><h2>Editable sections</h2><Btn label="Close" icon="x" onClick={() => setPanel('')} /></header>
             <div class="content">{active.map(id => <Btn key={id} onClick={() => setPanel('component:' + id)}>
               {components.current.get(id)?.label}
             </Btn>)}</div>
@@ -875,14 +929,26 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
                     </Field>
                   );
                 }
-                const v = edited(e);
+                // An emptied box shows empty while it is being typed in, and takes its old words back when it is left.
+                const note = metaNote[k];
+                const v = note === 'blank' ? '' : edited(e);
+                const needs = k === 'title' ? 'A page needs a name.' : 'A page needs a summary.';
+                const typed = (text: string) => {
+                  if (!text.trim()) return setMetaNote({ ...metaNote, [k]: 'blank' });
+                  if (note) setMetaNote({ ...metaNote, [k]: undefined });
+                  setOther(p, text);
+                };
+                const left = () => {
+                  if (note === 'blank') setMetaNote({ ...metaNote, [k]: 'back' });
+                };
+                const id = `sa-live-${k}`;
                 return (
-                  <Field key={k} label={label} hint={hint} count={v.length} max={k === 'title' ? 60 : 160}>
+                  <Field key={k} label={label} for={id} hint={note ? needs : hint} count={v.length} max={k === 'title' ? 60 : 160}>
                     <ScopeNotice scope={scope(e)} />
                     {k === 'title' ? (
-                      <input class="input" value={v} onInput={(ev) => ev.currentTarget.value.trim() && setOther(p, ev.currentTarget.value)} />
+                      <input id={id} class="input" value={v} onInput={(ev) => typed(ev.currentTarget.value)} onBlur={left} />
                     ) : (
-                      <textarea class="input" rows={4} value={v} onInput={(ev) => ev.currentTarget.value.trim() && setOther(p, ev.currentTarget.value)} />
+                      <textarea id={id} class="input" rows={4} value={v} onInput={(ev) => typed(ev.currentTarget.value)} onBlur={left} />
                     )}
                   </Field>
                 );

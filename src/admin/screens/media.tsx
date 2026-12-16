@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { post, type MediaInfo, type Site } from '../api.ts';
+import { post, type Committed, type MediaInfo, type Site } from '../api.ts';
 import { mediaUsage, pageName, publicAddress } from '../lib.ts';
 import { fileUrl, prepareImage, stageUploads } from '../media-lib.tsx';
+import { afterCommit } from '../publish.ts';
 import { getState, loadSite, stageFile, toast, unstageFile, useStore } from '../store.ts';
 import { Btn, Confirm, Icon, Modal, bytes, copyText, go } from '../ui.tsx';
 
@@ -62,15 +63,13 @@ function FileDetails({ file, pages, canEdit, onClose }: {
   }
 
   async function remove() {
-    try {
-      await post('publish', { message: `Delete ${name}`, changes: [{ path, delete: true, baseSha: sha }] });
-      if (pending) unstageFile(path);
-      onClose();
-      toast('File deleted.');
-      if (!await loadSite(true)) toast('Couldn’t refresh the file list. Reload the page to see your changes.', 'error');
-    } catch (e) {
-      toast((e as Error).message, 'error');
-    }
+    // A failure is thrown on, so the question stays open and says why.
+    const r = await post<Committed>('publish', { message: `Delete ${name}`, changes: [{ path, delete: true, baseSha: sha }] });
+    if (pending) unstageFile(path);
+    const site = await loadSite(true);
+    afterCommit(r, 'File deleted. You can bring it back from History.');
+    if (!site) toast('Couldn’t refresh the file list. Reload the page to see your changes.', 'error');
+    onClose();
   }
 
   async function copy() {
@@ -88,7 +87,7 @@ function FileDetails({ file, pages, canEdit, onClose }: {
   if (confirm) return (
     <Confirm title="Delete this file?" danger yes="Delete" onClose={() => setConfirm(false)} onYes={remove}
       body={<div class="col" style="overflow-wrap:anywhere">
-        <p>This deletes <b>{name}</b> from the live site right away.{pending && ' It also removes the unpublished replacement.'}</p>
+        <p>This deletes <b>{name}</b> from the live site right away. You can bring it back from History.{pending && ' It also removes the unpublished replacement.'}</p>
         {pages.length > 0 && <>
           <p>These pages still use the file. Visitors may see a missing picture or a broken link.</p>
           <ul style="margin:0;padding-left:20px">{pages.map((p) => <li key={p.path}>{p.name}</li>)}</ul>
@@ -128,7 +127,7 @@ function FileDetails({ file, pages, canEdit, onClose }: {
           }} />
           <Btn icon="swap" busy={busy === 'replace'} disabled={!!busy} onClick={() => input.current?.click()}>Replace with a new file</Btn>
           {sha && <Btn kind="danger" icon="trash" disabled={!!busy} onClick={() => setConfirm(true)}>Delete</Btn>}
-          {pending && <Btn disabled={!!busy} onClick={() => { unstageFile(path); onClose(); }}>Remove</Btn>}
+          {pending && <Btn disabled={!!busy} onClick={() => { unstageFile(path); onClose(); }}>Discard this upload</Btn>}
         </>}
       </div>
     </Modal>
@@ -246,13 +245,13 @@ export function MediaScreen() {
               <button type="button" style="padding:0;border:0;text-align:left;background:none;width:100%;display:block;cursor:pointer" onClick={() => setSelected(f.path)}>
                 <div class="pic">{f.image ? <img loading="lazy" alt="" src={fileUrl(f.path)} /> : <b>{fileType(f.path)}</b>}</div>
                 <div class="meta">
-                  <b class="clip" title={f.path}>{fileName(f.path)}</b>
+                  <b class="clip">{fileName(f.path)}</b>
                   <div class="muted num">{bytes(f.size)}</div>
                   <div>{usageLabel(usage?.get(f.path)?.length || 0)}</div>
                   {staged[f.path] && <span class="pill warn" style="margin-top:6px">Not published yet</span>}
                 </div>
               </button>
-              {staged[f.path] && <Btn kind="quiet" block onClick={() => unstageFile(f.path)}>Remove</Btn>}
+              {staged[f.path] && <Btn kind="quiet" block onClick={() => unstageFile(f.path)}>Discard this upload</Btn>}
             </div>
           ))}
         </div> : <div class="card empty">

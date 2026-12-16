@@ -11,7 +11,7 @@ import { homedir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { contentType } from '../server/app.ts';
 import { createAdmin, type SiteAdmin, type SiteModules } from '../core.ts';
-import { normalizeConfig } from '../server/config.ts';
+import { normalizeConfig, validateConfig } from '../server/config.ts';
 import { createFileState } from '../server/state/file.ts';
 import { createBranchState } from '../server/state/branch.ts';
 import { createGitHubStorage } from '../server/storage/github.ts';
@@ -34,11 +34,16 @@ export interface Loaded {
 export function readConfig(dir: string): Record<string, unknown> {
   const p = join(dir, CONFIG_FILE);
   if (!existsSync(p)) return {};
+  let raw: unknown;
   try {
-    return JSON.parse(readFileSync(p, 'utf8'));
-  } catch (e) {
-    throw new Error(`${CONFIG_FILE} is not valid JSON: ${(e as Error).message}`);
+    raw = JSON.parse(readFileSync(p, 'utf8'));
+  } catch {
+    // The parser's own words can repeat what the file holds, so they are left out.
+    throw new Error(`${CONFIG_FILE} is not valid JSON. Check it for a missing comma, quote or bracket. See docs/settings.md.`);
   }
+  // A site that starts the editor from its own code gets the same check as the command line gives.
+  validateConfig(raw, CONFIG_FILE);
+  return raw as Record<string, unknown>;
 }
 
 function slug(s: string): string {

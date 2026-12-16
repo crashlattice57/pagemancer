@@ -11,8 +11,8 @@ For a static host without functions, go straight to [the shell and hub instructi
 Caddy, nginx or Apache serves a folder of files. The admin runs beside it and writes into that folder.
 
 1. Make the site folder a Git repository if it is not one yet (`git init`, then one first commit). History and undo come from Git.
-2. In the folder run `pagemancer init`. It writes `site-admin.config.json`.
-3. Keep the admin running: `pagemancer serve /path/to/site`. Use a service manager so it restarts with the server.
+2. In the folder run `pagemancer init`. It writes `site-admin.config.json`. In a folder where it finds no site it writes nothing and says so. `--force` writes the settings again when they are already there.
+3. Keep the admin running: `pagemancer serve /path/to/site`. Use a service manager so it restarts with the server. `--port` and `--host` choose where it listens, `--live-url` gives the site's public address and `--root` the folder with the pages. If the port is taken it stops with "Port 4700 is in use. Choose another with --port."
 4. Send `/pagemancer` to it from the web server.
 
    Caddy:
@@ -48,6 +48,8 @@ Caddy, nginx or Apache serves a folder of files. The admin runs beside it and wr
 Keep the lines from step 5 for as long as the `.git` folder sits in the site folder, also if you take the admin off again later. Without them the web server hands the site's history to anyone who asks for `/.git/config`.
 
 A publish writes the file in place, so the change is live at once.
+
+`serve`, `code`, `invite`, `reset`, `init` and `check` all check the folder first. A folder that is not there, or one without a site and without a settings file, stops the command with exit status 1 before anything is written. They also refuse options they do not have and name the closest one. The [settings file is checked](settings.md#how-the-file-is-checked) every time it is read.
 
 ### With Docker
 
@@ -89,6 +91,10 @@ Add a remote to the settings and every publish is pushed, and changes pushed by 
 ```json
 "storage": { "type": "local", "remote": "origin", "branch": "main" }
 ```
+
+When a push is refused because the remote has newer commits, the admin brings them in and pushes once more. If the remote can't be reached, the publish is still saved on the server and the editor tells the owner it is waiting. It is sent again by itself the next time the admin looks for changes, also after a restart, because the server keeps a note of it in the site's Git folder (`pagemancer-unsent`) until the push goes through. The note names the owner's commit, and catching up pushes that commit and nothing after it. So a developer's unfinished or unpushed work in that checkout is not sent because somebody opened the admin, with or without a publish waiting. It goes out with the next publish or undo. If you rewrite a commit that is waiting, the admin stops trying to send it and logs one line. Push it yourself. If a developer changed the same lines, the owner's change stays saved on the server, nothing is merged for them, and the editor asks for a developer. Bring the two together in the checkout on the server and push. The same goes for uncommitted work of yours elsewhere in the repository that no longer fits after the admin brought in the remote: nothing is pushed, your work stays in `git stash list`, and the files it clashed in need sorting out by hand. Once they are sorted out, the owner's change is sent the next time the admin looks for changes.
+
+If a developer is in the middle of a merge or rebase in that checkout, the admin leaves it alone and publishes nothing until it is finished. An undo is also refused while a developer has changes staged in that repository, so it never commits them along with it.
 
 ## A static site on Vercel
 
@@ -176,7 +182,7 @@ For working on the site locally, or on a server that runs the dev or preview ser
 pagemancer
 ```
 
-It starts the site, then the editor, and opens it. To run the two separately, start the site yourself and use `pagemancer serve . --proxy http://localhost:5173`, then open `http://localhost:4700/pagemancer`. The admin passes every other address on to the site, so the editor and the site share one address.
+It starts the site, then the editor, and opens it. To run the two separately, start the site yourself and use `pagemancer serve . --proxy http://localhost:5173`, then open `http://localhost:4700/pagemancer`. The admin passes every other address on to the site, so the editor and the site share one address. Give `--proxy` a full address with `http://` or `https://` and no path. If nothing answers there yet, `serve` says so and keeps running, so a server may start the two in either order.
 
 ## A site on a host that cannot run code
 
@@ -200,7 +206,7 @@ On GitHub Pages, S3, shared hosting or a static export from Lovable, the site ca
 
 2. On the server, set `SITE_ADMIN_SECRET` to long random text. Set `PARKS_GITHUB_TOKEN` to a GitHub token with read and write access to Contents for this repository only. Choose a separate setup code for each site and set `PARKS_SETUP_CODE` for this one. Keep all three values off the public site.
 
-3. Run `pagemancer hub /path/to/settings`. It listens on `127.0.0.1:4700` unless you set `--host` or `--port`. Send requests for `https://admin.example.com/pagemancer/*` to that server, keeping the full path. Restart the hub when you change a settings file.
+3. Run `pagemancer hub /path/to/settings`. It listens on `127.0.0.1:4700` unless you set `--host` or `--port`. Send requests for `https://admin.example.com/pagemancer/*` to that server, keeping the full path. Restart the hub when you change a settings file. Each file is [checked](settings.md#how-the-file-is-checked) when the hub starts. A misspelled or unknown setting stops it with a message that names the file and the setting.
 
 4. In the site project, run the following with your hub's public address.
 
@@ -277,10 +283,12 @@ pagemancer invite name@example.com /path/to/site --url https://your-site
 pagemancer reset name@example.com /path/to/site --url https://your-site
 ```
 
+Add `--name "Ada Park"` to an invite to set the name shown in the admin, and `--owner` to give full rights. The email address comes first, then the folder. Anything without an `@` in the first place is refused.
+
 ## Checking a site before handing it over
 
 ```sh
 pagemancer check /path/to/site
 ```
 
-It opens every page the way the editor would and confirms that saving without changes leaves each file byte for byte the same.
+It opens every page the way the editor would and confirms that saving without changes leaves each file byte for byte the same. It exits with status 1 when a page needs a look, when the folder is not there, when the folder holds no site or when the settings file is refused. For a site built from code it has no HTML pages to open, says so and exits with status 0.

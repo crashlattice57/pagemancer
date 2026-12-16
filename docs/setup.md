@@ -1,6 +1,6 @@
 # Set up Pagemancer
 
-You need Git and Node.js 22.18+ on the 22 line, or 24.11+. Work in the folder that contains your site's `package.json` or HTML pages.
+You need Git and Node.js 20 or newer. On an older Node.js every command stops with "Pagemancer needs Node.js 20 or newer." Work in the folder that contains your site's `package.json` or HTML pages.
 
 ## Open the editor on your computer
 
@@ -8,13 +8,33 @@ You need Git and Node.js 22.18+ on the 22 line, or 24.11+. Work in the folder th
 npx https://pagemancer.com/get
 ```
 
-That address always downloads the newest release from GitHub. The command finds out what the site is built with, starts its dev server if it isn't running, and opens the editor. The setup code is already filled in, so you only choose a password. Each publish becomes a Git commit in this folder. Press Ctrl+C to stop the editor and the site together.
+That address always downloads the newest release from GitHub. The command finds out what the site is built with, starts its dev server if it isn't running, and opens the editor. The setup code is already filled in, so you only choose a password. Each publish becomes a Git commit in this folder. Press Ctrl+C to stop the editor and the site together, also while the site is still starting. A dev server that does not stop when asked is ended after three seconds.
 
 - Add a folder to open another site, such as `../shop`.
 - `--proxy http://localhost:3000` uses a site that is already running at that address.
-- `--port 4800` picks the port. `--no-open` keeps the browser closed and prints the link.
+- `--port 4800` picks the port. `--no-open` keeps the browser closed and prints the link. `--host 0.0.0.0` lets other devices on your network open the editor.
+- What you type is checked before the site is started, so a mistake in `--port` or `--proxy` is reported at once.
+- `pagemancer help` lists every command. `pagemancer help serve` or `pagemancer serve --help` shows the options of one. `pagemancer version` prints the release and the build, such as `0.8.1 (2b802a48bf)`.
 
 The link holds the code for making the first account. Don't share it.
+
+If the command stops, it says why in one sentence:
+
+| It says | What to do |
+| --- | --- |
+| `"sevre" is not a command or a folder here.` | Check the spelling, or run `pagemancer help` |
+| `There is no folder named ../shop here.` | Give the path to a folder that exists |
+| `No website found in this folder.` | Run it in the folder that holds `package.json` or the HTML pages |
+| `This folder holds several projects. Run this inside the one with your website, for example: apps/web` | You are at the top of a workspace. Change into one of the folders it names |
+| `The site's own packages are not installed yet.` | Run the install command it names. In a workspace, packages installed in a folder above count |
+| `bun is not installed.` | Install the package manager the project asks for, or start the site yourself and add `--proxy` |
+| `Port 4800 is in use. Choose another with --port.` | Pick a free port |
+| `Unknown option --prot. Did you mean --port?` | Fix the option. Every command refuses options it does not have |
+| `site-admin.config.json: "basPath" is not a setting.` | Fix the [settings file](settings.md#how-the-file-is-checked) |
+
+A line that starts with `Check` is a warning and the editor still opens. "These pages look like they are made by a build step" means the HTML was found in `public`, `dist`, `build`, `_site` or `out`, or the settings file names one of them as `root`, in a project with a build script or a site generator. Edits made there are replaced by the next build, so point the editor at the source instead, or carry on if you really edit those files by hand.
+
+For a failure the command has no sentence for, it prints "That did not work:" and what the system reported. Set `PAGEMANCER_DEBUG=1` to see the full error.
 
 ## Put the editor on your live site
 
@@ -25,7 +45,7 @@ npx https://pagemancer.com/get setup
 To keep Pagemancer as a dependency, install it once and use the short command from then on. Until it is installed, use the full address above, because `npx pagemancer` would look for a package with that name on npm.
 
 ```sh
-npm install https://github.com/crashlattice57/pagemancer/releases/download/v0.8.0/pagemancer-0.8.0.tgz
+npm install https://github.com/crashlattice57/pagemancer/releases/download/v0.8.1/pagemancer-0.8.1.tgz
 npx pagemancer setup
 ```
 
@@ -33,9 +53,9 @@ The commands below are written as `pagemancer`.
 
 Setup checks the framework, hosting files, Git repository and existing settings. Confirm where the site runs and where edits should go. Give the site address if you want to check the live preview headers, or press Enter to stay offline. Review the files marked **Create**, **Change** and **Keep**. The default answer to the last question leaves everything untouched.
 
-When edits go to GitHub, setup ends with a link to GitHub's token form, already filled in. It also shows a new session secret and setup code to copy into your host. They appear once on your screen and are saved nowhere.
+When edits go to GitHub, setup and doctor end with a link to GitHub's token form, already filled in. The link shows on every run while `SITE_ADMIN_GITHUB_TOKEN` is not set in your shell, also with `--yes` and when the output goes to a file or a script. After writing files in a terminal, setup also shows a new session secret and setup code to copy into your host. Those two appear once on your screen and are saved nowhere.
 
-Setup never commits, pushes or deploys. It won't replace an existing file. The one file it may change is `vercel.json`, where it adds two rewrites and keeps your other settings. If you already have a custom route or settings that disagree with your choices, review them first.
+On a folder where it finds no site, setup says so and stops before asking anything. Setup never commits, pushes or deploys. It won't replace an existing file. The one file it may change is `vercel.json`, where it adds two rewrites and keeps your other settings. If you already have a custom route or settings that disagree with your choices, review them first.
 
 ## Check a site before installing
 
@@ -45,11 +65,11 @@ pagemancer doctor . --url https://example.com
 pagemancer setup . --mode standalone --dry-run
 ```
 
-`doctor` and `--dry-run` never write files. Only a site address that you type into the prompt or supply with `--url` makes a network request. The check reads the home page headers without cookies. It stops at a redirect, so use the final site address. A clean home page check doesn't cover pages that have their own rules.
+`doctor` and `--dry-run` never write files. When something is marked **Fix**, the check lists what to fix and no files, because none would be written. Fix those items, then run `doctor` again. Only a site address that you type into the prompt or supply with `--url` makes a network request. The check reads the home page headers without cookies. It stops at a redirect, so use the final site address. A clean home page check doesn't cover pages that have their own rules.
 
 The editor shows a page in a frame on the site's own origin. If the response says `X-Frame-Options: DENY` or `frame-ancestors 'none'`, the browser will block the preview. Review the policy for the pages you want to edit. Keep other origins blocked. Setup leaves the site's headers alone.
 
-Hosting files can be left over from an earlier deployment. Use `--host server`, `--host vercel`, `--host netlify` or `--host cloudflare` to confirm the target. When setup can't tell, it reports the host as unknown.
+Setup reads the host from the files it finds: `vercel.json`, `netlify.toml`, and `wrangler.toml`, `wrangler.jsonc` or `wrangler.json` for Cloudflare. Hosting files can be left over from an earlier deployment. Use `--host server`, `--host vercel`, `--host netlify` or `--host cloudflare` to confirm the target. When setup can't tell, it reports the host as unknown.
 
 ## Choose how it runs
 
@@ -87,7 +107,15 @@ pagemancer setup . --mode next --host server --storage local --yes
 pagemancer doctor . --json
 ```
 
-With piped input or `--json`, setup defaults to a dry run unless you supply `--yes`. Both commands exit with status 1 for a blocking issue. Doctor also exits with status 1 when a required environment variable is missing. Setup can write the installation files before those values are available on the host.
+With piped input or `--json`, setup can't ask its questions, so it writes nothing unless you supply `--yes`. Without `--yes` it prints "Nothing was written, because setup could not ask its questions here." first, shows the plan and exits with status 2. Add `--dry-run` when a review is all you want.
+
+| Exit status | Meaning |
+| --- | --- |
+| 0 | Done. Setup wrote the files, they were already in place, or the run was a review (`doctor`, `--dry-run`) with nothing to fix |
+| 1 | Something has to be fixed first, or the command could not run: an item marked **Fix**, an unknown option, a folder that is not there, a settings file that was refused. Doctor also uses 1 when a required environment variable is missing |
+| 2 | Setup had files to write, could not ask and was not given `--yes`. Nothing was written |
+
+Setup names an option it does not know, such as `Unknown option --storge. Did you mean --storage?`. It can write the installation files before the environment variables are available on the host.
 
 For a custom installer, use the same planner from Node.js. Give `applySetup` the original plan in the same process. It checks that its target files still match the plan before writing anything.
 

@@ -1,10 +1,11 @@
 /** Small shared pieces of the admin interface. */
-import type { ButtonHTMLAttributes, ComponentChildren } from 'preact';
+import { cloneElement, isValidElement, toChildArray, type ButtonHTMLAttributes, type ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { BASE, get } from './api.ts';
 import { PRODUCT, markSvg } from './brand.ts';
+import { Said, say, type ErrorAction } from './errors.ts';
 import { ICONS } from './icons.gen.ts';
-import { useStore } from './store.ts';
+import { dismissToast, useStore } from './store.ts';
 
 export function Icon({ name, size = 18 }: { name: string; size?: number }) {
   return <svg class="i" width={size} height={size} viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" dangerouslySetInnerHTML={{ __html: ICONS[name] || '' }} />;
@@ -38,15 +39,95 @@ export function Btn({ kind = '', size = '', icon, busy, block, label, children, 
   );
 }
 
-export function Modal({ title, onClose, children, footer, wide }: { title: string; onClose: () => void; children: ComponentChildren; footer?: ComponentChildren; wide?: boolean }) {
+/** Open dialogs, oldest first. Only the last one answers the keyboard. */
+const openModals: object[] = [];
+
+const FIELD = 'input:not([type=hidden]):not([type=file]):not([type=checkbox]):not([type=radio]):not([disabled]), select:not([disabled]), textarea:not([disabled])';
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([type=hidden]):not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const shown = (el: HTMLElement) => el.getClientRects().length > 0;
+
+/**
+ * Where focus goes when a dialog opens. With a mouse or a keyboard: the field marked to start in,
+ * else the first field, else the dialog. On a touch screen always the dialog itself (undefined here),
+ * because focus in a field opens the keyboard over a dialog nobody has read yet.
+ */
+export function openingFocus<T extends { hasAttribute(name: string): boolean }>(fields: T[], touch: boolean): T | undefined {
+  if (touch) return undefined;
+  return fields.find((f) => f.hasAttribute('autofocus')) || fields[0];
+}
+
+/**
+ * A dialog over the screen. Focus moves into it when it opens and returns to where it was when it
+ * closes, Tab stays inside it, and Escape closes only the dialog on top. Pass `dirty` while it holds
+ * something typed or is busy, so a stray click outside does not close it.
+ */
+export function Modal({ title, onClose, children, footer, wide, dirty }: { title: string; onClose: () => void; children: ComponentChildren; footer?: ComponentChildren; wide?: boolean; dirty?: boolean }) {
+  const box = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    const me = {};
+    openModals.push(me);
+    const opener = document.activeElement as HTMLElement | null;
+    const el = box.current;
+    // A phone would open its keyboard for a field nobody asked for yet, so there the dialog itself takes focus.
+    const touch = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+    // The browser may already have put focus in a field marked to start in. On a touch screen it is taken back out.
+    if (el && (touch || !el.contains(document.activeElement))) {
+      const first = openingFocus(Array.from(el.querySelectorAll<HTMLElement>(FIELD)).filter(shown), touch);
+      (first || el).focus({ preventScroll: true });
+    }
+    // The browser can also act on that mark a moment after the dialog is on screen. Until the person
+    // touches the dialog or presses a key, focus that lands in a field by itself goes back to the dialog.
+    let handled = !touch || !el;
+    const byPerson = () => { handled = true; };
+    const bySelf = (e: FocusEvent) => {
+      if (!handled && e.target instanceof HTMLElement && e.target.matches(FIELD)) el!.focus({ preventScroll: true });
+    };
+    // Only for the first moment: after that, focus that arrives without a touch is someone's screen reader or keyboard.
+    const settled = handled ? 0 : window.setTimeout(byPerson, 600);
+    if (!handled) {
+      el!.addEventListener('pointerdown', byPerson, true);
+      el!.addEventListener('touchstart', byPerson, { capture: true, passive: true });
+      el!.addEventListener('keydown', byPerson, true);
+      el!.addEventListener('focusin', bySelf);
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (openModals[openModals.length - 1] !== me) return;
+      if (e.key === 'Escape') return close.current();
+      if (e.key !== 'Tab' || !el) return;
+      const stops = Array.from(el.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(shown);
+      const at = document.activeElement as HTMLElement | null;
+      if (!stops.length) {
+        e.preventDefault();
+        el.focus();
+      } else if (!at || !el.contains(at)) {
+        e.preventDefault();
+        stops[0].focus();
+      } else if (e.shiftKey && (at === stops[0] || at === el)) {
+        e.preventDefault();
+        stops[stops.length - 1].focus();
+      } else if (!e.shiftKey && at === stops[stops.length - 1]) {
+        e.preventDefault();
+        stops[0].focus();
+      }
+    };
     document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [onClose]);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      clearTimeout(settled);
+      el?.removeEventListener('pointerdown', byPerson, true);
+      el?.removeEventListener('touchstart', byPerson, true);
+      el?.removeEventListener('keydown', byPerson, true);
+      el?.removeEventListener('focusin', bySelf);
+      const i = openModals.indexOf(me);
+      if (i >= 0) openModals.splice(i, 1);
+      if (opener && opener.isConnected && typeof opener.focus === 'function') opener.focus({ preventScroll: true });
+    };
+  }, []);
   return (
-    <div class="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div class={`modal ${wide ? 'wide' : ''}`} role="dialog" aria-modal="true" aria-label={title}>
+    <div class="scrim" onMouseDown={(e) => e.target === e.currentTarget && !dirty && onClose()}>
+      <div ref={box} class={`modal ${wide ? 'wide' : ''}`} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1}>
         <header>
           <h2>{title}</h2>
           <Btn kind="quiet" size="sm" icon="x" label="Close" onClick={onClose} />
@@ -58,26 +139,54 @@ export function Modal({ title, onClose, children, footer, wide }: { title: strin
   );
 }
 
+/** What went wrong, in the place it went wrong, with the ways out when there are some. */
+export function Trouble({ error, onAct, disabled }: { error: unknown; onAct?: () => void; disabled?: boolean }) {
+  if (!error) return null;
+  const actions: ErrorAction[] = error instanceof Said ? error.actions : [];
+  return (
+    <div class="col" style="gap:8px" role="alert">
+      <p class="error-text">{typeof error === 'string' ? error : say(error)}</p>
+      {actions.length ? (
+        <div class="row wrap" style="gap:6px">
+          {actions.map((a) => (
+            <Btn key={a.label} size="sm" disabled={disabled} onClick={async () => { await a.run(); onAct?.(); }}>{a.label}</Btn>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Ask before something that cannot be taken back. The button shows that it is working, and when the
+ * job fails the dialog stays open and says why, so a failure never looks finished.
+ */
 export function Confirm({ title, body, yes, danger, onYes, onClose }: { title: string; body: ComponentChildren; yes: string; danger?: boolean; onYes: () => Promise<void> | void; onClose: () => void }) {
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
   return (
     <Modal
       title={title}
-      onClose={onClose}
+      onClose={() => { if (!busy) onClose(); }}
+      dirty={busy}
       footer={
         <>
-          <Btn onClick={onClose}>Cancel</Btn>
+          <Btn disabled={busy} onClick={onClose}>Cancel</Btn>
           <Btn
             kind={danger ? 'danger' : 'primary'}
             busy={busy}
             onClick={async () => {
               setBusy(true);
+              setError(null);
               try {
                 await onYes();
-                onClose();
-              } finally {
+              } catch (e) {
+                setError(e || new Error());
                 setBusy(false);
+                return;
               }
+              setBusy(false);
+              onClose();
             }}
           >
             {yes}
@@ -86,6 +195,7 @@ export function Confirm({ title, body, yes, danger, onYes, onClose }: { title: s
       }
     >
       <div>{body}</div>
+      <Trouble error={error} onAct={() => setError(null)} />
     </Modal>
   );
 }
@@ -98,11 +208,19 @@ export function Toasts() {
         <div key={t.id} class={`toast ${t.kind}`}>
           <Icon name={t.kind === 'error' ? 'alert' : t.kind === 'info' ? 'info' : 'check'} size={17} />
           <span>{t.text}</span>
-          {t.action ? <button onClick={t.action.run}>{t.action.label}</button> : null}
+          {t.action ? <button type="button" onClick={t.action.run}>{t.action.label}</button> : null}
+          {t.sticky ? <button type="button" class="x" aria-label="Close" title="Close" onClick={() => dismissToast(t.id)}><Icon name="x" size={14} /></button> : null}
         </div>
       ))}
     </div>
   );
+}
+
+/** Shown wherever work is done while this browser cannot keep it. */
+export function NotKept({ floating }: { floating?: boolean }) {
+  const notKept = useStore((s) => s.notKept);
+  if (!notKept) return null;
+  return <div class={`banner ${floating ? 'ed-note' : ''}`} role="status">Your changes can't be kept in this browser. Publish before you close this tab.</div>;
 }
 
 /** A button that opens a small menu of actions. */
@@ -375,11 +493,28 @@ export function Thumb({ path, url, tall, version, fromSite }: { path: string; ur
   );
 }
 
-export function Field({ label, hint, children, count, max }: { label: string; hint?: string; children: ComponentChildren; count?: number; max?: number }) {
+let fields = 0;
+
+/**
+ * A labelled control. The label is tied to the control, so a click on it lands in the field and a
+ * screen reader says its name. A single input, select or textarea gets its id here. When there is
+ * more inside (a notice, a button), give the control an id and name it with `for`.
+ */
+export function Field({ label, hint, children, count, max, for: target }: { label: string; hint?: string; children: ComponentChildren; count?: number; max?: number; for?: string }) {
+  const [own] = useState(() => `sa-field-${++fields}`);
+  let id = target;
+  if (!id) {
+    const kids = toChildArray(children);
+    const only = kids.length === 1 ? kids[0] : null;
+    if (isValidElement(only) && (only.type === 'input' || only.type === 'select' || only.type === 'textarea')) {
+      id = ((only.props as { id?: string }).id) || own;
+      if (!(only.props as { id?: string }).id) children = cloneElement(only, { id });
+    }
+  }
   return (
     <div class="field">
       <div class="row between">
-        <label>{label}</label>
+        <label for={id}>{label}</label>
         {count !== undefined && max ? <span class={`count ${count > max ? 'over' : ''}`}>{count} / {max}</span> : null}
       </div>
       {children}

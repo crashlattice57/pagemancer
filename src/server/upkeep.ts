@@ -76,8 +76,10 @@ function escapeXml(s: string): string {
 /** Add a permanent redirect to vercel.json. Returns the new file text, or null when the file cannot be read as JSON. */
 export function addVercelRedirect(text: string, from: string, to: string): string | null {
   let v: Record<string, unknown>;
+  // A byte order mark at the start is not part of the JSON. It is kept in what is written back.
+  const mark = text.charCodeAt(0) === 0xfeff ? text[0] : '';
   try {
-    v = JSON.parse(text);
+    v = JSON.parse(text.slice(mark.length));
   } catch {
     return null;
   }
@@ -89,7 +91,7 @@ export function addVercelRedirect(text: string, from: string, to: string): strin
     .map((r) => (sameAddress(String(r.destination)) === sameAddress(from) ? { ...r, destination: to } : r));
   v.redirects = [...kept, { source: from, destination: to, permanent: true }];
   const indent = (/\n([ \t]+)"/.exec(text) || [])[1] || '  ';
-  return JSON.stringify(v, null, indent) + (text.endsWith('\n') ? '\n' : '');
+  return mark + JSON.stringify(v, null, indent) + (text.endsWith('\n') ? '\n' : '');
 }
 
 /** Add a line to a Netlify style _redirects file. */

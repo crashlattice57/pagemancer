@@ -1,6 +1,7 @@
 import type { StateStore } from '../types.ts';
 import { HttpError } from '../errors.ts';
 import { githubClient } from '../storage/github.ts';
+import { checkState, StateError } from './errors.ts';
 
 export function createBranchState(opts: {
   repo: string; branch: string; token: string; apiUrl?: string; fetch?: typeof fetch;
@@ -12,8 +13,17 @@ export function createBranchState(opts: {
     const path = key + '.json';
     const parent = await api.head(true);
     const entry = parent && (await api.tree(parent)).find(file => file.path === path);
-    const value: T | null = entry ? JSON.parse((await api.blob(entry.sha)).toString('utf8')) : null;
-    return { path, parent, value };
+    // null only when the branch or the file is not there. A file that is there but cannot be used is an error.
+    if (!entry) return { path, parent, value: null as T | null };
+    const text = (await api.blob(entry.sha)).toString('utf8');
+    let value: T;
+    try {
+      value = JSON.parse(text);
+    } catch {
+      throw new StateError(key, 'the file is damaged');
+    }
+    checkState(key, value);
+    return { path, parent, value: value as T | null };
   }
 
   return {
