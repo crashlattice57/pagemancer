@@ -3,6 +3,19 @@ import { useEffect, useState } from 'preact/hooks';
 import { get, keepToken, post, type Boot } from '../api.ts';
 import { BrowserFrame, Btn, Field, Icon, SiteIcon, ProductBadge, Thumb } from '../ui.tsx';
 
+/** The link printed when Pagemancer starts carries the setup code. Take it out of the address bar at once. */
+const fromLink = (() => {
+  const m = /^#\/setup\/([^?]+)(?:\?(.*))?$/.exec(location.hash);
+  if (!m) return null;
+  history.replaceState(null, '', location.pathname + location.search);
+  const who = new URLSearchParams(m[2] || '');
+  try {
+    return { code: decodeURIComponent(m[1]), name: who.get('name') || '', email: who.get('email') || '' };
+  } catch {
+    return null;
+  }
+})();
+
 export function AuthScreen({ boot, hash, onDone }: { boot: Boot; hash: string; onDone: () => void }) {
   const linkToken = hash.startsWith('/welcome/') ? hash.slice(9) : '';
   const address = (boot.liveUrl || location.origin).replace(/^https?:\/\//, '').replace(/\/$/, '');
@@ -99,8 +112,9 @@ function SignIn({ onDone, support }: { onDone: () => void; support: string }) {
 }
 
 function Setup({ onDone }: { onDone: () => void }) {
-  const [v, setV] = useState({ code: '', name: '', email: '', password: '' });
+  const [v, setV] = useState({ code: '', name: '', email: '', password: '', ...fromLink });
   const f = useForm();
+  const askCode = !fromLink || !!f.error;
   const set = (k: keyof typeof v) => (e: Event) => setV({ ...v, [k]: (e.currentTarget as HTMLInputElement).value });
   return (
     <form
@@ -110,10 +124,12 @@ function Setup({ onDone }: { onDone: () => void }) {
         f.run(() => post('setup', v), onDone);
       }}
     >
-      <p class="muted small">This is the first sign-in for this site. The setup code came from whoever installed the admin.</p>
-      <Field label="Setup code">
-        <input class="input" required autofocus autocomplete="off" value={v.code} onInput={set('code')} />
-      </Field>
+      <p class="muted small">{askCode ? 'This is the first sign-in for this site. The setup code came from whoever installed the admin.' : 'You will use this email and password to sign in from now on.'}</p>
+      {askCode ? (
+        <Field label="Setup code">
+          <input class="input" required autofocus autocomplete="off" value={v.code} onInput={set('code')} />
+        </Field>
+      ) : null}
       <Field label="Your name">
         <input class="input" required autocomplete="name" value={v.name} onInput={set('name')} />
       </Field>
@@ -121,7 +137,7 @@ function Setup({ onDone }: { onDone: () => void }) {
         <input class="input" type="email" required autocomplete="username" value={v.email} onInput={set('email')} />
       </Field>
       <Field label="Password" hint="At least 10 characters.">
-        <input class="input" type="password" required minLength={10} autocomplete="new-password" value={v.password} onInput={set('password')} />
+        <input class="input" type="password" required minLength={10} autofocus={!!(fromLink?.name && fromLink.email)} autocomplete="new-password" value={v.password} onInput={set('password')} />
       </Field>
       {f.error ? <p class="error-text" role="alert">{f.error}</p> : null}
       <Btn kind="primary" type="submit" busy={f.busy} block>Create account</Btn>

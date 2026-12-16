@@ -10,7 +10,7 @@ const mark = read('../src/admin/brand.ts').match(/return `([\s\S]*?)`;/)[1].repl
 const version = JSON.parse(read('../package.json')).version;
 
 const DOCS = [
-  ['setup', 'Setup wizard', 'Check a project, review the plan and install Pagemancer.'],
+  ['setup', 'Setup wizard', 'Open the editor on your computer, then put it on your live site.'],
   ['install', 'Installing by host', 'Steps for your own server, Docker, Vercel, Next.js, Netlify, Cloudflare Pages and static hosts.'],
   ['settings', 'Settings', 'Every setting and environment variable, and what happens when you leave it out.'],
   ['discovery', 'Finding pages', 'How Pagemancer finds the pages on a framework site.'],
@@ -19,7 +19,7 @@ const DOCS = [
   ['for-coding-agents', 'Notes for coding agents', 'What a coding agent should know on a site that uses Pagemancer.'],
 ];
 const FAQ = [
-  ['How do I install it?', 'Run the install command in the setup guide from your site’s folder, then run the setup wizard. Version ' + version + ' is out now on GitHub.'],
+  ['How do I install it?', 'Run the command in the setup guide from your site’s folder. It starts your site and opens the editor. Version ' + version + ' is out now on GitHub.'],
   ['Is it free?', 'Yes. The code is under the MIT license, so you can use it, change it and put it on client sites.'],
   ['Does my content move into a database?', 'No. The words and pictures stay in your site’s own files, and each publish is a Git commit. If you remove Pagemancer, the site and its content stay as they are.'],
   ['Does the person editing need a GitHub account?', 'No. They sign in at /pagemancer on your site with an email and password. You invite them with a link.'],

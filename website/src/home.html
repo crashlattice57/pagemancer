@@ -110,25 +110,21 @@ Author: Site owner
 <section class="setup" id="setup">
   <div class="wrap setup-grid">
     <div>
-      <h2 data-e>Setup shows you its plan first</h2>
-      <p data-e>Run the doctor command and it reads your project, names the framework and lists every file it would add. It changes nothing until you run setup and say yes.</p>
-      <p data-e>Pagemancer is MIT licensed and the code is on GitHub. The setup guide has the install command.</p>
+      <h2 data-e>One command opens it on your site</h2>
+      <p data-e>Run it in your site’s folder. It works out what the site is built with, starts it, and opens the editor. Your files stay as they are until you press Publish.</p>
+      <p data-e>When you want it on the live site, run the same command with setup at the end. It lists every file it would add and asks before writing.</p>
       <a class="btn dark" href="/docs/setup/">Read the setup guide</a>
     </div>
-    <pre class="term" tabindex="0"><code><b>$ pagemancer doctor .</b>
+    <pre class="term" tabindex="0"><code><b>$ npx https://pagemancer.com/get</b>
 
-Site      Next.js
-Git       Local repository
-Admin     Next.js route at /pagemancer
-Edits     Local files
+Pagemancer
 
-<i>Create</i>    site-admin.config.json
-<i>Create</i>    pagemancer-vendor/next.mjs
-<i>Create</i>    pagemancer-vendor/next.d.mts
-<i>Create</i>    pagemancer-vendor/LICENSE
-<i>Create</i>    app/pagemancer/[[...path]]/route.ts
+  Site      Next.js
+  <i>Starting</i>  npm run dev
+  <i>Running</i>   http://localhost:3000
+  <i>Editor</i>    http://localhost:4700/pagemancer
 
-No files changed.</code></pre>
+Your browser is opening.</code></pre>
   </div>
 </section>
 

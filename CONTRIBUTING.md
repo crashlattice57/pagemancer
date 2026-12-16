@@ -29,4 +29,4 @@ For an editor change, try a page in the affected sample. Edit, inspect the diff,
 
 ## Preparing a release
 
-Check the version in both package files, update the guides and run the release check from a clean checkout. Review `npm pack --dry-run` and the third-party notices inside the archive. Use `npm pack` to produce a local installable file. The compatibility workflow runs tests only. Publishing a repository or a package is a separate step.
+Check the version in both package files, update the guides and run the release check from a clean checkout. Review `npm pack --dry-run` and the third-party notices inside the archive. Use `npm pack` to produce a local installable file. Attach it to the release twice, once under its own name and once as `pagemancer.tgz`, because the install commands point to that name on the newest release. The compatibility workflow runs tests only. Publishing a repository or a package is a separate step.

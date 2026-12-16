@@ -4,7 +4,7 @@ Run the [setup wizard](setup.md) first for a guided install. It can write the Ne
 
 Pick the section that matches where the site is hosted. New installations use `/pagemancer` on the site's own domain. After deploying, [check the sign-in page](setup.md#verify-the-deployment).
 
-For a static host without functions, go straight to [the shell and hub instructions](#a-site-on-a-host-that-cannot-run-code). Otherwise start with `pagemancer init` in the project folder. It looks at the site, works out what it is built with and where it is hosted, and writes the files that section needs.
+For a static host without functions, go straight to [the shell and hub instructions](#a-site-on-a-host-that-cannot-run-code). To try the editor first, run `pagemancer` in the project folder.
 
 ## A site served from a folder on your own server
 
@@ -92,7 +92,7 @@ Add a remote to the settings and every publish is pushed, and changes pushed by 
 
 ## A static site on Vercel
 
-`pagemancer init` does all of this when it finds `vercel.json`:
+`pagemancer setup` does all of this when it finds `vercel.json`:
 
 - writes `api/site-admin.mjs`, the function that is the admin, with the settings inside it
 - copies the admin itself next to it as `api/_site-admin.mjs`, so the site needs no package install
@@ -101,7 +101,7 @@ Add a remote to the settings and every publish is pushed, and changes pushed by 
 Then:
 
 1. In the Vercel project settings add three environment variables:
-   - `SITE_ADMIN_SECRET`: any long random text
+   - `SITE_ADMIN_SECRET`: at least 32 random characters. `pagemancer setup` shows a new one you can copy
    - `SITE_ADMIN_SETUP_CODE`: a code you choose, used once to make the first account
    - `SITE_ADMIN_GITHUB_TOKEN`: a GitHub token limited to this one repository with read and write access to Contents
 2. Commit and push. Vercel deploys.
@@ -173,11 +173,10 @@ After a publish the host rebuilds the site. Until it has, the editor keeps showi
 For working on the site locally, or on a server that runs the dev or preview server:
 
 ```sh
-npm run dev
-pagemancer serve . --proxy http://localhost:5173
+pagemancer
 ```
 
-Open `http://localhost:4700/pagemancer`. The admin passes every other address on to the site, so the editor and the site share one address.
+It starts the site, then the editor, and opens it. To run the two separately, start the site yourself and use `pagemancer serve . --proxy http://localhost:5173`, then open `http://localhost:4700/pagemancer`. The admin passes every other address on to the site, so the editor and the site share one address.
 
 ## A site on a host that cannot run code
 
@@ -221,7 +220,7 @@ We tried this with Three Parks served as static files on port 4751 and the hub o
 
 ## Netlify Functions and Cloudflare Pages
 
-Both can run the admin on the site's own address. Use the three environment variables from the Vercel section. The examples use Three Parks with HTML at the top of its repository. Change the repository and branch to your own. For a site built from source, add the settings from your project.
+`pagemancer setup` writes the files in this section. Both hosts can run the admin on the site's own address. Use the three environment variables from the Vercel section. The examples use Three Parks with HTML at the top of its repository. Change the repository and branch to your own. For a site built from source, add the settings from your project.
 
 **Netlify**
 

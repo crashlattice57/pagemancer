@@ -212,3 +212,35 @@ test('verification checks the exact shell, matching assets and access to private
     else await assert.rejects(check, {open:/require sign-in/,missing:/app.js/,stale:/disagree/,setup:/first owner/}[fault]);
   }
 });
+
+test('setup puts the editor on Vercel, Netlify and Cloudflare as a function', async t => {
+  for (const [host, files] of Object.entries({
+    vercel: ['api/_site-admin.mjs', 'api/site-admin.mjs', 'vercel.json'],
+    netlify: ['netlify/functions/_site-admin.mjs', 'netlify/functions/site-admin.mjs'],
+    cloudflare: ['pagemancer-vendor/web.mjs', 'functions/pagemancer.js', 'functions/pagemancer/[[path]].js'],
+  })) {
+    const dir = temp(t);
+    writeFileSync(join(dir, 'index.html'), '<html><title>Three Parks</title></html>');
+    if (host === 'vercel') writeFileSync(join(dir, 'vercel.json'), '{"cleanUrls":true,"rewrites":[{"source":"/old","destination":"/"}]}');
+    const options = { host: host as 'vercel', repo: 'owner/guide', branch: 'main' };
+    const plan = await planSetup(dir, options);
+    assert.equal(plan.mode, 'function');
+    assert.deepEqual(plan.files.map(f => f.path), files);
+    assert.equal(JSON.stringify(plan).includes('owner/guide'), false);
+    applySetup(plan);
+    const fn = readFileSync(join(dir, files[1]), 'utf8');
+    assert.match(fn, /"repo": "owner\/guide"/);
+    if (host === 'vercel') {
+      const made = JSON.parse(readFileSync(join(dir, 'vercel.json'), 'utf8'));
+      assert.equal(made.cleanUrls, true);
+      assert.deepEqual(made.rewrites.map((r: any) => r.source), ['/pagemancer', '/pagemancer/:path*', '/old']);
+    }
+    process.env.SITE_ADMIN_SECRET = '';
+    const loaded = await import(join(dir, files[1]));
+    if (host === 'netlify') assert.match(await (await loaded.default(new Request('https://example.invalid/pagemancer'))).text(), /SITE_ADMIN_SECRET/);
+    if (host === 'cloudflare') assert.match(await (await loaded.onRequest({ request: new Request('https://example.invalid/pagemancer'), env: {} })).text(), /SITE_ADMIN_SECRET/);
+    delete process.env.SITE_ADMIN_SECRET;
+    const again = await planSetup(dir, options);
+    assert.ok(host !== 'vercel' || again.blockers.length === 0, again.blockers.join());
+  }
+});

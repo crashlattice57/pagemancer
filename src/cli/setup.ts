@@ -4,11 +4,12 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync,
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { detect, type Detected } from './detect.ts';
+import { self } from './self.ts';
 import { checkOrigin, inspectSiteFiles, siteOrigin } from './compatibility.ts';
 
 export const DEFAULT_ADMIN_PATH = '/pagemancer';
 const SETTINGS = 'site-admin.config.json';
-export type SetupMode = 'next' | 'standalone';
+export type SetupMode = 'next' | 'function' | 'standalone';
 export type SetupStorage = 'local' | 'github';
 export interface SetupOptions {
   /** Check only this explicit address. The wizard never follows a URL it finds in the project. */
@@ -28,7 +29,7 @@ export interface SetupPlan {
   mode: SetupMode;
   storage: SetupStorage;
   git: 'missing' | 'local' | 'github';
-  files: { path: string; action: 'create' | 'keep' }[];
+  files: { path: string; action: 'create' | 'change' | 'keep' }[];
   blockers: string[];
   warnings: string[];
   missingEnv: string[];
@@ -51,9 +52,9 @@ export function settingsFor(site: Detected, storage: SetupStorage, liveUrl: stri
   };
 }
 
-type File = { path: string; body: string; existing: boolean };
+type File = { path: string; body: string; existing: boolean; was?: string };
 // Keep config and bundle contents out of JSON and logs, and never accept a caller-supplied write path.
-const pending = new WeakMap<SetupPlan, { dir: string; files: File[] }>();
+const pending = new WeakMap<SetupPlan, { dir: string; files: File[]; token: string }>();
 
 function safeTarget(dir: string, path: string): string {
   if (realpathSync(dir) !== dir) throw new Error('The installation folder moved. Run setup again.');
@@ -116,6 +117,66 @@ function nextFiles(dir: string, app: string, basePath: string, pkg: Record<strin
   return files;
 }
 
+/** The admin as a function on the site's own host, with its settings in the one file the host runs. */
+function hostFiles(dir: string, host: Detected['host'], site: Detected, basePath: string, pkg: Record<string, any>, config: object): { path: string; body: string; update?: boolean }[] {
+  const at = (path: string) => (site.kind === 'html' && site.root !== '.' && host === 'vercel' && !existsSync(join(dir, 'vercel.json')) ? site.root + '/' : '') + path;
+  const name = host === 'vercel' ? 'vercel' : 'web';
+  const installed = !!pkg.dependencies?.pagemancer;
+  const bundle = () => {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const file = [join(here, name + '.mjs'), resolve(here, '../../dist', name + '.mjs')].find(p => existsSync(p));
+    if (!file) throw new Error('Build Pagemancer with npm run build before setting it up for this host.');
+    return readFileSync(file, 'utf8');
+  };
+  const intro = `// The ${basePath} page of this site. The settings below are the ones this page uses.\n`;
+  const settings = `const settings = ${JSON.stringify(config, null, 2)};\n`;
+  if (host === 'vercel') {
+    const fn = at('api/site-admin.mjs');
+    const vercelFile = at('vercel.json');
+    const current = existsSync(join(dir, vercelFile)) ? json(join(dir, vercelFile)) : {};
+    const rules = [
+      { source: basePath, destination: '/api/site-admin' },
+      { source: basePath + '/:path*', destination: '/api/site-admin?__path=:path*' },
+    ];
+    const have = Array.isArray(current.rewrites) ? current.rewrites as { source?: string }[] : [];
+    const ready = have.some(r => r.source === basePath);
+    return [
+      ...(installed ? [] : [{ path: at('api/_site-admin.mjs'), body: bundle() }]),
+      { path: fn, body: intro + `import { vercel } from '${installed ? 'pagemancer/vercel' : './_site-admin.mjs'}';\n\n${settings}\nexport default vercel(settings);\n` },
+      ...(ready ? [] : [{ path: vercelFile, body: JSON.stringify({ ...current, rewrites: [...rules, ...have] }, null, 2) + '\n', update: true }]),
+    ];
+  }
+  if (host === 'netlify') {
+    const toml = existsSync(join(dir, 'netlify.toml')) ? readFileSync(join(dir, 'netlify.toml'), 'utf8') : '';
+    const folder = (/^\s*(?:functions|directory)\s*=\s*["']([\w./-]+)["']/m.exec(toml)?.[1] || 'netlify/functions').replace(/^\.?\/+|\/+$/g, '');
+    const fn = folder + '/site-admin.mjs';
+    return [
+      ...(installed ? [] : [{ path: folder + '/_site-admin.mjs', body: bundle() }]),
+      { path: fn, body: intro + `import { web } from '${installed ? 'pagemancer/web' : './_site-admin.mjs'}';\n\n${settings}\nexport default web(settings);\nexport const config = { path: ['${basePath}', '${basePath}/*'] };\n` },
+    ];
+  }
+  const fn = 'functions' + basePath + '.js';
+  return [
+    ...(installed ? [] : [{ path: 'pagemancer-vendor/web.mjs', body: bundle() }]),
+    { path: fn, body: intro + `import { web } from '${installed ? 'pagemancer/web' : '../pagemancer-vendor/web.mjs'}';\n\n${settings}\nexport const onRequest = ({ request, env }) => web(settings, env)(request);\n` },
+    { path: 'functions' + basePath + '/[[path]].js', body: `export { onRequest } from '..${basePath}.js';\n` },
+  ];
+}
+
+/** The address for a plan that is ready to install. Kept out of the plan itself, which may end up in a log. */
+export function tokenPage(plan: SetupPlan): string {
+  return pending.get(plan)?.token || '';
+}
+
+/** Where a token that can save to this one repository is made. GitHub fills the form in from the address. */
+function tokenLink(repo: string, siteName: string): string {
+  const q = new URLSearchParams({
+    name: ('Pagemancer ' + siteName).slice(0, 40), description: 'Saves edits made in Pagemancer to ' + repo,
+    target_name: repo.split('/')[0], expires_in: '366', contents: 'write',
+  });
+  return 'https://github.com/settings/personal-access-tokens/new?' + q;
+}
+
 export async function planSetup(folder: string, options: SetupOptions = {}): Promise<SetupPlan> {
   const dir = realpathSync(folder);
   if (!statSync(dir).isDirectory()) throw new Error('Choose a site folder.');
@@ -127,17 +188,19 @@ export async function planSetup(folder: string, options: SetupOptions = {}): Pro
   const fileChecks = inspectSiteFiles(dir);
   const app = ['app', 'src/app'].find(p => statSync(join(dir, p), { throwIfNoEntry: false })?.isDirectory());
   const appRouter = site.framework === 'next' && app && !fileChecks.staticExport && !fileChecks.basePath;
-  const mode = options.mode || (appRouter ? 'next' : 'standalone');
-  const hosted = host === 'vercel' || host === 'netlify' || host === 'cloudflare';
-  const storage = options.storage ?? saved?.storage?.type ?? (hosted && mode === 'next' ? 'github' : 'local');
-  if (!['local', 'github'].includes(storage)) throw new Error('Choose local or github for storage.');
-  if (!['next', 'standalone'].includes(mode)) throw new Error('Choose next or standalone for the installation.');
-  if (!['vercel', 'netlify', 'cloudflare', 'server', 'unknown'].includes(host)) throw new Error('Choose server, vercel, netlify, cloudflare or unknown for the host.');
   const root = gitRoot(dir);
+  const hosted = host === 'vercel' || host === 'netlify' || host === 'cloudflare';
+  // Hosts run a function beside a site that is built to plain files. Frameworks with their own server bring their own routes.
+  const canFunction = hosted && ['html', 'vite', 'astro', 'gatsby', 'eleventy'].includes(site.framework);
+  const mode = options.mode || (appRouter ? 'next' : canFunction && options.storage !== 'local' && (options.repo || saved?.storage?.repo || (site.repo && root === dir)) && (saved?.storage?.type ?? 'github') === 'github' ? 'function' : 'standalone');
+  const storage = options.storage ?? saved?.storage?.type ?? (hosted && mode !== 'standalone' ? 'github' : 'local');
+  if (!['local', 'github'].includes(storage)) throw new Error('Choose local or github for storage.');
+  if (!['next', 'function', 'standalone'].includes(mode)) throw new Error('Choose next, function or standalone for the installation.');
+  if (!['vercel', 'netlify', 'cloudflare', 'server', 'unknown'].includes(host)) throw new Error('Choose server, vercel, netlify, cloudflare or unknown for the host.');
   // Existing settings without an explicit path predate the new installation default.
   const basePath = saved ? saved.basePath || '/site-admin' : DEFAULT_ADMIN_PATH;
-  if (typeof basePath !== 'string' || !/^\/[\w-]+(?:\/[\w-]+)*$/.test(basePath) || (mode === 'next' && basePath.includes('/', 1))) {
-    throw new Error('Check the admin path in ' + SETTINGS + '. For Next.js setup use a single path such as /pagemancer.');
+  if (typeof basePath !== 'string' || !/^\/[\w-]+(?:\/[\w-]+)*$/.test(basePath) || (mode !== 'standalone' && basePath.includes('/', 1))) {
+    throw new Error('Check the admin path in ' + SETTINGS + '. For this setup use a single path such as /pagemancer.');
   }
   const plan: SetupPlan = {
     basePath,
@@ -152,8 +215,9 @@ export async function planSetup(folder: string, options: SetupOptions = {}): Pro
     warnings.push('This Next.js project uses a static export, a base path or the Pages Router. Use a standalone preview or the static shell and hub.');
   }
   if (mode === 'next' && !appRouter) blockers.push('The built-in Next.js route needs the App Router and a server at the root of the site. Choose standalone instead.');
-  if (mode === 'next' && hosted && storage === 'local') blockers.push('The host rebuilds the site from Git. Choose GitHub storage or a standalone local preview.');
-  if (mode === 'standalone' && hosted) warnings.push('This sets up a standalone preview. For deployment, follow the host instructions in docs/install.md.');
+  if (mode === 'function' && !canFunction) blockers.push('A function works on Vercel, Netlify or Cloudflare, for HTML, Vite, Astro, Gatsby and Eleventy sites. Choose standalone instead.');
+  if (mode !== 'standalone' && hosted && storage === 'local') blockers.push('The host rebuilds the site from Git. Choose GitHub storage or a standalone local preview.');
+  if (mode === 'standalone' && hosted) warnings.push('This sets up a standalone preview. To put the editor on ' + host + ', run setup from the top of the site\'s own GitHub repository, or follow docs/install.md.');
   if (host === 'unknown') warnings.push('Could not identify the host. Confirm it with --host before you deploy.');
   if (saved) {
     if ((saved.storage?.type ?? 'local') !== storage ||
@@ -176,10 +240,12 @@ export async function planSetup(folder: string, options: SetupOptions = {}): Pro
       blockers.push('Choose a valid Git branch with --branch.');
     }
     if (site.branch === (saved?.state?.branch || 'site-admin-state')) blockers.push('Use a different branch for sign-ins and site changes.');
-    if (mode === 'next' && saved?.state?.type === 'file') blockers.push('Use branch storage for sign-ins on the GitHub-backed Next.js route.');
+    if (mode !== 'standalone' && saved?.state?.type === 'file') blockers.push('Use branch storage for sign-ins on a site that saves to GitHub.');
     plan.missingEnv = ['SITE_ADMIN_GITHUB_TOKEN', 'SITE_ADMIN_SECRET', 'SITE_ADMIN_SETUP_CODE'].filter(name => !process.env[name]?.trim());
-    nextSteps.push('Keep the repository private. Set SITE_ADMIN_GITHUB_TOKEN, SITE_ADMIN_SECRET and SITE_ADMIN_SETUP_CODE in the host environment.');
-    nextSteps.push('Limit the token to this repository. Check the publishing branch before opening the editor.');
+    nextSteps.push('Keep the repository private. Sign-ins are kept on their own branch there.');
+    nextSteps.push('Make a GitHub token that can read and write Contents, limited to this repository.');
+    nextSteps.push('Add SITE_ADMIN_GITHUB_TOKEN, SITE_ADMIN_SECRET and SITE_ADMIN_SETUP_CODE to the environment variables on your host.' +
+      (host === 'cloudflare' ? ' Turn on the nodejs_compat compatibility flag there too.' : ''));
   } else if (options.repo || options.branch) {
     blockers.push('Use --storage github with --repo or --branch.');
   } else if (mode === 'next') {
@@ -191,13 +257,13 @@ export async function planSetup(folder: string, options: SetupOptions = {}): Pro
     const message = await checkOrigin(origin);
     if (message) blockers.push(message);
   } else {
-    warnings.push('Live headers were not checked. Run pagemancer doctor --url with the site address before deployment.');
+    warnings.push('Live headers were not checked. Run ' + self() + ' doctor --url with the site address before deployment.');
   }
   // Config matches can be scoped to other pages. An explicit live check is stronger evidence.
   (mode === 'next' && !origin ? blockers : warnings).push(...fileChecks.issues);
 
   const files: File[] = [];
-  const add = (path: string, body: string, route = false) => {
+  const add = (path: string, body: string, route = false, update = false) => {
     const target = safeTarget(dir, path);
     const existing = existsSync(target);
     if (existing) {
@@ -205,6 +271,11 @@ export async function planSetup(folder: string, options: SetupOptions = {}): Pro
       // A formatter may have changed the quotes or line endings in an existing route.
       const normalized = (code: string) => code.trim().replace(/\r\n/g, '\n').replace(/"/g, "'");
       if (route && current && normalized(current) === normalized(body)) body = current;
+      if (update && current !== null && current !== body) {
+        plan.files.push({ path, action: 'change' });
+        files.push({ path, body, existing, was: current });
+        return;
+      }
       if (current !== body) {
         blockers.push(path + ' already exists with different contents. Review it before continuing.');
         return;
@@ -213,7 +284,8 @@ export async function planSetup(folder: string, options: SetupOptions = {}): Pro
     plan.files.push({ path, action: existing ? 'keep' : 'create' });
     files.push({ path, body, existing });
   };
-  add(SETTINGS, saved ? readFileSync(path, 'utf8') : JSON.stringify(settingsFor(site, storage, origin), null, 2) + '\n');
+  const config = settingsFor(site, storage, origin);
+  if (mode !== 'function' || saved) add(SETTINGS, saved ? readFileSync(path, 'utf8') : JSON.stringify(config, null, 2) + '\n');
   if (mode === 'next' && appRouter) {
     const next = nextFiles(dir, app!, basePath, pkg);
     const route = next[next.length - 1].path;
@@ -224,16 +296,20 @@ export async function planSetup(folder: string, options: SetupOptions = {}): Pro
       blockers.push('The site already uses ' + basePath + '. Check its routes before installing Pagemancer.');
     }
     for (const file of next) add(file.path, file.body, file.path === route);
-    if (storage === 'local') nextSteps.push('Run pagemancer code from the project folder to get the first sign-in code.');
-    nextSteps.push('Start Next.js, open ' + basePath + ' and create the owner account.');
+    if (storage === 'local') nextSteps.push('Run ' + self() + ' code from the project folder to get the first sign-in code.');
+    nextSteps.push(hosted ? 'Commit the new files and push. When the host has built the site, open ' + basePath + ' on it and create the owner account with the setup code.'
+      : 'Start Next.js, open ' + basePath + ' and create the owner account.');
+  } else if (mode === 'function' && canFunction) {
+    const taken = ['', 'public', 'static', site.root].map(f => join(dir, f, basePath.slice(1))).some(p => existsSync(p));
+    if (taken) blockers.push('The site already uses ' + basePath + '. Check its files before installing Pagemancer.');
+    for (const file of hostFiles(dir, host, site, basePath, pkg, saved || config)) add(file.path, file.body, false, file.update);
+    nextSteps.push('Commit the new files and push. When the host has built the site, open ' + basePath + ' on it and create the owner account with the setup code.');
   } else {
-    if (site.kind === 'source') nextSteps.push('Start your site, then run pagemancer serve . --proxy ' + site.dev + ' in the project folder.');
-    else nextSteps.push('In the project folder, run pagemancer serve . --serve-site.');
-    nextSteps.push('Open http://localhost:4700' + basePath + ' and create the owner account.');
+    nextSteps.push('Run ' + self() + ' in the project folder. It starts the site and opens the editor.');
   }
-  nextSteps.push('After deploying and setting up the owner, run pagemancer verify --url ' + (origin || 'https://your-site.example') +
+  nextSteps.push('After deploying and setting up the owner, run ' + self() + ' verify --url ' + (origin || 'https://your-site.example') +
     (basePath === DEFAULT_ADMIN_PATH ? '' : ' --path ' + basePath) + ' to check the sign-in page.');
-  if (!blockers.length) pending.set(plan, { dir, files });
+  if (!blockers.length) pending.set(plan, { dir, files, token: storage === 'github' ? tokenLink(site.repo, site.siteName) : '' });
   return plan;
 }
 
@@ -243,17 +319,23 @@ export function applySetup(plan: SetupPlan): string[] {
   if (!job || plan.blockers.length) throw new Error('Run setup again and fix the items listed before installing.');
   pending.delete(plan);
   const { files, dir } = job;
-  for (const { path, existing, body } of files) {
+  for (const file of files) {
+    const { path, existing, body } = file;
     const target = safeTarget(dir, path);
-    if (existsSync(target) !== existing || (existing && readFileSync(target, 'utf8') !== body)) {
+    if (existsSync(target) !== existing || (existing && readFileSync(target, 'utf8') !== (file.was ?? body))) {
       throw new Error(path + ' changed during setup. Run setup again to review the new plan.');
     }
   }
   const made: File[] = [];
   try {
     for (const file of files) {
-      if (file.existing) continue;
+      if (file.existing && file.was === undefined) continue;
       const path = safeTarget(dir, file.path);
+      if (file.was !== undefined) {
+        writeFileSync(path, file.body);
+        made.push(file);
+        continue;
+      }
       mkdirSync(dirname(path), { recursive: true });
       writeFileSync(path, file.body, { flag: 'wx' });
       made.push(file);
@@ -261,7 +343,9 @@ export function applySetup(plan: SetupPlan): string[] {
   } catch (err) {
     for (const file of made.reverse()) {
       const target = safeTarget(dir, file.path);
-      if (readFileSync(target, 'utf8') === file.body) unlinkSync(target);
+      if (readFileSync(target, 'utf8') !== file.body) continue;
+      if (file.was !== undefined) writeFileSync(target, file.was);
+      else unlinkSync(target);
     }
     throw err;
   }

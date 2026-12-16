@@ -1,16 +1,18 @@
 import { createInterface } from 'node:readline/promises';
+import { randomBytes } from 'node:crypto';
 import { resolve } from 'node:path';
-import { applySetup, planSetup, type SetupOptions, type SetupPlan } from './setup.ts';
+import { self } from './self.ts';
+import { applySetup, planSetup, tokenPage, type SetupOptions, type SetupPlan } from './setup.ts';
 
 function describe(plan: SetupPlan) {
   const git = { local: 'Local repository', github: 'GitHub remote found', missing: 'No repository found' };
   console.log('\nSite      ' + plan.label);
   console.log('Host      ' + (plan.host === 'unknown' ? 'Not identified' : plan.host));
   console.log('Git       ' + git[plan.git]);
-  console.log('Admin     ' + (plan.mode === 'next' ? 'Next.js route at ' + plan.basePath : 'Standalone server'));
+  console.log('Admin     ' + (plan.mode === 'next' ? 'Next.js route at ' + plan.basePath : plan.mode === 'function' ? 'Function at ' + plan.basePath : 'Standalone server'));
   console.log('Edits     ' + (plan.storage === 'github' ? 'GitHub' : 'Local files'));
   console.log('');
-  for (const file of plan.files) console.log((file.action === 'keep' ? 'Keep      ' : 'Create    ') + file.path);
+  for (const file of plan.files) console.log(({ keep: 'Keep      ', change: 'Change    ', create: 'Create    ' })[file.action] + file.path);
   for (const message of plan.warnings) console.log('Check     ' + message);
   if (plan.missingEnv.length) console.log('Unset in this shell    ' + plan.missingEnv.join(', '));
   for (const message of plan.blockers) console.log('Fix       ' + message);
@@ -50,7 +52,7 @@ export async function runWizard(command: 'setup' | 'doctor', args: string[], fla
         options.mode = await choose('Add a Next.js route or use a standalone preview?', ['next', 'standalone'], initial.mode);
       }
       if (!options.storage && !initial.files.some(file => file.path === 'site-admin.config.json' && file.action === 'keep')) {
-        const github = (options.mode ?? initial.mode) === 'next' && ['vercel', 'netlify', 'cloudflare'].includes(options.host);
+        const github = options.mode !== 'standalone' && ['vercel', 'netlify', 'cloudflare'].includes(options.host);
         options.storage = await choose('Where should edits go?', ['local', 'github'], github ? 'github' : 'local');
       }
       if (options.storage === 'github') {
@@ -64,18 +66,27 @@ export async function runWizard(command: 'setup' | 'doctor', args: string[], fla
     if (!flags.json) describe(plan);
     const bad = plan.blockers.length > 0;
     let install = !bad && !reviewOnly && flags.yes === true;
-    if (rl && !bad && plan.files.some(file => file.action === 'create')) {
-      install = /^y(es)?$/i.test((await rl.question('\nCreate the listed files? [y/N] ')).trim());
+    if (rl && !bad && plan.files.some(file => file.action !== 'keep')) {
+      const changes = plan.files.some(file => file.action === 'change');
+      install = /^y(es)?$/i.test((await rl.question('\n' + (changes ? 'Write' : 'Create') + ' the listed files? [y/N] ')).trim());
     }
+    const token = tokenPage(plan);
     const created = install ? applySetup(plan) : [];
     if (flags.json) console.log(JSON.stringify({ ...plan, created }));
     else {
       if (bad) console.log('\nResolve the items marked Fix and run setup again. No files changed.');
       else {
         if (created.length) console.log('\nSetup wrote ' + created.length + (created.length === 1 ? ' file.' : ' files.'));
-        else if (!plan.files.some(file => file.action === 'create')) console.log('\nThe files are already in place.');
-        else console.log('\nNo files changed. Run pagemancer setup in the project folder and confirm the plan, or add --yes.');
+        else if (!plan.files.some(file => file.action !== 'keep')) console.log('\nThe files are already in place.');
+        else console.log('\nNo files changed. Run ' + self() + ' setup in the project folder and confirm the plan, or add --yes.');
         for (const [index, step] of plan.nextSteps.entries()) console.log((index + 1) + '. ' + step);
+        // Only on a person's own screen, never in a log. Nothing keeps a copy.
+        if (created.length && plan.storage === 'github' && process.stdout.isTTY) {
+          console.log('\nMake the token here. GitHub fills in the form. Under Repository access, choose "Only select repositories" and pick this one:\n  ' + token);
+          console.log('\nCopy these two into your host now. They are shown once and saved nowhere.');
+          console.log('  SITE_ADMIN_SECRET      ' + randomBytes(32).toString('hex'));
+          console.log('  SITE_ADMIN_SETUP_CODE  ' + randomBytes(8).toString('hex'));
+        }
       }
     }
     return bad || (command === 'doctor' && plan.missingEnv.length > 0) ? 1 : 0;

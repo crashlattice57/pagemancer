@@ -8,23 +8,39 @@ Open a page, click the words or picture you want to change, review the edit and 
 
 ![Pagemancer: a client edits a heading and one line changes in index.html](https://pagemancer.com/static/og.png)
 
-## Install it on your site
+## Try it on your site
 
 You need Git and Node.js 22.18+ on the 22 line, or 24.11+. In your site's folder:
 
 ```sh
-npm install https://github.com/crashlattice57/pagemancer/releases/download/v0.7.0/pagemancer-0.7.0.tgz
-npx pagemancer doctor .
-npx pagemancer setup .
+npx https://pagemancer.com/get
 ```
 
-`doctor` only reads. `setup` shows every file it would add and asks before writing.
+It works out what the site is built with, starts it, and opens the editor in your browser. Choose a password and click the words you want to change. Your site's files stay as they are until you press Publish, and nothing leaves your computer.
 
-To build it yourself, clone this repository, run `npm ci` and `npm run build`, then use `node dist/cli.mjs` in place of `npx pagemancer`.
+## Put it on your live site
 
-The [setup wizard](docs/setup.md) checks the framework, hosting files and Git settings. Supply `--url` to check whether the site allows the editor to show its pages. The wizard lists the files it would create before asking to write them. After installation, follow the steps it prints for your host. The examples below use the installed `pagemancer` command.
+```sh
+npx https://pagemancer.com/get setup
+```
 
-Once the site is live and the first owner has an account, check the public address from a signed-out session. For a same-origin installation, run `pagemancer verify --url https://www.example.com`. Use the final hostname after redirects. [See what the check covers](docs/setup.md#verify-the-deployment).
+Setup finds your framework and host, lists every file it would add, and asks before writing. Next.js gets one route. HTML, Vite, Astro, Gatsby and Eleventy sites on Vercel, Netlify and Cloudflare Pages get a small function. Setup then shows the settings to copy into your host, with a link that fills in GitHub's token form.
+
+Commit the new files, push, and open `/pagemancer` on your site. The [setup guide](docs/setup.md) covers every step and the other hosts.
+
+### Or hand it to your coding agent
+
+Paste this into Claude Code, Codex or Cursor:
+
+```text
+Set up Pagemancer on this website so the owner can edit it at /pagemancer.
+1. Read https://github.com/crashlattice57/pagemancer/blob/main/docs/setup.md
+2. Run: npx https://pagemancer.com/get doctor --json
+3. Tell me what it found and which host it will use. Fix anything listed under blockers.
+4. Run the same command with "setup --yes" in place of "doctor --json". Show me the files it made.
+5. Tell me which three environment variables to add on my host. Do not make up or print their values.
+6. Do not commit or deploy until I say so.
+```
 
 ## What the owner gets
 
@@ -84,44 +100,30 @@ Some text cannot be changed by clicking: sentences the code assembles from sever
 | Hosting | What you add | Where changes are saved |
 | --- | --- | --- |
 | Your own server, a VPS or Docker | `pagemancer serve` beside the web server, or the container in `Dockerfile` | The site folder on disk, as Git commits. Can also push to a remote |
-| Vercel, static site | One function file and two lines in `vercel.json`. `pagemancer init` writes both | GitHub |
+| Vercel, static site | One function file and two lines in `vercel.json`. `pagemancer setup` writes both | GitHub |
 | Next.js, on any host | One route file | GitHub, or the folder on disk when the server has one |
 | A site with its own Node server, for example in a container rebuilt from Git | Three lines in the server, using `pagemancer/node` | GitHub |
 | Static hosting without functions | `pagemancer shell` on the site and `pagemancer hub` on a server | GitHub or a Git folder on the hub server |
-| Netlify Functions, Cloudflare Pages | A function using `pagemancer/web` | GitHub |
+| Netlify Functions, Cloudflare Pages | A function using `pagemancer/web`. `pagemancer setup` writes it | GitHub |
 | Deno, Bun | `pagemancer/web` (untested) | GitHub |
 
 A hosted Next.js sample saved changes to GitHub, rebuilt after a publish and undid a heading change while preserving a later edit to another page. The static Vercel integration used a local stand-in. Netlify and Cloudflare checks used local runtimes with test storage. The static shell and hub ran on separate local servers.
 
 Step by step for each: [docs/install.md](docs/install.md). Every setting: [docs/settings.md](docs/settings.md).
 
-## Try a standalone preview
-
-```sh
-pagemancer init path/to/site
-pagemancer serve path/to/site --serve-site
-```
-
-Open `http://localhost:4700/pagemancer`, enter the setup code the command printed and make the first account.
-
-For a site with a dev server (Next.js, Vite, Astro):
-
-```sh
-pagemancer init .
-npm run dev
-pagemancer serve . --proxy http://localhost:3000
-```
-
 ## Sign-in and safety
 
 - Passwords are stored hashed (scrypt). Sessions use signed cookies or a signed token when the hub is on another address. Invites and password resets are one-time links that stop working after 72 hours.
+- Six wrong passwords lock that sign-in for 15 minutes. Tries on one account from many addresses lock it too, except in a browser its owner has used before.
 - The first account needs a setup code that only the person installing it can see.
 - The admin can write pages, the text it found in source files, and media files. It refuses to write settings files, server code or anything outside the site.
+- The server compares every file an editor publishes with the saved one. Only an owner can publish changes beyond the wording, or links and HTML that could run code.
+- Pagemancer won't start keeping sign-ins in a public GitHub repository.
 - Tracking scripts are switched off inside the editor so editing does not count as visits.
 
 ## Working on this project
 
-See [Contributing](CONTRIBUTING.md) for the release check and [Extending Pagemancer](docs/modules.md) for the framework, storage, sign-in and host interfaces.
+See [Contributing](CONTRIBUTING.md) for the release check and [Extending Pagemancer](docs/modules.md) for the framework, storage, sign-in and host interfaces. [SECURITY.md](SECURITY.md) explains what the owner and editor roles protect.
 
 ```sh
 npm ci

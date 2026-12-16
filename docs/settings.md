@@ -41,7 +41,7 @@ Use a separate repository or local folder for each site. List alternate addresse
 
 | Name | Needed when | What it is |
 | --- | --- | --- |
-| `SITE_ADMIN_SECRET` | Hosts without a disk | Any long random text. Signs the sessions |
+| `SITE_ADMIN_SECRET` | Hosts without a disk | At least 32 random characters. Signs the sessions. Anything shorter than 16 is refused |
 | `SITE_ADMIN_SETUP_CODE` | Hosts without a disk | A code you choose for making the first account |
 | `SITE_ADMIN_GITHUB_TOKEN` | GitHub storage | A token with read and write access to Contents on the one repository |
 | `SITE_ADMIN_DATA_DIR` | Optional, server installs | Where sign-ins are kept on disk. Otherwise a folder under the home directory |

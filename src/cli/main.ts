@@ -12,13 +12,17 @@ import { SourceDoc, ID_ATTR, isTextBlock } from '../engine/source.ts';
 import { ASSETS, VERSION } from '../server/assets.gen.ts';
 import { detect } from './detect.ts';
 import { DEFAULT_ADMIN_PATH, settingsFor } from './setup.ts';
+import { runStart } from './start.ts';
 import { runWizard } from './wizard.ts';
 import { verifyDeployment } from './verify.ts';
 
 const HELP = `pagemancer: a /pagemancer page for any website
 
-  pagemancer setup [folder]                 Review and install Pagemancer
-      --mode next|standalone         Add a Next.js route or run a separate preview
+  pagemancer [folder]                       Open the editor for the site in this folder
+      --port 4700  --no-open          Choose the port, or keep the browser closed
+      --proxy http://localhost:3000   Use a site that is already running
+  pagemancer setup [folder]                 Put the editor on your live site
+      --mode next|function|standalone    Add a Next.js route, a function on your host, or run a separate server
       --host server|vercel|netlify|cloudflare    Confirm where the site runs
       --storage local|github         Save in this checkout or on GitHub
       --repo owner/name  --branch main          Choose where GitHub publishes
@@ -46,6 +50,8 @@ const HELP = `pagemancer: a /pagemancer page for any website
   pagemancer code [folder]                  Show the one-time code for making the first account
 `;
 
+const COMMANDS = new Set(['start', 'setup', 'doctor', 'verify', 'init', 'shell', 'hub', 'serve', 'check', 'invite', 'reset', 'code', 'help', 'version']);
+
 function readJson(file: string): Record<string, any> {
   try {
     return JSON.parse(readFileSync(file, 'utf8'));
@@ -62,7 +68,7 @@ function parse(argv: string[]): { args: string[]; flags: Record<string, string |
     if (a.startsWith('--')) {
       const eq = a.indexOf('=');
       if (eq > 0) flags[a.slice(2, eq)] = a.slice(eq + 1);
-      else if (argv[i + 1] && !argv[i + 1].startsWith('--') && !['serve-site', 'owner', 'force', 'help', 'yes', 'dry-run', 'json'].includes(a.slice(2))) flags[a.slice(2)] = argv[++i];
+      else if (argv[i + 1] && !argv[i + 1].startsWith('--') && !['serve-site', 'owner', 'force', 'help', 'yes', 'dry-run', 'json', 'open', 'no-open'].includes(a.slice(2))) flags[a.slice(2)] = argv[++i];
       else flags[a.slice(2)] = true;
     } else args.push(a);
   }
@@ -89,14 +95,23 @@ function loadFolder(folder?: string) {
 }
 
 async function main(): Promise<void> {
-  const [cmd, ...rest] = process.argv.slice(2);
+  const argv = process.argv.slice(2);
+  // With no command, or with only a folder, open the editor.
+  const folder = !!argv[0] && !COMMANDS.has(argv[0]) && !/^-/.test(argv[0]) && !!statSync(argv[0], { throwIfNoEntry: false })?.isDirectory();
+  const bare = !argv.length || folder || (/^--/.test(argv[0]) && !['--help', '--version'].includes(argv[0]));
+  const [cmd, ...rest] = bare ? ['start', ...argv] : argv;
   const { args, flags } = parse(rest);
-  if (!cmd || cmd === 'help' || flags.help) {
+  if (cmd === 'help' || cmd === '--help' || cmd === '-h' || flags.help) {
     console.log(HELP);
     return;
   }
   if (cmd === 'version' || cmd === '--version') {
     console.log(VERSION);
+    return;
+  }
+
+  if (cmd === 'start') {
+    await runStart(args, flags);
     return;
   }
 

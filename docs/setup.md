@@ -1,17 +1,41 @@
 # Set up Pagemancer
 
-Start in the folder that contains your site's `package.json` or HTML pages. Install Pagemancer, then run setup.
+You need Git and Node.js 22.18+ on the 22 line, or 24.11+. Work in the folder that contains your site's `package.json` or HTML pages.
+
+## Open the editor on your computer
 
 ```sh
-npm install https://github.com/crashlattice57/pagemancer/releases/download/v0.7.0/pagemancer-0.7.0.tgz
-npx pagemancer setup .
+npx https://pagemancer.com/get
 ```
 
-The commands below are written as `pagemancer`. Put `npx` in front when it's installed in the project. From a source checkout, build Pagemancer first and use `node /path/to/pagemancer/dist/cli.mjs`.
+That address always downloads the newest release from GitHub. The command finds out what the site is built with, starts its dev server if it isn't running, and opens the editor. The setup code is already filled in, so you only choose a password. Each publish becomes a Git commit in this folder. Press Ctrl+C to stop the editor and the site together.
 
-Setup checks the framework, hosting files, Git repository and existing settings. Confirm where the site runs and where edits should go. Give the site address if you want to check the live preview headers, or press Enter to stay offline. Review the files marked **Create** and **Keep**. The default answer to the last question leaves everything untouched.
+- Add a folder to open another site, such as `../shop`.
+- `--proxy http://localhost:3000` uses a site that is already running at that address.
+- `--port 4800` picks the port. `--no-open` keeps the browser closed and prints the link.
 
-Setup never commits, pushes or deploys. It won't replace an existing file. If you already have a custom route or settings that disagree with your choices, review them first.
+The link holds the code for making the first account. Don't share it.
+
+## Put the editor on your live site
+
+```sh
+npx https://pagemancer.com/get setup
+```
+
+To keep Pagemancer as a dependency, install it once and use the short command from then on. Until it is installed, use the full address above, because `npx pagemancer` would look for a package with that name on npm.
+
+```sh
+npm install https://github.com/crashlattice57/pagemancer/releases/download/v0.8.0/pagemancer-0.8.0.tgz
+npx pagemancer setup
+```
+
+The commands below are written as `pagemancer`.
+
+Setup checks the framework, hosting files, Git repository and existing settings. Confirm where the site runs and where edits should go. Give the site address if you want to check the live preview headers, or press Enter to stay offline. Review the files marked **Create**, **Change** and **Keep**. The default answer to the last question leaves everything untouched.
+
+When edits go to GitHub, setup ends with a link to GitHub's token form, already filled in. It also shows a new session secret and setup code to copy into your host. They appear once on your screen and are saved nowhere.
+
+Setup never commits, pushes or deploys. It won't replace an existing file. The one file it may change is `vercel.json`, where it adds two rewrites and keeps your other settings. If you already have a custom route or settings that disagree with your choices, review them first.
 
 ## Check a site before installing
 
@@ -31,7 +55,9 @@ Hosting files can be left over from an earlier deployment. Use `--host server`, 
 
 **Next.js App Router.** Setup adds `site-admin.config.json` and an optional catch-all route below `app/pagemancer` or `src/app/pagemancer`. If Pagemancer is a dependency, the route imports `pagemancer/next`. Otherwise setup copies the bundled adapter and license files into `pagemancer-vendor/`. Include that folder with the route when deploying. Start Next.js and open `/pagemancer`.
 
-**Standalone.** For a local preview of HTML, run `pagemancer serve . --serve-site`. For a framework such as Astro or Vite, start the site as usual, then run the `pagemancer serve . --proxy` command that setup prints. Use the actual dev server address if you changed its port. Open `http://localhost:4700/pagemancer`.
+**Function.** HTML, Vite, Astro, Gatsby and Eleventy sites on Vercel, Netlify or Cloudflare Pages get a function that answers at `/pagemancer`, with a copy of Pagemancer beside it. Edits are saved to GitHub and your host rebuilds the site. On Cloudflare, also turn on the `nodejs_compat` compatibility flag.
+
+**Standalone.** For any other site, run `pagemancer` in the site's folder. On a server, keep `pagemancer serve` running beside the site and follow the [host guide](install.md).
 
 The standalone option also works for a Next.js static export or Pages Router preview. For production on a static host, use the [shell and hub instructions](install.md#a-site-on-a-host-that-cannot-run-code). See the [host guide](install.md) for the other deployment options.
 
@@ -75,4 +101,4 @@ if (!plan.blockers.length && process.argv.includes('--yes')) {
 }
 ```
 
-To undo an installation, remove only the files listed under **Create** for that run. Keep any settings or routes marked **Keep**.
+To undo an installation, remove only the files listed under **Create** for that run, and the two `/pagemancer` rewrites if `vercel.json` was listed under **Change**. Keep any settings or routes marked **Keep**.
