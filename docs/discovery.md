@@ -4,6 +4,8 @@ A single template can serve hundreds of pages. Pagemancer lists pages it finds i
 
 Search by name or address. For example, `zion trails` finds `/parks/zion/trails`. Pages shows 12 results at a time. Choose **Refresh** to check again after a deployment. If an address is missing, use **Open a page by address** and enter its path on this site.
 
+On an Astro site, posts kept in a content folder are listed without a sitemap. A template at `src/pages/blog/[...slug].astro` or `src/pages/blog/[slug].astro` makes one page for each Markdown or MDX file in `src/content/blog`, and Pages shows each of them. This works when the two folders share a name, which is how Astro's own starters are laid out, and for file names written in lowercase letters, numbers and dashes. A post with another kind of name can still be opened by address. A post that sets its own `slug` is listed under its file name, so open that one by its real address.
+
 Finding an address lets you open the page. Whether you can edit a particular sentence still depends on how the site builds it.
 
 ## Sitemap settings

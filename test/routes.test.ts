@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { routesFromFiles } from '../src/engine/routes.ts';
+import { collectionRoutes, routesFromFiles } from '../src/engine/routes.ts';
 
 const urls = (files: string[]) => routesFromFiles(files).map((r) => r.url);
 
@@ -25,4 +25,19 @@ test('routes: SvelteKit and Remix', () => {
 
 test('routes: a single-page app has its home page', () => {
   assert.deepEqual(urls(['index.html', 'src/App.tsx', 'src/main.tsx']), ['/']);
+});
+
+test('routes: posts an Astro template makes from a content folder', () => {
+  const posts = (files: string[]) => collectionRoutes(files).map((r) => r.url);
+  const blog = ['src/content/blog/first-post.md', 'src/content/blog/using-mdx.mdx', 'src/content/blog/2026/winter/index.md', 'src/content/blog/_draft.md', 'src/content/blog/My Post.md', 'src/content/blog/notes.txt', 'src/content/authors/sam.md'];
+  assert.deepEqual(posts(['src/pages/blog/[...slug].astro', ...blog]), ['/blog/2026/winter', '/blog/first-post', '/blog/using-mdx']);
+  // One variable part cannot hold a folder.
+  assert.deepEqual(posts(['src/pages/blog/[slug].astro', ...blog]), ['/blog/first-post', '/blog/using-mdx']);
+  assert.deepEqual(posts(['src/pages/guides/blog/[id].astro', ...blog]), ['/guides/blog/first-post', '/guides/blog/using-mdx']);
+  // No template with that folder name, a template at the top, or two variable parts: nothing is guessed.
+  assert.deepEqual(posts(['src/pages/news/[slug].astro', ...blog]), []);
+  assert.deepEqual(posts(['src/pages/[...slug].astro', ...blog]), []);
+  assert.deepEqual(posts(['src/pages/blog/[year]/[slug].astro', ...blog]), []);
+  assert.deepEqual(posts(['app/blog/[slug]/page.tsx', ...blog]), []);
+  assert.ok(collectionRoutes(['src/pages/blog/[slug].astro', ...blog]).every((r) => r.file === ''));
 });

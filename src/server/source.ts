@@ -7,7 +7,7 @@ import type { SourceEntry, SourceFile } from '../engine/live-types.ts';
 import { writeEntries } from '../engine/live-write.ts';
 import { blockSite } from '../engine/block-site.ts';
 import { routerPages } from '../engine/page-copy.ts';
-import { routesFromFiles } from '../engine/routes.ts';
+import { collectionRoutes, routesFromFiles } from '../engine/routes.ts';
 import type { SourceReader } from './app.ts';
 import { readText, tryText } from './text.ts';
 import type { Storage } from './types.ts';
@@ -89,7 +89,10 @@ export function createSourceReader(storage: Storage, dirs?: string[]): SourceRea
     },
     async routes() {
       const files = await storage.list();
-      const out = routesFromFiles(files.map((f) => f.path));
+      const paths = files.map((f) => f.path);
+      const out = routesFromFiles(paths);
+      // Posts an Astro template makes from a content folder have no page file of their own.
+      for (const r of collectionRoutes(paths)) if (!out.some((o) => o.url === r.url)) out.push(r);
       // Sites that decide their pages in code (React Router and the like) still link to them: follow those links.
       const seen = new Set(out.map((r) => r.url));
       try {

@@ -45,7 +45,7 @@ npx https://pagemancer.com/get setup
 To keep Pagemancer as a dependency, install it once and use the short command from then on. Until it is installed, use the full address above, because `npx pagemancer` would look for a package with that name on npm.
 
 ```sh
-npm install https://github.com/crashlattice57/pagemancer/releases/download/v0.8.3/pagemancer-0.8.3.tgz
+npm install https://github.com/crashlattice57/pagemancer/releases/download/v0.8.4/pagemancer-0.8.4.tgz
 npx pagemancer setup
 ```
 

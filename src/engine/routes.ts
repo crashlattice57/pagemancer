@@ -76,3 +76,27 @@ export function routesFromFiles(files: string[]): Route[] {
   }
   return [...found.entries()].map(([url, file]) => ({ url, file })).sort((a, b) => (a.url === '/' ? -1 : b.url === '/' ? 1 : a.url.localeCompare(b.url)));
 }
+
+/**
+ * Astro content collections: a template such as src/pages/blog/[...slug].astro makes one page for
+ * each file in src/content/blog. Lists those pages when the folder of the template and the folder
+ * of the collection share a name, which is how Astro's own starters are laid out. Only file names
+ * that Astro uses unchanged as the address are listed. The rest can still be opened by address.
+ */
+export function collectionRoutes(files: string[]): Route[] {
+  const out = new Map<string, Route>();
+  for (const page of files) {
+    const m = /^src\/pages\/((?:[a-z0-9][a-z0-9_-]*\/)*)([a-z0-9][a-z0-9_-]*)\/\[(\.\.\.)?[A-Za-z_]\w*\]\.astro$/.exec(page);
+    if (!m) continue;
+    const [, above, name, rest] = m;
+    const folder = `src/content/${name}/`;
+    for (const file of files) {
+      if (!file.startsWith(folder)) continue;
+      const id = /^((?:[a-z0-9][a-z0-9_-]*\/)*[a-z0-9][a-z0-9_-]*)\.(?:md|mdx)$/.exec(file.slice(folder.length))?.[1].replace(/(^|\/)index$/, '');
+      if (!id || (!rest && id.includes('/'))) continue;
+      const url = `/${above}${name}/${id}`;
+      if (!out.has(url)) out.set(url, { url, file: '' });
+    }
+  }
+  return [...out.values()].sort((a, b) => a.url.localeCompare(b.url));
+}

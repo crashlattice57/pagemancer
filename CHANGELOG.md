@@ -1,5 +1,9 @@
 # Changes
 
+## 0.8.4
+
+- On an Astro site, **Pages** now lists the posts a template makes from a content folder, such as the five posts of Astro's blog starter. Before, they could only be opened by typing their address, because a site running on your computer has no sitemap to read them from. From the list a post can be edited, copied into a new post or deleted like any other page.
+
 ## 0.8.3
 
 - The review before publishing no longer shows a stray `{` after wording that is followed by a value in braces, as the first heading of a new Next.js or Astro site is.
