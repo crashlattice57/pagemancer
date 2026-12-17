@@ -2,7 +2,7 @@
 
 ## 0.8.2
 
-**This version fixes security problems found by an outside review. Please update.**
+**This version fixes security problems found in a review of 0.8.1. Please update.**
 
 **Check these before you update**
 
