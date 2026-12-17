@@ -45,8 +45,9 @@ You also need Git and Node.js 20 or newer.
 
 - Sentences the code puts together from several values can't be changed by clicking. Neither can content that comes from a database or another service. The editor says so when you click one and offers **Ask for a change**.
 - Real deployments on Vercel, Netlify and Cloudflare have not been run yet.
-
 - With a Git `remote`, a publish is pushed only when everything it would send is the editor's own. If the site folder holds a developer's changes or commits that are not on the remote, the publish is saved and waits, and the owner is told it is waiting for a developer. It goes out once the developer has pushed. The setting `"git": { "pushCodeUpdates": true }` pushes such work along with each publish instead. See [settings](settings.md).
+- If a developer pushes a change within about three lines of wording that is being published at the same moment, the editor can no longer prove the commit is its own, and the publish waits for a developer's push.
+- `editor.structure: false` stops an editor from moving sections on HTML pages. On a site built from code, swapping the words of two sections still counts as two wording changes.
 
 Three rare cases can happen when a developer works with Git in the same folder at the same moment as the editor:
 
