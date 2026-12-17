@@ -3,10 +3,11 @@
  * The folder as it is on disk is the truth, so a file somebody changed by hand shows up at once.
  */
 import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, promises as fs, readFileSync, realpathSync, type Stats } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { HttpError } from '../errors.ts';
+import { cleanName, cleanNote } from '../text.ts';
 import type { Author, Change, CommitInfo, CommitResult, FileEntry, NotSent, Storage } from '../types.ts';
 
 export interface LocalOptions {
@@ -15,6 +16,8 @@ export interface LocalOptions {
   /** Remote to pull code changes from and push published edits to. Optional. */
   remote?: string;
   branch?: string;
+  /** Push a developer's own unpushed work in this folder along with a publish. Left out, such a publish waits for them instead. */
+  pushCodeUpdates?: boolean;
 }
 
 const TRAILER = 'Site-Admin:';
@@ -25,10 +28,13 @@ const CODE: Author = { name: 'Code', email: 'code@localhost' };
 const STAGED = "This site's files have changes a developer has staged but not finished. Nothing was undone. Ask your developer to commit or unstage them.";
 /** A note inside the repository's own Git folder: the id of the newest publish or undo made here that has not reached the remote. */
 const UNSENT = 'pagemancer-unsent';
+/** A list beside that note: the ids of the commits the admin made itself that the remote does not have yet, one on a line. */
+const OWN = 'pagemancer-own';
 const NOT_PUT_BACK = "The site's files could not be put back after a failed publish. Ask your developer to check the site's folder before publishing again.";
 const UNFINISHED = "This site's files are in the middle of a merge that a developer started. Nothing was published. Ask your developer to finish it.";
+const TURNED_DOWN = 'A check your developer set up for this site turned the change down, so nothing was saved. Ask your developer to look at that check, then try again.';
 /** Git's own words for "somebody else is already in the middle of something here". What it names was not started by the admin. */
-const ALREADY = /already a rebase|rebase-(merge|apply) directory|rebase in progress|unfinished merge|not concluded your merge|is not possible because you have unmerged|index file is unmerged|(revert|cherry-pick) is already in progress/i;
+const ALREADY = /rebase in progress|unfinished merge|not concluded your merge|is not possible because you have unmerged|index file is unmerged|(revert|cherry-pick) is already in progress/i;
 
 /** A Git job that could not start because another one holds the repository. The files are as they were, so trying again is safe. */
 function lockBusy(e: unknown): unknown {
@@ -55,6 +61,7 @@ export function createLocalStorage(opts: LocalOptions): Storage {
   let queue: Promise<unknown> = Promise.resolve();
   let repoRoot = '';
   let lastSync = 0;
+  let lastLook = 0;
   /** Where the note of an unsent change is kept, once Git has said where its folder is. */
   let unsentFile = '';
   /** What this process knows when the note could not be written (the commit that waits) or removed (null: sent). */
@@ -95,18 +102,23 @@ export function createLocalStorage(opts: LocalOptions): Storage {
     return [...trusted, '-c', 'core.quotePath=false'];
   }
 
-  function run(args: string[], o: { cwd?: string; env?: Record<string, string> } = {}): Promise<{ ok: boolean; out: Buffer; err: string }> {
+  function run(args: string[], o: { cwd?: string; env?: Record<string, string>; input?: Buffer } = {}): Promise<{ ok: boolean; code: unknown; out: Buffer; err: string }> {
     return new Promise((res) => {
-      execFile(
+      const job = execFile(
         'git',
         [...settings(), ...args],
         {
-          cwd: o.cwd || dir, encoding: 'buffer', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...o.env },
+          cwd: o.cwd || dir, encoding: 'buffer', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', LANGUAGE: 'en', ...o.env },
           // A remote that never answers must not hold every later publish behind it.
-          timeout: ['push', 'pull', 'fetch'].includes(args[0]) ? 90_000 : 0,
+          timeout: ['push', 'fetch', 'ls-remote'].includes(args[0]) ? 90_000 : 0,
         },
-        (err, stdout, stderr) => res({ ok: !err, out: stdout, err: stderr.toString() || (err ? err.message : '') }),
+        (err, stdout, stderr) => res({ ok: !err, code: err ? err.code : 0, out: stdout, err: stderr.toString() || (err ? err.message : '') }),
       );
+      if (o.input) {
+        // A command that ends before it has read everything says so in its answer.
+        job.stdin!.on('error', () => undefined);
+        job.stdin!.end(o.input);
+      }
     });
   }
 
@@ -198,11 +210,124 @@ export function createLocalStorage(opts: LocalOptions): Storage {
     return /^[0-9a-f]{40,64}$/.test(commit) && (await run(['merge-base', '--is-ancestor', commit, of])).ok;
   }
 
-  const WHO = '%an%x1f%ae%x1f%at%x1f%B';
+  const WHO = '%an%n%ae%n%at%n%B';
+
+  /**
+   * The commits the admin made itself that the remote does not have yet, oldest first. Only these exact commits are ever
+   * sent as its own. One that a developer has since changed has a new id, is not in the list, and so is theirs to send.
+   */
+  async function ownIds(): Promise<string[]> {
+    const text = await fs.readFile(join(dirname(await unsentNote()), OWN), 'utf8').catch(() => '');
+    return text.split('\n').filter((l) => /^[0-9a-f]{40,64}$/.test(l));
+  }
+
+  async function writeOwn(ids: string[]): Promise<void> {
+    const file = join(dirname(await unsentNote()), OWN);
+    if (ids.length) await fs.writeFile(file, ids.join('\n') + '\n');
+    else await fs.rm(file, { force: true });
+  }
+
+  /**
+   * What the commit about to be made will be: the commit it goes on top of, and Git's id for the files it will hold.
+   * With `paths` only those are committed, so they are worked out in an index of their own and nothing a developer has
+   * staged elsewhere is counted. '' when there is no remote, so no list to keep, or when it cannot be told.
+   */
+  async function planned(paths?: string[]): Promise<string> {
+    if (!opts.remote) return '';
+    let env: { GIT_INDEX_FILE: string } | undefined;
+    try {
+      if (paths) env = { GIT_INDEX_FILE: join(dirname(await unsentNote()), `pagemancer-index-${process.pid}`) };
+      const parent = (await git(['rev-parse', '--verify', '-q', 'HEAD'], { allowFail: true })).trim();
+      if (paths) {
+        if (parent) await git(['read-tree', parent], { env });
+        await git(['add', '-A', '--', ...paths], { env });
+      }
+      return `${parent}\n${(await git(['write-tree'], { env })).trim()}`;
+    } catch {
+      return '';
+    } finally {
+      if (env) await fs.rm(env.GIT_INDEX_FILE, { force: true }).catch(() => undefined);
+    }
+  }
+
+  /** The commit that was just made, when it is exactly the planned one. '' when a developer changed it or added to it in the moment since: then it is theirs. */
+  async function madeAs(plan: string): Promise<string> {
+    const [id, ...was] = (await git(['log', '-1', '--no-show-signature', '--format=%H%n%P%n%T'], { allowFail: true })).trim().split('\n');
+    return plan && was.join('\n') === plan ? id : '';
+  }
+
+  /** Add the commit that was just made for a person. Without its line it counts as a developer's and waits for them. */
+  async function noteOwn(id: string): Promise<void> {
+    if (!id) return;
+    try {
+      await writeOwn([...(await ownIds()), id]);
+    } catch (e) {
+      console.error(`[site-admin] The list of changes made in the admin could not be written, so this one waits until a developer pushes it: ${(e as Error).message}`);
+    }
+  }
+
+  /** Drop the commits the remote has by now. A line that stays behind does no harm: nothing the remote has is sent again. */
+  async function trimOwn(has: string): Promise<void> {
+    const ids = await ownIds();
+    const left: string[] = [];
+    for (const id of ids) if (!(await within(id, has))) left.push(id);
+    if (left.length !== ids.length) await writeOwn(left).catch(() => undefined);
+  }
+
+  /**
+   * What a commit changes, with who made it, when and why: the same for a commit and for its copy after a rebase, and
+   * different once somebody has changed what is in it. '' when it cannot be told.
+   */
+  async function mark(id: string): Promise<string> {
+    const who = (await git(['log', '-1', '--no-show-signature', `--format=${WHO}`, id], { allowFail: true })).trim();
+    const diff = await run(['diff-tree', '-p', '--root', '--binary', '--no-color', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none', id]);
+    if (!who || !diff.ok) return '';
+    const change = (await run(['patch-id', '--stable'], { input: diff.out })).out.toString().split(' ')[0];
+    if (!change) return '';
+    // Git leaves spaces out of that number, and a missing last line break, so the lines themselves count as well.
+    const lines = diff.out.toString('latin1').split('\n').filter((l) => /^[-+\\]/.test(l)).join('\n');
+    return [change, blobSha(Buffer.from(lines, 'latin1')), who].join('\n');
+  }
+
+  /** The commits here that this commit of the remote does not have, by their mark. Two with the same mark cannot be told apart, so neither is given. */
+  async function marked(tip: string): Promise<(mark: string) => string> {
+    const ids = new Map<string, string>();
+    for (const id of (await git(['rev-list', `${tip}..HEAD`], { allowFail: true })).split('\n').filter(Boolean)) {
+      const m = await mark(id);
+      ids.set(m, ids.has(m) ? '' : id);
+    }
+    return (m) => (m && ids.get(m)) || '';
+  }
+
+  /** The admin's own commits that a rebase onto this commit of the remote is about to give new ids, each with its mark. */
+  async function ownAhead(tip: string): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    if (!tip) return out;
+    for (const id of await ownIds()) if ((await within(id, 'HEAD')) && !(await within(id, tip))) out.set(id, await mark(id));
+    return out;
+  }
+
+  /**
+   * After the admin's own rebase, put the new ids of its commits in the list. Only the one commit that makes the same
+   * change counts. One that cannot be told for certain is dropped from the list, so it waits for a developer.
+   */
+  async function follow(mine: Map<string, string>, tip: string): Promise<void> {
+    if (!mine.size || (await inProgress())) return;
+    const gone: string[] = [];
+    for (const id of mine.keys()) if (!(await within(id, 'HEAD'))) gone.push(id);
+    if (!gone.length) return;
+    const now = await marked(tip);
+    const ids = (await ownIds()).map((id) => (gone.includes(id) ? now(mine.get(id)!) : id)).filter(Boolean);
+    try {
+      await writeOwn(ids);
+    } catch (e) {
+      console.error(`[site-admin] The list of changes made in the admin could not be written, so they wait until a developer pushes them: ${(e as Error).message}`);
+    }
+  }
 
   /** The newest commit the admin made for a person. Commits a developer made after it are theirs to send. */
   async function newestOwn(): Promise<string> {
-    const own = (await git(['log', '-1', '--format=%H', `--grep=^${TRAILER} `], { allowFail: true })).trim();
+    const own = (await git(['log', '-1', '--no-show-signature', '--format=%H', `--grep=^${TRAILER} `], { allowFail: true })).trim();
     return own || (await git(['rev-parse', 'HEAD'])).trim();
   }
 
@@ -297,6 +422,33 @@ export function createLocalStorage(opts: LocalOptions): Storage {
     return (await git(['rev-parse', '--verify', '-q', 'HEAD'], { allowFail: true })).trim() !== '';
   }
 
+  /** New files, but only the kinds a website is made of. Never dotfiles or anything Git ignores. */
+  async function newFiles(about: string[] = []): Promise<string[]> {
+    return (await git(['ls-files', '--others', '--exclude-standard', '-z', '--', '.']))
+      .split('\0')
+      .filter((f) => f && (SITE_FILE.test(f) || about.includes(f)) && !f.split('/').some((part) => part.startsWith('.')));
+  }
+
+  /** True while the repository holds changes nobody has committed. New files the admin never commits do not count. */
+  async function uncommitted(): Promise<boolean> {
+    return (await git(['status', '--porcelain', '--untracked-files=no'], { cwd: await ensureRepo() })).trim() !== '' || (await newFiles()).length > 0;
+  }
+
+  /** Make a commit. A check a developer put in the repository can turn it down, and that is told apart from Git failing. */
+  async function record(args: string[], author: Author): Promise<void> {
+    const r = await run(['commit', '-q', ...args], { env: identity(author) });
+    if (r.ok) return;
+    const why = r.err.trim().slice(0, 400);
+    if (r.code === 1) {
+      const hooks = resolve(dir, (await git(['rev-parse', '--git-path', 'hooks'])).trim());
+      if (['pre-commit', 'prepare-commit-msg', 'commit-msg'].some((n) => existsSync(join(hooks, n)))) {
+        console.error(`[site-admin] A commit hook in this site's repository turned a change down: ${why}`);
+        throw new HttpError(409, TURNED_DOWN);
+      }
+    }
+    throw new Error(`git commit failed: ${why}`);
+  }
+
   /**
    * Commit anything that was changed on disk outside the admin, so history stays complete.
    * Files `about` to change are kept whatever their kind, or undoing their first edit would delete them.
@@ -308,37 +460,69 @@ export function createLocalStorage(opts: LocalOptions): Storage {
     if (!dirty) return;
     // Tracked files that changed or went away. Newer Git versions fail here when nothing is tracked yet.
     if ((await git(['ls-files', '-z', '--', '.'])) !== '') await git(['add', '-u', '--', '.']);
-    // New files, but only the kinds a website is made of. Never dotfiles or anything Git ignores.
-    const fresh = (await git(['ls-files', '--others', '--exclude-standard', '-z', '--', '.']))
-      .split('\0')
-      .filter((f) => f && (SITE_FILE.test(f) || about.includes(f)) && !f.split('/').some((part) => part.startsWith('.')));
+    const fresh = await newFiles(about);
     for (let i = 0; i < fresh.length; i += 200) await git(['add', '--', ...fresh.slice(i, i + 200)]);
     const staged = (await git(['diff', '--cached', '--name-only', '--', '.'])).trim();
     if (!staged) return;
-    await git(['commit', '-q', '-m', (await hasCommits()) ? 'Code update (files changed outside the admin)' : 'Starting point', '--', '.'], {
-      env: identity(CODE),
-    });
+    await record(['-m', (await hasCommits()) ? 'Code update (files changed outside the admin)' : 'Starting point', '--', '.'], CODE);
   }
 
   function identity(a: Author): Record<string, string> {
-    return {
-      GIT_AUTHOR_NAME: a.name || a.email,
-      GIT_AUTHOR_EMAIL: a.email,
-      GIT_COMMITTER_NAME: a.name || a.email,
-      GIT_COMMITTER_EMAIL: a.email,
-    };
+    const email = cleanName(a.email);
+    const name = cleanName(a.name) || email;
+    return { GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email };
+  }
+
+  async function branchName(): Promise<string> {
+    return opts.branch || (await git(['rev-parse', '--abbrev-ref', 'HEAD'])).trim();
   }
 
   /**
-   * Bring in what the remote has and put the commits made here on top of it. This is the only rebase the admin starts,
+   * The commit the remote's branch is on, brought in so it can be compared with what is here. '' when the remote has no
+   * such branch yet, null when it could not be reached. Nothing in the checkout changes, so there is never anything to clean up.
+   * The id comes from the remote's own answer, not from FETCH_HEAD, which a developer's fetch can change at any moment.
+   */
+  async function remoteTip(branch: string): Promise<string | null> {
+    const ref = `refs/heads/${branch}`;
+    const r = await run(['ls-remote', opts.remote!, ref]);
+    if (!r.ok) return null;
+    const id = r.out.toString().split('\n').map((l) => l.split('\t')).find((l) => l[1] === ref)?.[0] ?? '';
+    const here = async () => (await run(['cat-file', '-e', `${id}^{commit}`])).ok;
+    if (!id || (await here())) return id;
+    return (await run(['fetch', '-q', opts.remote!, ref])).ok && (await here()) ? id : null;
+  }
+
+  /** Move to a newer commit of the remote when nothing here has to be joined with it. Git refuses anything else and changes nothing. */
+  async function forward(tip: string): Promise<boolean> {
+    const r = await run(['merge', '-q', '--ff-only', tip], { env: identity(CODE) });
+    shaCache.clear();
+    return r.ok;
+  }
+
+  /**
+   * Put the commits made here on top of what the remote has. This is the only rebase the admin starts,
    * and it never leaves one unfinished: when both sides changed the same lines, the checkout goes back to how it was.
    * A rebase, merge or undo that was already there is somebody else's, and is never ended from here.
    */
-  async function pull(branch: string): Promise<'ok' | 'clash' | 'failed'> {
-    // Looked at again right here: a developer may have started something since the caller checked.
+  async function bring(tip: string): Promise<'ok' | 'clash' | 'failed'> {
+    const mine = await ownAhead(tip);
+    try {
+      return await pull(tip);
+    } finally {
+      await follow(mine, tip);
+    }
+  }
+
+  async function pull(tip: string): Promise<'ok' | 'clash' | 'failed'> {
+    if (!tip) return 'ok';
+    // Looked at again right here: reaching the remote takes time, and a developer may have started something meanwhile.
     if (await inProgress()) return 'failed';
+    if (!(await hasCommits())) return (await forward(tip)) ? 'ok' : 'failed';
+    if (await within(tip, 'HEAD')) return 'ok';
+    // Git writes this name in its log of where the checkout has been when a rebase starts. It is how our own is known.
+    const mark = `pagemancer ${randomUUID()}`;
     // Replaying a commit needs a name, and a server often has none set up.
-    const r = await run(['pull', '-q', '--rebase', '--autostash', opts.remote!, branch], { env: identity(CODE) });
+    const r = await run(['-c', 'core.logAllRefUpdates=true', 'rebase', '-q', '--autostash', tip], { env: { ...identity(CODE), GIT_REFLOG_ACTION: mark } });
     shaCache.clear();
     const STASH = '[site-admin] Git brought in the remote changes, but unsaved work in this repository clashes with them. It is kept in the stash (git stash list). Nothing was sent.';
     if (r.ok) {
@@ -348,8 +532,9 @@ export function createLocalStorage(opts: LocalOptions): Storage {
       return 'clash';
     }
     if (await inProgress()) {
-      // Git said something was already under way, so what is there now began in the moment after the look above. It is not ours.
-      if (ALREADY.test(r.err)) return 'failed';
+      const started = await git(['log', '-g', '-1', '--no-show-signature', '--grep-reflog=(start): ', '--format=%gs', 'HEAD'], { allowFail: true });
+      // The last rebase to start here is not the one above, so it began in the moment after the look above. It is not ours.
+      if (!started.startsWith(mark)) return 'failed';
       await run(['rebase', '--abort'], { env: identity(CODE) });
       if (await busy()) console.error('[site-admin] The site folder was left in the middle of a Git rebase.');
       return 'clash';
@@ -360,26 +545,75 @@ export function createLocalStorage(opts: LocalOptions): Storage {
     return 'clash';
   }
 
-  /** Send the commits made here. A push that is turned away is tried once more on top of what the remote has. */
-  async function push(): Promise<NotSent | undefined> {
-    if (!opts.remote) return undefined;
-    const branch = opts.branch || (await git(['rev-parse', '--abbrev-ref', 'HEAD'])).trim();
-    // Git's stderr may include credentials from the remote URL, so it is never passed on.
-    const send = async () => (await run(['push', '-q', opts.remote!, `HEAD:${branch}`])).ok;
-    let why: NotSent = 'unreachable';
-    if (!(await send())) {
-      // Found now, while the branch is still as this publish left it.
-      const mine = await newestOwn();
-      const pulled = (await busy()) ? 'failed' : await pull(branch);
-      if (pulled === 'clash') why = 'conflict';
-      if (pulled !== 'ok' || !(await send())) {
-        await markUnsent(pulled === 'failed' ? mine : await newestOwn());
-        return why;
-      }
-    }
-    await markSent();
-    return undefined;
+  /**
+   * True when every commit the remote would get along with this one is in the list of the ones the admin made for a person.
+   * Anything else is a developer's: a "Code update" commit, which holds files that were changed outside the admin, and
+   * also a commit of the admin's that a developer changed afterwards, whatever its note still says.
+   */
+  async function ownOnly(tip: string, commit: string): Promise<boolean> {
+    if (opts.pushCodeUpdates) return true;
+    const r = await run(['rev-list', tip ? `${tip}..${commit}` : commit]);
+    if (!r.ok) return false;
+    const own = new Set(await ownIds());
+    return r.out.toString().split('\n').filter(Boolean).every((id) => own.has(id));
   }
+
+  /** Send one exact commit, never whatever the checkout is on by now. Git's stderr may include credentials from the remote URL, so it is never passed on. */
+  async function send(commit: string, branch: string): Promise<boolean> {
+    return (await run(['push', '-q', opts.remote!, `${commit}:refs/heads/${branch}`])).ok;
+  }
+
+  /**
+   * Send the newest change made here for a person, and give back its id, which is a new one when it had to be put on top of
+   * what the remote has. What is checked and what is sent are the same commit, so work a developer adds meanwhile stays here.
+   * `made` is the commit that was just made, '' when a developer changed it at once, and left out when nothing new was made.
+   */
+  async function push(made?: string): Promise<{ commit: string; notSent?: NotSent }> {
+    let commit = made || (await newestOwn());
+    if (!opts.remote) return { commit };
+    const branch = await branchName();
+    const wait = async (notSent: NotSent) => {
+      await markUnsent(commit);
+      return { commit, notSent };
+    };
+    // An older change that did go out must not stand in for one a developer has taken over.
+    if (made === '') {
+      commit = (await git(['rev-parse', 'HEAD'])).trim();
+      if (!opts.pushCodeUpdates) return wait('developer');
+    }
+    const held = made === undefined ? waiting() : null;
+    if (held && !(await within(held, 'HEAD'))) return { commit: held, notSent: 'developer' };
+    // Twice round is the usual most: put on top of a remote that moved, then sent. The rest is for one that keeps moving.
+    for (let round = 0; round < 4; round++) {
+      const tip = await remoteTip(branch);
+      if (tip === null) break;
+      if (tip && (await within(commit, tip))) {
+        await markSent();
+        await trimOwn(tip);
+        return { commit };
+      }
+      if (!(await ownOnly(tip, commit))) return wait('developer');
+      if (!tip || (await within(tip, commit))) {
+        if (!(await send(commit, branch))) continue;
+        await markSent();
+        await trimOwn(commit);
+        return { commit };
+      }
+      if (await busy()) break;
+      const was = await mark(commit);
+      const brought = await bring(tip);
+      if (brought === 'failed') break;
+      const now = (await within(commit, 'HEAD')) ? commit : (await marked(tip))(was);
+      commit = now || commit;
+      if (brought === 'clash') return wait('conflict');
+      if (!now) return wait('developer');
+    }
+    return wait('unreachable');
+  }
+
+  /** A path as the site folder knows it. A file elsewhere in the repository starts with "../". */
+  const fromRoot = (path: string, pre: string) => (!pre ? path : path.startsWith(pre + '/') ? path.slice(pre.length + 1) : '../' + path);
+  const statusOf = (letter: string) => (letter[0] === 'A' ? 'added' : letter[0] === 'D' ? 'removed' : 'modified') as CommitInfo['files'][number]['status'];
 
   const storage: Storage = {
     kind: 'local',
@@ -444,6 +678,7 @@ export function createLocalStorage(opts: LocalOptions): Storage {
         // Only files whose change was completed. A file whose replacement never got into place is never written to again.
         const before: { path: string; file: string; bytes: Buffer | null; prev: Stats | null }[] = [];
         let made = false;
+        let own = '';
         let tmp = '';
         try {
           for (const c of changes) {
@@ -469,8 +704,11 @@ export function createLocalStorage(opts: LocalOptions): Storage {
             await git(['add', '-A', '--', ...touched]);
             const staged = (await git(['diff', '--cached', '--name-only', '--', ...touched])).trim();
             if (staged) {
-              await git(['commit', '-q', '-m', `${message}\n\n${TRAILER} ${author.email}`, '--', ...touched], { env: identity(author) });
+              const plan = await planned(touched);
+              await record(['-m', `${cleanNote(message)}\n\n${TRAILER} ${cleanName(author.email)}`, '--', ...touched], author);
               made = true;
+              own = await madeAs(plan);
+              await noteOwn(own);
             }
           }
         } catch (e) {
@@ -502,50 +740,50 @@ export function createLocalStorage(opts: LocalOptions): Storage {
           throw lockBusy(e);
         }
         // A commit that stayed behind earlier goes out with this one, also when this one had nothing new in it.
-        const notSent = made || applied.size ? await push() : undefined;
-        const commit = (await git(['rev-parse', 'HEAD'])).trim();
-        return notSent ? { commit, notSent } : { commit };
+        return made || applied.size ? push(made ? own : undefined) : { commit: (await git(['rev-parse', 'HEAD'])).trim() };
       }),
 
     history: ({ path, limit, skip }) =>
       locked(async (): Promise<CommitInfo[]> => {
         await ensureRepo();
-        await snapshot();
         if (!(await hasCommits())) return [];
         const pre = await prefix();
-        const SEP = '\x1e';
-        const FIELD = '\x1f';
+        // Git cannot store a NUL in a note or a name, so nothing anyone typed can pass for the end of a field or of a commit.
         const out = await git([
-          'log',
-          `--max-count=${limit}`,
-          `--skip=${skip || 0}`,
-          '--name-status',
-          '--no-renames',
-          `--format=${SEP}%H${FIELD}%an${FIELD}%ae${FIELD}%aI${FIELD}%B${FIELD}`,
-          '--',
-          path || '.',
+          'log', '-z', '--no-show-signature', `--max-count=${limit}`, `--skip=${skip || 0}`,
+          '--name-status', '--no-renames', '--format=%H%x00%an%x00%ae%x00%aI%x00%B%x00', '--', path || '.',
         ]);
+        const parts = out.split('\0');
         const commits: CommitInfo[] = [];
-        for (const chunk of out.split(SEP)) {
-          if (!chunk.trim()) continue;
-          const [id, an, ae, date, body, rest] = chunk.split(FIELD);
-          const lines = (body || '').split('\n');
-          const viaEditor = lines.some((l) => l.startsWith(TRAILER));
-          const message = lines.filter((l) => !l.startsWith(TRAILER)).join('\n').trim();
+        for (let at = 0; at + 5 < parts.length; ) {
+          const [id, author, email, date, body] = parts.slice(at, at + 5);
+          // Git closes the commit's own part with one more NUL before its files.
+          at += 6;
           const files: CommitInfo['files'] = [];
-          for (const line of (rest || '').split('\n')) {
-            const m = /^([AMD])\t(.+)$/.exec(line.trim());
-            if (!m) continue;
-            let p = m[2];
-            if (pre) {
-              if (!p.startsWith(pre + '/')) continue;
-              p = p.slice(pre.length + 1);
-            }
-            files.push({ path: p, status: m[1] === 'A' ? 'added' : m[1] === 'D' ? 'removed' : 'modified' });
+          for (; at + 1 < parts.length && /^\n?[A-Z]\d*$/.test(parts[at]); at += 2) {
+            files.push({ path: fromRoot(parts[at + 1], pre), status: statusOf(parts[at].trim()) });
           }
-          commits.push({ id, author: an, email: ae, date, message, viaEditor, files });
+          const lines = body.split('\n');
+          commits.push({
+            id, author, email, date, files,
+            message: lines.filter((l) => !l.startsWith(TRAILER)).join('\n').trim(),
+            viaEditor: lines.some((l) => l.startsWith(TRAILER)),
+          });
         }
         return commits;
+      }),
+
+    filesOf: (id) =>
+      locked(async (): Promise<CommitInfo['files']> => {
+        await ensureRepo();
+        if (!/^[0-9a-f]{7,64}$/.test(id)) return [];
+        const full = (await git(['rev-parse', '--verify', '-q', `${id}^{commit}`], { allowFail: true })).trim();
+        if (!(await within(full, 'HEAD'))) return [];
+        const pre = await prefix();
+        const parts = (await git(['diff-tree', '-r', '-z', '--root', '--no-commit-id', '--name-status', '--no-renames', full])).split('\0');
+        const files: CommitInfo['files'] = [];
+        for (let at = 0; at + 1 < parts.length; at += 2) files.push({ path: fromRoot(parts[at + 1], pre), status: statusOf(parts[at]) });
+        return files;
       }),
 
     revert: (id, author) =>
@@ -559,7 +797,7 @@ export function createLocalStorage(opts: LocalOptions): Storage {
         if (!/^[0-9a-f]{7,40}$/.test(id)) throw new Error('not a commit id');
         // Anything still staged is a developer's, from outside the site folder. An undo must not carry it along.
         if (!(await run(['diff', '--cached', '--quiet'], { cwd: await ensureRepo() })).ok) throw new HttpError(409, STAGED);
-        const subject = (await git(['log', '-1', '--format=%s', id])).trim();
+        const subject = (await git(['log', '-1', '--no-show-signature', '--format=%s', id])).trim();
         // Git writes the files it puts back as its own user, so note how each one looked first.
         const top = await ensureRepo();
         const names = (await git(['diff-tree', '--no-commit-id', '--name-only', '-r', '-z', id], { allowFail: true })).split('\0').filter(Boolean);
@@ -596,20 +834,40 @@ export function createLocalStorage(opts: LocalOptions): Storage {
           await git(['revert', '--quit'], { allowFail: true });
           throw new HttpError(409, 'That change is already undone.');
         }
+        const plan = await planned();
         try {
-          await git(['commit', '-q', '-m', `Undo: ${subject}\n\n${TRAILER} ${author.email}`], { env: identity(author) });
+          await record(['-m', `Undo: ${cleanNote(subject)}\n\n${TRAILER} ${cleanName(author.email)}`], author);
         } catch (e) {
           // Git did not take the undo, so the files it had already put back go to how they were and a second try starts clean.
           await putBack();
           for (const b of before) if (await fs.stat(b.file).catch(() => null)) await likeBefore(b.file, b.prev);
           throw lockBusy(e);
         }
+        const own = await madeAs(plan);
+        await noteOwn(own);
         for (const b of before) if (await fs.stat(b.file).catch(() => null)) await likeBefore(b.file, b.prev);
         shaCache.clear();
-        const notSent = await push();
-        const commit = (await git(['rev-parse', 'HEAD'])).trim();
-        return notSent ? { commit, notSent } : { commit };
+        return push(own);
       }),
+
+    refresh: () =>
+      locked(async () => {
+        if (!opts.remote || Date.now() - lastLook < 20_000) return;
+        lastLook = Date.now();
+        if ((await busy()) || (await uncommitted())) return;
+        const tip = await remoteTip(await branchName());
+        if (!tip) return;
+        // A developer pushed the waiting change along with their own, so nothing waits any more.
+        const commit = waiting();
+        if (commit && (await within(commit, tip))) await markSent();
+        await trimOwn(tip);
+        if ((await hasCommits()) && (await within(tip, 'HEAD'))) return;
+        // Looked at again right here: reaching the remote takes time.
+        if ((await busy()) || (await uncommitted())) return;
+        await forward(tip);
+      }),
+
+    snapshot: () => locked(() => snapshot()),
 
     sync: () =>
       locked(async () => {
@@ -619,8 +877,9 @@ export function createLocalStorage(opts: LocalOptions): Storage {
         lastSync = Date.now();
         // A merge or rebase somebody left unfinished is theirs to finish.
         if (await busy()) return;
+        // Without this, files changed here would be set aside and put back around the move below, and could come back clashing.
         await snapshot();
-        const branch = opts.branch || (await git(['rev-parse', '--abbrev-ref', 'HEAD'])).trim();
+        const branch = await branchName();
         // Sending is only ever catching up on a publish or an undo whose own push failed. Without that note nothing is
         // sent from here, and never more than the commit it names, so work a developer has in this folder never goes
         // out because somebody opened the admin.
@@ -629,29 +888,35 @@ export function createLocalStorage(opts: LocalOptions): Storage {
           await markSent();
         };
         let commit = waiting();
-        if (commit !== null && !(await within(commit, 'HEAD'))) {
-          await gone();
-          commit = null;
-        }
-        const who = commit ? await git(['log', '-1', `--format=${WHO}`, commit], { allowFail: true }) : '';
-        const pulled = await pull(branch);
+        const was = commit ? await mark(commit) : '';
+        const tip = await remoteTip(branch);
+        const pulled = tip === null ? 'failed' : await bring(tip);
         if (commit === null) return;
         // While something is unfinished the branch is not in a state to read the waiting commit from. The note stays.
         if (pulled !== 'ok' && (await inProgress())) return;
         if (!(await within(commit, 'HEAD'))) {
           // The pull above put the commits made here on top of the remote's, which gave them new ids.
-          const mine = (await git(['log', `--format=%H%x1f${WHO}%x1e`, 'FETCH_HEAD..HEAD'], { allowFail: true })).split('\x1e').map((c) => c.replace(/^\n/, ''));
-          const moved = mine.find((c) => c.includes('\x1f') && c.slice(c.indexOf('\x1f') + 1).trim() === who.trim())?.split('\x1f')[0];
-          if (!moved) return void (await gone());
-          commit = moved;
+          const now = tip ? (await marked(tip))(was) : '';
+          if (!now) {
+            // A developer has changed it since, so the note stays until everything in this folder is on the remote.
+            if (tip && (await within((await git(['rev-parse', 'HEAD'])).trim(), tip))) await gone();
+            return;
+          }
+          commit = now;
           await markUnsent(commit);
         }
         // Sent only from a checkout that is settled. The note stays, under its new id when the pull changed it.
-        if (pulled === 'clash' || (await busy())) return;
+        if (tip === null || pulled === 'clash' || (await busy())) return;
         // Already there, as after a push that worked and a note that could not be removed.
-        if (pulled === 'ok' && (await within(commit, 'FETCH_HEAD'))) return void (await markSent());
-        if (!(await run(['push', '-q', opts.remote, `${commit}:refs/heads/${branch}`])).ok) return;
+        if (tip && (await within(commit, tip))) {
+          await trimOwn(tip);
+          return void (await markSent());
+        }
+        // A developer's unpushed work under it would go out too, so it waits for them.
+        if (!(await ownOnly(tip, commit))) return;
+        if (!(await send(commit, branch))) return;
         await markSent();
+        await trimOwn(commit);
         return { caughtUp: true, commit };
       }),
 

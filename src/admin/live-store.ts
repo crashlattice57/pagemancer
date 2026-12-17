@@ -7,13 +7,20 @@ import type { SourceEntry } from '../engine/live-types.ts';
 import { ApiError, post } from './api.ts';
 import { Said } from './errors.ts';
 import { rebase } from './publish.ts';
-import { dropDraft, flushDrafts, getState, keptIn, onDiscard, putDraft, setState, type Draft } from './store.ts';
+import { dropDraft, flushDrafts, getState, keptIn, onDiscard, putDraft, setState, type Draft, type LostWords } from './store.ts';
 
 interface Edit {
   end: number;
   newText: string;
   /** What the code said before, as the page shows it. */
   was?: string;
+  /**
+   * Set when the code moved under this change, so its place means nothing any more. A waiting one
+   * is put back on the fresh code; a lost one could not be, and stays until the person discards it.
+   */
+  moved?: 'waiting' | 'lost';
+  /** Set on a waiting change when the person changed the same words again meanwhile: what they typed last stays. */
+  retyped?: boolean;
 }
 
 const edits = new Map<string, Map<number, Edit>>();
@@ -37,6 +44,18 @@ interface Failed {
   attempt: number;
 }
 const failed = new Map<string, Failed>();
+/**
+ * Changes that could not be saved because the code moved under them, by file, each with the place
+ * it had in the old code. They are unsaved work like any other until they are put back on the fresh
+ * code or thrown away: kept in the browser's copy, counted, and never sent as they are.
+ */
+const stale = new Map<string, [number, Edit][]>();
+const isLost = ([, x]: [number, Edit]) => x.moved === 'lost';
+/** Keep this list for a file, or forget the file when nothing is left in it. */
+function keepStale(file: string, list: [number, Edit][]): void {
+  if (list.length) stale.set(file, list);
+  else stale.delete(file);
+}
 /** Goes up when a file's unsaved work is thrown away, so an answer that is still on its way is ignored. */
 const gens = new Map<string, number>();
 const gen = (file: string) => gens.get(file) ?? 0;
@@ -106,9 +125,10 @@ export function nextSave(status: number, attempt: number): SaveStep {
 export function savePending(): boolean {
   try {
     const out: Record<string, [number, Edit][]> = {};
-    for (const file of new Set([...timers.keys(), ...running.keys(), ...failed.keys()])) {
+    for (const file of new Set([...timers.keys(), ...running.keys(), ...failed.keys(), ...stale.keys()])) {
       const m = edits.get(file);
-      out[file] = m ? [...m] : [];
+      // Wording that waits to be put back after a code change is kept the same way. Typed since, a newer edit of the same spot wins.
+      out[file] = [...(stale.get(file) || []), ...(m ? [...m] : [])];
     }
     if (Object.keys(out).length) localStorage.setItem(PENDING, JSON.stringify(out));
     else localStorage.removeItem(PENDING);
@@ -123,11 +143,13 @@ export function savePending(): boolean {
 
 /** Let the rest of the admin see which files hold work that only exists here. */
 function tell(): void {
-  const unsaved = [...new Set([...timers.keys(), ...running.keys(), ...failed.keys()])].filter((f) => edits.get(f)?.size).sort();
-  const waiting = [...failed].filter(([, f]) => f.state === 'waiting').map(([file]) => file).sort();
+  const unsaved = [...new Set([...[...timers.keys(), ...running.keys(), ...failed.keys()].filter((f) => edits.get(f)?.size), ...stale.keys()])].sort();
+  const waiting = [...new Set([...[...failed].filter(([, f]) => f.state === 'waiting').map(([file]) => file), ...staleFiles()])].sort();
   const stuck = Object.fromEntries([...failed].filter(([, f]) => f.state === 'stuck').map(([file, f]) => [file, f.reason] as const).sort(([a], [b]) => a.localeCompare(b)));
   const next = { unsaved, waiting, stuck };
   if (JSON.stringify(next) !== JSON.stringify(getState().live)) setState({ live: next });
+  const lost: LostWords[] = [...stale].flatMap(([file, list]) => list.filter(isLost).map(([start, x]) => ({ id: lostId(file, start, x), file, words: x.newText.trim() })));
+  if (JSON.stringify(lost) !== JSON.stringify(getState().lost)) setState({ lost });
 }
 
 function mark(): void {
@@ -142,26 +164,107 @@ function resumePending(): void {
   try {
     const saved = JSON.parse(localStorage.getItem(PENDING) || '{}') as Record<string, [number, Edit][]>;
     for (const [file, list] of Object.entries(saved)) {
-      edits.set(file, new Map(list));
+      // The place of a change that met a code change is from the old code, so it is not sent: it waits to be put back.
+      keepStale(file, list.filter(([, x]) => x.moved));
+      const rest = list.filter(([, x]) => !x.moved);
+      if (!rest.length) continue;
+      edits.set(file, new Map(rest));
       schedule(file, 0);
     }
+    tell();
   } catch {
     /* nothing to bring back */
   }
 }
 
-/** Changes that could not be saved because the code moved under them. They are tried again on the fresh code. */
-let stale: { file: string; was: string; newText: string }[] = [];
-export function takeStale(): { file: string; was: string; newText: string }[] {
-  const out = stale;
-  stale = [];
-  return out;
+/** Whether a change is waiting to be put back because the code moved under it. */
+export function hasStale(): boolean {
+  return staleFiles().length > 0;
+}
+
+/** The files with a change that waits to be put back. */
+export function staleFiles(): string[] {
+  return [...stale].filter(([, list]) => !list.every(isLost)).map(([file]) => file);
+}
+
+const lostId = (file: string, start: number, x: Edit) => JSON.stringify([file, start, x.was, x.newText]);
+
+/** Throw away words that could not be put back. Only the person does this. */
+export function discardLost(id: string): void {
+  for (const [file, list] of [...stale]) keepStale(file, list.filter((s) => !isLost(s) || lostId(file, ...s) !== id));
+  mark();
+}
+
+/**
+ * Put the changes that wait back where their words are now. `entries` is the code as it was just
+ * read. Each change stays kept and counted until its new place has taken it. One that has no place
+ * of its own, or whose words the person changed again since, becomes a standing notice. With `again`
+ * every one does, because they were refused a moment ago already. Returns how many did.
+ */
+export function putStaleBack(entries: SourceEntry[], again: boolean): number {
+  let lost = 0;
+  for (const file of staleFiles()) {
+    // An edit that was read back from a saved draft without its old words is in that draft still, so it needs no putting back.
+    const list = stale.get(file)!.filter((s) => isLost(s) || s[1].was !== undefined);
+    const taken = new Set<number>();
+    const placesOf = (x: Edit) => entries.filter((e) => e.file === file && e.text === x.was && !taken.has(e.start));
+    // A change that had reached the draft before is read back from it, and is in its place already.
+    const left = list.filter((s) => {
+      const there = isLost(s) ? undefined : placesOf(s[1]).find((e) => edits.get(file)?.get(e.start)?.newText === s[1].newText);
+      if (there) taken.add(there.start);
+      return !there;
+    });
+    const kept: [number, Edit][] = [];
+    for (const s of left) {
+      const [start, x] = s;
+      if (!isLost(s)) {
+        const places = again || x.retyped ? [] : placesOf(x);
+        const alone = left.filter((o) => !isLost(o) && o[1].was === x.was).length === 1;
+        if (places.length === 1 && alone && setEdit(places[0], x.newText)) continue;
+        lost++;
+      }
+      kept.push([start, { ...x, moved: 'lost' }]);
+    }
+    keepStale(file, kept);
+  }
+  mark();
+  return lost;
 }
 
 /** `error` is called once when a file's save starts failing, not on every later try. */
 export function setLiveHandlers(stale: () => void, error: (message: string, file: string, state: 'waiting' | 'stuck') => void): void {
   onStale = stale;
   onError = error;
+}
+
+/**
+ * One putting-back at a time. A call while one is running only notes that there is more to do, and
+ * the running one goes round once more when it is done, a few times at most. Two files that meet a
+ * code change together would otherwise each read the code again and keep dropping the other's reading.
+ */
+export function oneAtATime(pass: () => Promise<void>, limit = 3): () => void {
+  let running = false;
+  let more = false;
+  return () => {
+    if (running) {
+      more = true;
+      return;
+    }
+    running = true;
+    void (async () => {
+      try {
+        for (let round = 0; round < limit; round++) {
+          more = false;
+          await pass();
+          if (!more) break;
+        }
+      } catch {
+        /* the change stays kept, and the next one that meets a code change starts this again */
+      } finally {
+        running = false;
+      }
+    })();
+  };
 }
 
 export function editedText(e: SourceEntry): string | undefined {
@@ -189,6 +292,7 @@ export function setEdit(e: SourceEntry, text: string): boolean {
     if (!m) edits.set(e.file, (m = new Map()));
     m.set(e.start, { end: e.end, newText: text, was: e.text });
   }
+  for (const [, x] of stale.get(e.file) || []) if (x.moved === 'waiting' && x.was === e.text) x.retyped = true;
   schedule(e.file);
   mark();
   return true;
@@ -256,10 +360,17 @@ async function apply(file: string): Promise<void> {
     const attempt = (was?.state === 'waiting' ? was.attempt : 0) + 1;
     const step = nextSave(status, attempt);
     if (step.state === 'stale') {
-      for (const x of edits.get(file)?.values() || []) if (x.was !== undefined) stale.push({ file, was: x.was, newText: x.newText });
+      // The edits leave the list of what is sent, and stay in the browser's copy and in the count
+      // of unsaved work until they have been put back on the fresh code or thrown away. Closing
+      // the tab now loses nothing.
+      const list = [...(edits.get(file) || [])];
+      // Typed again in the same spot while the first change still waited: the newer words take its place.
+      const before = (stale.get(file) || []).filter((s) => isLost(s) || !list.some(([start, x]) => start === s[0] && x.was === s[1].was));
+      keepStale(file, [...before, ...list.map(([start, x]): [number, Edit] => [start, { ...x, moved: 'waiting' }])]);
       edits.delete(file);
       known.delete(file);
       failed.delete(file);
+      mark();
       onStale();
       return;
     }
@@ -303,7 +414,7 @@ export function editsIn(file: string, entries: SourceEntry[]): [number, string][
  * answers, so it cannot put the file back as it was before the part was moved, copied or removed.
  */
 export function settleShape(d: Draft): void {
-  invalidateLive(d.path);
+  invalidateLive(d.path, true);
   known.set(d.path, d.content);
   putDraft(d);
 }
@@ -311,8 +422,13 @@ export function settleShape(d: Draft): void {
 /**
  * Forget everything this browser holds for a file apart from its draft: the timer, a failed save,
  * the edits and their copy in the browser. A request that is still on its way is ignored when it answers.
+ *
+ * `keepMoved` is for a part of the file being moved, copied or removed, or such a step being taken
+ * back. Wording that waits to be put back after a code change is not part of that step and nobody
+ * threw it away, so it stays. Words that could not be put back stay in every case: they are on
+ * screen with a Discard of their own.
  */
-export function invalidateLive(file: string): void {
+export function invalidateLive(file: string, keepMoved = false): void {
   gens.set(file, gen(file) + 1);
   clearTimeout(timers.get(file));
   timers.delete(file);
@@ -321,7 +437,7 @@ export function invalidateLive(file: string): void {
   edits.delete(file);
   known.delete(file);
   opaque.delete(file);
-  stale = stale.filter((x) => x.file !== file);
+  if (!keepMoved) keepStale(file, (stale.get(file) || []).filter(isLost));
   mark();
 }
 
@@ -350,7 +466,7 @@ onDiscard(invalidateLive);
 
 /** Go back to how a file's unpublished version was before its last part change. */
 export function restoreDraft(file: string, d: Draft | undefined): void {
-  invalidateLive(file);
+  invalidateLive(file, true);
   if (d) putDraft(d);
   else dropDraft(file);
 }
@@ -364,8 +480,9 @@ export async function flushEdits(): Promise<{ waiting: string[]; stuck: string[]
   for (const file of new Set([...timers.keys(), ...again])) schedule(file, 0);
   await new Promise((r) => setTimeout(r, 0));
   await Promise.all([...running.values()]);
+  // Wording that waits to be put back is not saved either, so nothing goes out around it.
   return {
-    waiting: [...failed].filter(([, f]) => f.state === 'waiting').map(([file]) => file),
+    waiting: [...new Set([...[...failed].filter(([, f]) => f.state === 'waiting').map(([file]) => file), ...staleFiles()])],
     stuck: [...failed].filter(([, f]) => f.state === 'stuck').map(([file]) => file),
   };
 }
@@ -405,7 +522,7 @@ async function reconcile(d: Draft, was: (start: number) => string | undefined): 
   // work was thrown away meanwhile, when the draft is no longer this one, or when a save started or
   // failed for the file: its edits are newer.
   const outdated = () => gen(file) !== started || getState().drafts[file] !== d || timers.has(file) || running.has(file) || failed.has(file);
-  let r = await post<Diff>('source/diff', { path: file, content: d.content, from: d.shape });
+  let r = await post<Diff>('source/diff', { path: file, content: d.wording ?? d.content, from: d.shape });
   if (outdated()) return false;
   if (r.sha !== null && r.sha !== d.baseSha) {
     const conflicts = rebase(d, r.base, r.sha);
@@ -422,7 +539,7 @@ async function reconcile(d: Draft, was: (start: number) => string | undefined): 
       return false;
     }
     d = cur;
-    r = await post<Diff>('source/diff', { path: file, content: d.content, from: d.shape });
+    r = await post<Diff>('source/diff', { path: file, content: d.wording ?? d.content, from: d.shape });
     if (outdated()) return false;
   }
   if (!r.edits) {

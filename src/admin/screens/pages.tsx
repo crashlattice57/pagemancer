@@ -3,11 +3,12 @@ import { useMemo, useState } from 'preact/hooks';
 import { writeHead } from '../../engine/head.ts';
 import { SourceDoc } from '../../engine/source.ts';
 import { get, post, type Committed, type PageInfo } from '../api.ts';
-import { findIssues, pageName, resolveRef } from '../lib.ts';
+import { findIssues, pageName, resolveRef, seoAllowed, siteBase, unreadableSaid } from '../lib.ts';
 import { PageSettingsModal } from '../page-settings.tsx';
 import { afterCommit, refreshDrafts } from '../publish.ts';
-import { discardDraft, dropDraft, loadSite, putDraft, toast, useStore } from '../store.ts';
-import { Btn, Confirm, Field, Icon, MenuBtn, Modal, Thumb, go } from '../ui.tsx';
+import { discardDraft, dropDraft, loadSite, putDraft, reloadSite, toast, useStore } from '../store.ts';
+import { Btn, Confirm, Field, Icon, MenuBtn, Modal, Thumb, go, openPage } from '../ui.tsx';
+import { words } from '../wording.ts';
 
 function folderOf(path: string): string {
   const i = path.lastIndexOf('/');
@@ -32,7 +33,12 @@ export function slugFor(name: string): string {
 }
 
 function openEditor(path: string): void {
-  go(`/edit/${encodeURIComponent(path)}`);
+  openPage(`/edit/${encodeURIComponent(path)}`);
+}
+
+/** One notice above the list of pages, for the pages that are missing from it because they are not saved as UTF-8. */
+export function Unreadable({ files }: { files?: string[] }) {
+  return files?.length ? <div class="banner" role="status" style="margin-bottom:16px;overflow-wrap:anywhere">{unreadableSaid(files)}</div> : null;
 }
 
 /** Start a new page as a copy of an existing one. Nothing reaches the site until it is published. */
@@ -179,7 +185,7 @@ function MoveDialog({ p, linking, onClose }: { p: PageInfo; linking: PageInfo[];
       const r = await post<Committed>('publish', { message: `Move "${pageName(p)}" to ${url}`, changes, moved: [{ from: p.path, to: path }] });
       const fresh = await loadSite(true);
       if (fresh) await refreshDrafts(fresh.pages);
-      afterCommit(r, 'Address changed. The old address now sends visitors to the new one.');
+      afterCommit(r, words('moved'));
       onClose();
     } catch (e) {
       setError((e as Error).message);
@@ -208,11 +214,11 @@ function MoveDialog({ p, linking, onClose }: { p: PageInfo; linking: PageInfo[];
             <input class="input" value={slug} autoFocus onInput={(e) => setSlug(e.currentTarget.value)} onKeyDown={(e) => e.key === 'Enter' && move()} />
           </Field>
           <div class="col" style="gap:8px">
-            <div class="row" style="align-items:flex-start"><span class="ic ok" style="width:26px;height:26px;border-radius:8px"><Icon name="check" size={14} /></span><span class="small">The old address sends visitors to the new one, so saved links and Google results keep working.</span></div>
+            <div class="row" style="align-items:flex-start"><span class="ic ok" style="width:26px;height:26px;border-radius:8px"><Icon name="check" size={14} /></span><span class="small">{words('oldAddress')}</span></div>
             {linking.length ? (
               <div class="row" style="align-items:flex-start"><span class="ic ok" style="width:26px;height:26px;border-radius:8px"><Icon name="check" size={14} /></span><span class="small">{linking.length} page{linking.length === 1 ? ' links' : 's link'} to it. Those links are updated at the same time.</span></div>
             ) : null}
-            <div class="row" style="align-items:flex-start"><span class="ic warn" style="width:26px;height:26px;border-radius:8px"><Icon name="clock" size={14} /></span><span class="small">This goes live as soon as you press the button. It can be undone from History.</span></div>
+            <div class="row" style="align-items:flex-start"><span class="ic warn" style="width:26px;height:26px;border-radius:8px"><Icon name="clock" size={14} /></span><span class="small">{words('moveNow')}</span></div>
           </div>
         </>
       )}
@@ -245,8 +251,8 @@ function PageCard({ p, issues, onSettings, onCopy, onMove, onDelete, onDiscard }
           <span class="grow" />
           <MenuBtn
             items={[
-              isNew ? null : { label: 'View on the site', icon: 'external', run: () => window.open((boot.liveUrl || '') + p.url, '_blank', 'noopener') },
-              { label: 'Title and Google settings', icon: 'sliders', run: onSettings },
+              isNew ? null : { label: 'View on the site', icon: 'external', run: () => window.open(siteBase(boot) + p.url, '_blank', 'noopener') },
+              seoAllowed(boot) ? { label: 'Title and Google settings', icon: 'sliders', run: onSettings } : null,
               boot.editor.pages || owner ? { label: 'Make a copy', icon: 'copy', run: onCopy } : null,
               owner && !isNew && !/(^|\/)index\.html?$/i.test(p.path) ? { label: 'Change address', icon: 'link', run: onMove } : null,
               draft ? { label: isNew ? 'Throw this page away' : 'Discard unpublished changes', icon: 'undo', danger: true, run: onDiscard } : null,
@@ -327,7 +333,7 @@ export function PagesScreen() {
   if (!site) {
     return (
       <div class="empty">
-        {loading ? <span class="spin" /> : <><h2>The pages could not be loaded</h2><Btn kind="primary" onClick={() => loadSite()}>Try again</Btn></>}
+        {loading ? <span class="spin" /> : <><h2>The pages could not be loaded</h2><Btn kind="primary" onClick={() => reloadSite()}>Try again</Btn></>}
       </div>
     );
   }
@@ -344,6 +350,8 @@ export function PagesScreen() {
           {canAdd ? <Btn kind="primary" icon="plus" onClick={() => setAdding(true)}>New page</Btn> : null}
         </div>
       </div>
+
+      <Unreadable files={site.unreadable} />
 
       {!groups.length ? (
         <div class="card empty">
@@ -379,7 +387,7 @@ export function PagesScreen() {
           title="Throw away these changes?"
           danger
           yes="Throw away"
-          body="This cannot be undone. Your live site stays as it is."
+          body={words('throwAway')}
           onClose={() => setTossing(null)}
           onYes={() => {
             const isNew = drafts[tossing.path]?.baseSha === null;
@@ -399,7 +407,7 @@ export function PagesScreen() {
             const from = linksTo(deleting);
             return (
               <div class="col">
-                <p>The page comes off the live site right away. You can bring it back from History.</p>
+                <p>{words('pageOff')}</p>
                 {from.length ? (
                   <div class="row" style="align-items:flex-start;color:var(--warn)">
                     <Icon name="alert" />

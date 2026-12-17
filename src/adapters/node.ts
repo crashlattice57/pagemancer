@@ -59,6 +59,28 @@ function secretFile(dataDir: string, name: string, make: () => string): string {
   return v;
 }
 
+/**
+ * The code for making the first account, when the host did not set one. Versions before 0.8.2 made a shorter one.
+ * A short one is replaced while nobody has an account. After that a code opens nothing, so the file is left as it is
+ * and the admin gets a new one that is never written down.
+ */
+function setupCode(dataDir: string, accounts: string | null): string {
+  const make = () => randomBytes(8).toString('hex');
+  const code = secretFile(dataDir, 'setup-code', make);
+  if (code.length >= 16) return code;
+  const next = make();
+  if (accounts && existsSync(accounts)) {
+    try {
+      const users: unknown = JSON.parse(readFileSync(accounts, 'utf8'));
+      if (!Array.isArray(users) || users.length) return next;
+    } catch {
+      return next;
+    }
+  }
+  writeFileSync(join(dataDir, 'setup-code'), next, { mode: 0o600 });
+  return next;
+}
+
 /** Build the admin for a site folder from its config file and the environment. */
 export function loadSite(dirIn: string, overrides: Record<string, unknown> = {}, e: NodeJS.ProcessEnv = process.env, modules: SiteModules = {}): Loaded {
   const dir = resolve(dirIn);
@@ -70,7 +92,7 @@ export function loadSite(dirIn: string, overrides: Record<string, unknown> = {},
   );
   const env: Env = {
     secret: e.SITE_ADMIN_SECRET || secretFile(dataDir, 'secret', () => randomBytes(32).toString('hex')),
-    setupCode: e.SITE_ADMIN_SETUP_CODE || secretFile(dataDir, 'setup-code', () => randomBytes(5).toString('hex')),
+    setupCode: e.SITE_ADMIN_SETUP_CODE || setupCode(dataDir, modules.state || config.state.type === 'branch' ? null : join(dataDir, 'users.json')),
     githubToken: e.SITE_ADMIN_GITHUB_TOKEN || e.GITHUB_TOKEN || '',
   };
   const sourceMode = raw.kind === 'source' || !!modules.framework;
@@ -82,7 +104,7 @@ export function loadSite(dirIn: string, overrides: Record<string, unknown> = {},
   }
   storage ??= g.type === 'github'
     ? createGitHubStorage({ repo: g.repo, branch: g.branch, root: sourceMode ? '' : config.root, token: env.githubToken, apiUrl: g.apiUrl })
-    : createLocalStorage({ dir: sourceMode ? dir : siteDir, remote: g.remote, branch: g.branch });
+    : createLocalStorage({ dir: sourceMode ? dir : siteDir, remote: g.remote, branch: g.branch, pushCodeUpdates: config.git.pushCodeUpdates });
   if (!state && config.state.type === 'branch') {
     if (g.type !== 'github') throw new Error('state.type "branch" needs GitHub storage.');
     state = createBranchState({ repo: g.repo, branch: config.state.branch || 'site-admin-state', token: env.githubToken, apiUrl: g.apiUrl });
@@ -95,22 +117,32 @@ export function loadSite(dirIn: string, overrides: Record<string, unknown> = {},
 export { toRequest, sendResponse } from './http.ts';
 import { sendResponse, toRequest } from './http.ts';
 
-const NEVER_SERVE = /(^|\/)(\.|node_modules\/|api\/|site-admin\.config\.json$|vercel\.json$|netlify\.toml$|package(-lock)?\.json$)/;
+const NEVER_SERVE = /(^|\/)(\.|node_modules\/|api\/|site-admin\.config\.json$|vercel\.json$|netlify\.toml$|package(-lock)?\.json$)/iu;
+/** Windows opens the same file under other names: its short name, with dots or spaces added to the end, or with a colon and more behind it. */
+const OTHER_NAME = /:|~\d|[. ](\/|$)/;
+
+/** Whether visitors may have the file at this path, written with forward slashes. Letter case never matters: many disks ignore it. */
+export function mayServe(rel: string, windows = sep === '\\'): boolean {
+  return !rel.includes('\0') && !rel.split('/').includes('..') && !NEVER_SERVE.test(rel) && !(windows && OTHER_NAME.test(rel));
+}
 
 /** Find the file a visitor's address points to, following the usual static hosting rules. */
 export async function resolveStatic(siteDir: string, pathname: string, cleanUrls: boolean): Promise<string | null> {
   let rel: string;
   try {
-    rel = decodeURIComponent(pathname).replace(/^\/+/, '');
+    // Windows takes a backslash for a slash, so it is read as one before anything is checked.
+    rel = decodeURIComponent(pathname).replace(/\\/g, '/').replace(/^\/+/, '');
   } catch {
     return null;
   }
-  if (rel.includes('\0') || rel.split('/').includes('..') || NEVER_SERVE.test(rel)) return null;
+  if (!mayServe(rel)) return null;
   const tries = rel === '' || rel.endsWith('/') ? [`${rel}index.html`] : [rel, ...(cleanUrls ? [`${rel}.html`] : []), `${rel}/index.html`];
   for (const t of tries) {
     const p = resolve(siteDir, t);
     if (p !== siteDir && !p.startsWith(siteDir + sep)) continue;
     try {
+      // A link inside the site must not show visitors a file from somewhere else on this machine.
+      if (!(await fs.realpath(p)).startsWith((await fs.realpath(siteDir)) + sep)) continue;
       if ((await fs.stat(p)).isFile()) return p;
     } catch {
       /* try the next one */

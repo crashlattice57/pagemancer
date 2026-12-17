@@ -1,7 +1,7 @@
 /** One command from a site folder to the open editor. Writes nothing to the site until somebody publishes. */
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
-import http from 'node:http';
+import http, { type Server } from 'node:http';
 import https from 'node:https';
 import { join, resolve, sep } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
@@ -106,7 +106,9 @@ export async function stopSite(child: ChildProcess, grace = GRACE): Promise<void
 /** Start the site and wait until it answers. */
 async function startSite(dir: string, fallback: string, run: { cmd: string; args: string[] }, started: (child: ChildProcess) => void): Promise<{ url: string; child: ChildProcess }> {
   const windows = process.platform === 'win32';
-  const child = spawn(run.cmd, run.args, {
+  // On Windows the package managers are scripts that only a shell can start. Both words come from a fixed list.
+  const [cmd, args] = windows ? [[run.cmd, ...run.args].join(' '), []] : [run.cmd, run.args];
+  const child = spawn(cmd, args, {
     cwd: dir, shell: windows, detached: !windows, stdio: ['ignore', 'pipe', 'pipe'],
     // Astro leaves its server running on its own when a coding agent starts it. Here it has to stop with the editor.
     env: { ...process.env, BROWSER: 'none', FORCE_COLOR: '0', ASTRO_DEV_BACKGROUND: process.env.ASTRO_DEV_BACKGROUND || '0' },
@@ -160,6 +162,18 @@ function openBrowser(url: string): boolean {
   return true;
 }
 
+/** What to say when the address an editor listens on can be reached from other computers. Empty when only this one can. */
+export function networkWarning(address: string): string {
+  if (/^(?:::ffff:)?127\.|^::1$/i.test(address)) return '';
+  return 'Check: anyone on this network can reach the editor, and sign-in is not encrypted. Put HTTPS in front of it for more than a quick test.';
+}
+
+/** The address a server really listens on, whatever name it was given. */
+export function listensOn(server: Server): string {
+  const at = server.address();
+  return at && typeof at === 'object' ? at.address : '';
+}
+
 function git(dir: string, args: string[]): string | null {
   try {
     return execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
@@ -184,6 +198,8 @@ export async function runStart(args: string[], flags: Flags): Promise<void> {
   if (!saved && (site.framework === 'other' || (kind === 'source' && !site.sourceDirs.length))) throw new Error(noSiteMessage(dir));
   // Here the files in this folder are edited, also when the live site saves to GitHub.
   const overrides: Record<string, unknown> = saved ? { storage: { type: 'local' }, state: { type: 'file' } } : settingsFor(site, 'local', '');
+  // The live site's address and webhook in the settings are left alone while the editor runs here.
+  overrides.local = true;
 
   console.log(`\nPagemancer\n\n  Site      ${site.label}${saved ? `, with the settings in ${CONFIG_FILE}` : ''}`);
   // The pages that are edited: the folder the settings name when there are settings, the one found otherwise.
@@ -249,6 +265,8 @@ export async function runStart(args: string[], flags: Flags): Promise<void> {
     const link = first ? `${address}#/setup/${encodeURIComponent(loaded.env.setupCode)}?${who}` : address;
     const opened = flags['no-open'] !== true && openBrowser(link);
     console.log(`  Editor    ${address}\n`);
+    const open = networkWarning(listensOn(started.server));
+    if (open) console.log(`${open}\n`);
     if (first) console.log(`${opened ? 'Your browser is opening. If it does not, open' : 'Open'} this link to choose your password:\n\n  ${link}\n`);
     else console.log(`${opened ? 'Your browser is opening.' : 'Open the address above.'} Sign in with the account you made before.\n`);
     console.log(`${git(dir, ['rev-parse', '--show-toplevel']) ? '' : 'This folder has no Git history yet, so Pagemancer starts one.\n'}Nothing on your site changes until you press Publish, and nothing leaves this computer.\nTo put the editor on your live site, run: ${self()} setup\nPress Ctrl+C to stop.`);

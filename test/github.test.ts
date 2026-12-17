@@ -137,6 +137,14 @@ function fakeGitHub(extra: { timeout?: number } = {}) {
         const end = size * Number(query.get('page'));
         return json(log.slice(end - size, end));
       }
+      if (path.startsWith('/compare/')) {
+        const [from, branch] = id.split('...');
+        if (!commits.has(from)) return json({ message: 'Not Found' }, 404);
+        let sha: string | undefined = refs.get(branch);
+        const head = sha;
+        while (sha && sha !== from) sha = commits.get(sha)!.parents[0];
+        return json({ status: !sha ? 'diverged' : sha === head ? 'identical' : 'ahead' });
+      }
       if (path.startsWith('/commits/')) {
         const commit = commits.get(id);
         if (!commit) return json({ message: 'Unknown commit' }, 404);
@@ -144,7 +152,7 @@ function fakeGitHub(extra: { timeout?: number } = {}) {
       }
     } else {
       stats.writes++;
-      const sha = randomUUID();
+      const sha = randomUUID().replace(/-/g, '');
       if (path === '/git/blobs') {
         assert.ok(['utf-8', 'base64'].includes(body.encoding));
         blobs.set(sha, Buffer.from(body.content, body.encoding));
@@ -192,7 +200,7 @@ function fakeGitHub(extra: { timeout?: number } = {}) {
   function move(branch: string, path: string, content: string) {
     const parent = refs.get(branch);
     const tree = new Map(snapshot(parent));
-    const id = randomUUID();
+    const id = randomUUID().replace(/-/g, '');
     blobs.set(id, Buffer.from(content));
     tree.set(path, id);
     trees.set(id, tree);
@@ -523,4 +531,40 @@ test('damaged requests on a branch say so while sign-in still works', async () =
   assert.equal(list.status, 503);
   assert.deepEqual(list.body, { error: "The saved requests on this site can't be read right now. Ask your developer to check the editor's data." });
   assert.equal((await call('GET', 'boot', undefined, session)).body.needsSetup, false);
+});
+
+// ---------------------------------------------------------------- 0.8.2
+
+test('the files of one commit come from GitHub by its exact id, and only for a commit the branch holds', async () => {
+  const fake = fakeGitHub();
+  const { commit } = await fake.site.commit(input);
+  assert.deepEqual(await fake.site.filesOf!(commit!), [{ path, status: 'modified' }, { path: 'img/a.bin', status: 'added' }]);
+  fake.move('main', 'server/code.js', 'let a = 1;');
+  assert.deepEqual(await fake.site.filesOf!(fake.refs.get('main')!), [{ path: '../server/code.js', status: 'added' }]);
+  fake.move('side', 'web/index.html', 'On another branch');
+  assert.deepEqual(await fake.site.filesOf!(fake.refs.get('side')!), []);
+  assert.deepEqual(await fake.site.filesOf!('f'.repeat(40)), []);
+  fake.answer(p => (p === '/commits/' + commit ? Response.json({ sha: commit, commit: fake.commits.get(commit!), parents: [{ sha: 'initial' }], files: [{ filename: 'web/new.html', previous_filename: 'code.js', status: 'renamed' }] }) : undefined));
+  assert.deepEqual(await fake.site.filesOf!(commit!), [{ path: '../code.js', status: 'removed' }, { path: 'new.html', status: 'added' }]);
+});
+
+test('control characters in a note or a name are not stored on GitHub', async () => {
+  const fake = fakeGitHub();
+  const { commit } = await fake.site.commit({ ...input, message: 'One\x1e\x1f\n\ttwo\r', author: { name: 'Pat\x1f\n', email: author.email } });
+  assert.equal(fake.commits.get(commit!)!.message, 'One\n\ttwo\n\nSite-Admin: ' + author.email);
+  assert.equal(fake.commits.get(commit!)!.author.name, 'Pat');
+});
+
+test('sign-ins are refused on a public repository even when their branch is already there, and a private answer is asked for once', async () => {
+  const fake = fakeGitHub();
+  fake.move('state', 'users.json', '[]');
+  let asked = 0;
+  let open = true;
+  fake.answer(p => (p === '' ? (asked++, Response.json({ private: !open })) : undefined));
+  await assert.rejects(fake.state.update('requests', () => []), { status: 409, message: /is public on GitHub/ });
+  assert.equal(fake.stats.writes, 0);
+  open = false;
+  await fake.state.update('requests', () => []);
+  await fake.state.update('requests', () => []);
+  assert.equal(asked, 2, 'once while public, once while private');
 });

@@ -12,7 +12,7 @@ import { SourceDoc, ID_ATTR, isTextBlock } from '../engine/source.ts';
 import { ASSETS, VERSION } from '../server/assets.gen.ts';
 import { detect } from './detect.ts';
 import { DEFAULT_ADMIN_PATH, settingsFor } from './setup.ts';
-import { answers, runStart } from './start.ts';
+import { answers, listensOn, networkWarning, runStart } from './start.ts';
 import { runWizard } from './wizard.ts';
 import { verifyDeployment } from './verify.ts';
 import { checkOptions, listenProblem, nodeTooOld, noSiteMessage, portFrom, proxyFrom, readSettings, readSettingsFile, siteFolder } from './site.ts';
@@ -271,7 +271,11 @@ async function main(): Promise<void> {
       console.error(known === e ? 'The hub could not start. Check the address and port.' : known.message);
       process.exitCode = 1;
     });
-    server.listen(port, host, () => console.log(`The hub is running at http://${host}:${port}`));
+    server.listen(port, host, () => {
+      console.log(`The hub is running at http://${host}:${port}`);
+      const open = networkWarning(listensOn(server));
+      if (open) console.log(open);
+    });
     return;
   }
 
@@ -290,11 +294,13 @@ async function main(): Promise<void> {
     const overrides: Record<string, unknown> = defaults(dir);
     if (typeof flags['live-url'] === 'string') overrides.liveUrl = flags['live-url'];
     if (typeof flags.root === 'string') overrides.root = flags.root;
-    const { loaded } = await startServer({ dir, port, host, serveSite: !!flags['serve-site'], proxy: proxy || undefined, overrides }).catch((e) => {
+    const { server, loaded } = await startServer({ dir, port, host, serveSite: !!flags['serve-site'], proxy: proxy || undefined, overrides }).catch((e) => {
       throw listenProblem(e, port, host);
     });
     const users = await loaded.app.auth.users();
     console.log(`Site admin for "${loaded.config.siteName}" is running: http://${host === '0.0.0.0' ? 'localhost' : host}:${port}${loaded.config.basePath}`);
+    const open = networkWarning(listensOn(server));
+    if (open) console.log(open);
     if (!users.length) console.log(`No account yet. Open the address above and use this setup code: ${loaded.env.setupCode}`);
     // A server may start the admin before the site, so this is said and not enforced.
     if (proxy && !(await answers(proxy))) console.error(`Nothing answers at ${proxy} yet. Pages will show once the site is running there.`);

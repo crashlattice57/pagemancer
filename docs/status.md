@@ -1,0 +1,60 @@
+# What works today
+
+What Pagemancer has been run on, how each part was tested, and what it can't do yet.
+
+## Frameworks
+
+| The site is built with | What you can edit |
+| --- | --- |
+| Plain HTML | Text, links, pictures, page names and descriptions. Sections can be moved, copied and removed. Pages can be added, deleted, hidden from Google or given a new address |
+| Next.js | Text, links, pictures and page names, in components, data files, JSON, Markdown and MDX. Cards, list items and sections can be copied, moved and removed. Pages can be added from a copy and deleted |
+| Astro | The same as Next.js, including front matter and content files |
+| SvelteKit | The same as Next.js |
+| Vite with React | The same as Next.js |
+| Vite with Vue | The same as Next.js, including text passed to a child component and lists written in the page |
+
+Each of these has been edited and published on a [sample site](https://github.com/crashlattice57/pagemancer/blob/main/fixtures/README.md). Nuxt, Remix, Gatsby and Eleventy use the same way of finding text. Automated tests cover them, and a full site has not been tried yet.
+
+## Where it runs
+
+| Hosting | How it was tested |
+| --- | --- |
+| Your own server or Docker | Run on a real deployment |
+| Next.js, with one route | Run on a real deployment |
+| A site with its own Node server | Run on a real deployment |
+| Vercel, static site | Run against a local stand-in |
+| Netlify | Run on this machine with the host's own local tool |
+| Cloudflare Pages | Run on this machine with the host's own local tool |
+| Static hosting, with the hub on a server | Run against a local stand-in |
+| Deno and Bun | Not run |
+
+"This machine" is the Linux computer Pagemancer is developed on. A local stand-in is a server on that computer that behaves the way the host does. The Netlify and Cloudflare runs used storage made for the test and went as far as the first sign-in and the list of pages.
+
+The [install guide](install.md) has the steps for each host.
+
+## Your computer
+
+<!-- systems -->
+- Linux: supported. It runs on every change.
+- macOS: not verified yet.
+- Windows: not verified yet. Use WSL.
+
+You also need Git and Node.js 20 or newer.
+
+## Known limits
+
+- Sentences the code puts together from several values can't be changed by clicking. Neither can content that comes from a database or another service. The editor says so when you click one and offers **Ask for a change**.
+- Real deployments on Vercel, Netlify and Cloudflare have not been run yet.
+
+- With a Git `remote`, a publish is pushed only when everything it would send is the editor's own. If the site folder holds a developer's changes or commits that are not on the remote, the publish is saved and waits, and the owner is told it is waiting for a developer. It goes out once the developer has pushed. The setting `"git": { "pushCodeUpdates": true }` pushes such work along with each publish instead. See [settings](settings.md).
+
+Three rare cases can happen when a developer works with Git in the same folder at the same moment as the editor:
+
+- If the developer starts a rebase while a publish is under way, the answer after publishing can name the developer's commit instead of the editor's.
+- If someone presses Undo in the same instant as the developer stages a revert, the undo can include the developer's revert.
+- If a publish was waiting to be sent and its commit has already reached the remote another way, the editor stops waiting without calling the deploy hook. Start the deployment yourself if the site doesn't update.
+
+## Getting help
+
+- For a problem or an idea, [open an issue on GitHub](https://github.com/crashlattice57/pagemancer/issues/new/choose). Include what `pagemancer version` prints and the message you saw.
+- For a security problem, [report it privately](https://github.com/crashlattice57/pagemancer/security/advisories/new). Please don't open a public issue.

@@ -8,6 +8,34 @@ export type Impact = {
   generated: boolean;
 };
 
+/** What is known about the site's pages at the moment a change is judged. */
+export type PagesKnown = {
+  /** More pages are still being looked for, so the list can grow. */
+  finding: boolean;
+  /** How many pages the list holds. */
+  count: number;
+};
+
+/**
+ * Whether a change needs the warning that it reaches other pages, and the box that confirms it
+ * before a publish. Every place that shows the warning or asks for the box decides it here.
+ *
+ * A change to shared content, a template or a layout always does. A change nobody could place
+ * ("other pages may use this too") does not when the site has exactly one page and the search for
+ * more has finished: there is no other page it could reach. While pages are still being looked
+ * for, it does.
+ */
+export function needsSharedNotice(scope: Impact, pages: PagesKnown): boolean {
+  if (scope.kind === 'page') return false;
+  if (scope.kind === 'unknown' && !pages.finding && pages.count === 1) return false;
+  return true;
+}
+
+/** The scope as the person is told it: a change that needs no warning is one that stays on its page. */
+export function shownScope(scope: Impact, pages: PagesKnown): Impact {
+  return scope.kind === 'page' || needsSharedNotice(scope, pages) ? scope : { ...scope, kind: 'page' };
+}
+
 export function pagePath(url: string) {
   return url.split(/[?#]/)[0].replace(/\/+$/, '') || '/';
 }

@@ -1,19 +1,22 @@
 /** Review everything that is waiting, leave single changes out, publish, and watch it go live. */
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { ImpactMap } from '../../engine/impact.ts';
-import { scopeFor } from '../../engine/impact-scope.ts';
+import { needsSharedNotice, scopeFor, shownScope, type PagesKnown } from '../../engine/impact-scope.ts';
 import { get } from '../api.ts';
 import { componentValues, type EditableComponent } from '../../engine/components.ts';
 import { ScopeNotice } from '../shared-content.tsx';
 import type { Conflict } from '../../engine/merge.ts';
 import { applySome, changedWords, changesBetween, plainText } from '../../engine/merge.ts';
-import { NOT_SAVED, afterCommit, describe, incompleteSaid, leftOut, publish, rebase, saveForPublish, waitUntilLive, type PendingConflict } from '../publish.ts';
+import { afterCommit, notSavedSaid, describe, incompleteSaid, leftOut, publish, rebase, saveForPublish, UNCHECKED, waitUntilLive, type PendingConflict } from '../publish.ts';
 import { stuckTrouble } from '../live-store.ts';
-import { discardDraft, getState, unstageFile, useStore, type Draft } from '../store.ts';
+import { LostNotice } from '../lost-words.tsx';
+import { discardDraft, getState, onlyLists, pickAgain, unstageFile, useStore, type Draft } from '../store.ts';
 import { discardPage, discardUnsavedIn, inNewPage, stuckInReview } from '../new-page.ts';
-import { Btn, Confirm, Field, Modal, Trouble, bytes, go } from '../ui.tsx';
-import { codeWords, fileLabel } from '../lib.ts';
+import { Btn, Confirm, Field, Modal, Trouble, bytes, openPage } from '../ui.tsx';
+import { codeWords, fileLabel, siteBase } from '../lib.ts';
 import { pageUrlFor } from './editor.tsx';
+import { pageFromHash } from '../editor/live-editor.ts';
+import { words } from '../wording.ts';
 
 interface Row {
   before: string;
@@ -75,6 +78,7 @@ export function PublishDialog({ onClose }: { onClose: () => void }) {
   const drafts = useStore((s) => s.drafts);
   const staged = useStore((s) => s.staged);
   const site = useStore((s) => s.site);
+  const findingPages = useStore((s) => s.findingPages);
   const boot = useStore((s) => s.boot)!;
   const unsaved = useStore((s) => s.live);
   const [tossing, setTossing] = useState<{ paths: string[]; page: boolean; unsavedOnly?: boolean } | null>(null);
@@ -87,7 +91,7 @@ export function PublishDialog({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState('');
   const [need, setNeed] = useState<PendingConflict[] | null>(null);
   const [choices, setChoices] = useState<Record<string, ('mine' | 'theirs')[]>>({});
-  const [done, setDone] = useState<{ path: string | null; live: 'waiting' | 'yes' | 'slow' | 'building'; merged: string[]; held?: boolean; incomplete?: string[] } | null>(null);
+  const [done, setDone] = useState<{ path: string | null; live: 'waiting' | 'yes' | 'slow' | 'unchecked' | 'building' | 'local'; merged: string[]; held?: boolean; incomplete?: string[] } | null>(null);
   const [waited, setWaited] = useState(0);
   const [notice, setNotice] = useState('');
   const [impact, setImpact] = useState<ImpactMap | null>(null);
@@ -109,8 +113,8 @@ export function PublishDialog({ onClose }: { onClose: () => void }) {
     () =>
       Object.values(drafts)
         .sort((a, b) => a.path.localeCompare(b.path))
-        .filter((d) => !d.listsPages)
-        .map((d) => ({ d, rows: d.steps?.length && !d.page ? partRows(d) : boot.mode === 'source' && isCode(d.path) ? codeRows(d.baseContent, d.content, site?.layouts?.find(l => l.file === d.path)) : rowsFor(d.baseContent, d.content), page: pages.find((p) => p.path === d.path) })),
+        .filter((d) => !onlyLists(d))
+        .map((d) => ({ d, rows: d.steps?.length && !d.page ? partRows(d) : boot.mode === 'source' && isCode(d.path) ? codeRows(d.baseContent, d.wording ?? d.content, site?.layouts?.find(l => l.file === d.path)) : rowsFor(d.baseContent, d.content), page: pages.find((p) => p.path === d.path) })),
     [drafts, site],
   );
   /** Pages that carry exactly the same edits (a footer changed everywhere) are shown once. */
@@ -130,25 +134,33 @@ export function PublishDialog({ onClose }: { onClose: () => void }) {
     return [...single, ...shared];
   }, [list]);
   const files = Object.entries(staged);
+  /** Pictures that go out with this publish. One that has to be picked again stays behind. */
+  const sending = files.filter(([, f]) => !pickAgain(f)).length;
   /** Files held back because the site refused a change or a new page is missing a part, each with the file that holds it back. */
   const out = useMemo(() => leftOut(drafts, Object.keys(unsaved.stuck)), [drafts, unsaved]);
   /** Wording that has not been saved and has no row of its own above: a first change, or the list a new page is added to. */
   const extras = [...new Set([...Object.keys(unsaved.stuck), ...unsaved.waiting])].filter((f) => !list.some((x) => x.d.path === f)).sort();
   const total = list.length + files.length + extras.length;
+  /** Words that could not be put back after a code change. They are shown here too, and do not hold up the rest. */
+  const lost = useStore((s) => s.lost.length);
   const checking = checkSource && !impact;
   const review = useMemo(() => {
     const scopes = new Map<string, ReturnType<typeof scopeFor>>();
     const replacing = new Set<string>();
+    // The list of pages this review was opened with. The publish is judged against the same one.
+    // A page that was made here and is not published yet is a page too.
+    const known: PagesKnown = { finding: findingPages, count: (site?.routes?.length ?? 0) + list.filter((x) => x.d.page).length };
     if (boot.mode === 'source') {
       for (const { d } of list) if (d.baseSha !== null) scopes.set(d.path, scopeFor(d.path, impact || undefined, site?.routes || []));
-      for (const path of Object.keys(staged)) {
-        if (!site || site.media.some(m => m.path === path)) replacing.add(path);
+      for (const [path, f] of Object.entries(staged)) {
+        // A picture that has to be picked again is not published, so there is nothing to confirm for it.
+        if (!pickAgain(f) && (!site || site.media.some(m => m.path === path))) replacing.add(path);
       }
     }
-    return { scopes, replacing };
-  }, [boot.mode, list, staged, site, impact]);
+    return { scopes, replacing, known };
+  }, [boot.mode, list, staged, site, impact, findingPages]);
   const [consent, setConsent] = useState<{ review: typeof review; off: typeof off } | null>(null);
-  const needsConsent = !!review.replacing.size || [...review.scopes].some(([path, scope]) => scope.kind !== 'page' && !allOff(path));
+  const needsConsent = !!review.replacing.size || [...review.scopes].some(([path, scope]) => needsSharedNotice(scope, review.known) && !allOff(path));
   const confirmed = consent?.review === review && consent.off === off;
   const nameOf = (path: string) => {
     const p = pages.find((x) => x.path === path);
@@ -177,7 +189,7 @@ export function PublishDialog({ onClose }: { onClose: () => void }) {
     setRemoved('');
     /** Files whose change reaches more than one page: what the tick below the list covers. */
     const shared = (ds: Record<string, Draft>, o: Record<string, boolean>) =>
-      boot.mode !== 'source' ? [] : Object.values(ds).filter((d) => !d.listsPages && d.baseSha !== null && !allOffIn(d, o) && scopeFor(d.path, impact || undefined, site?.routes || []).kind !== 'page').map((d) => d.path);
+      boot.mode !== 'source' ? [] : Object.values(ds).filter((d) => !onlyLists(d) && d.baseSha !== null && !allOffIn(d, o) && needsSharedNotice(scopeFor(d.path, impact || undefined, site?.routes || []), review.known)).map((d) => d.path);
     // The list is checked first, then wording typed a moment ago is saved. That save changes the
     // list by itself, which is no reason to stop: what goes out is worked out from the list as it is now.
     const step = await saveForPublish({ drafts, staged, site }, off, shared);
@@ -187,16 +199,16 @@ export function PublishDialog({ onClose }: { onClose: () => void }) {
         // The save added a change that reaches other pages. The tick did not cover it.
         setConsent(null);
         setNudge(true);
-      } else setError(step.why === 'unsaved' ? NOT_SAVED : 'This list changed while it was open. Look it over once more, then publish.');
+      } else setError(step.why === 'unsaved' ? notSavedSaid(getState().live.waiting) : 'This list changed while it was open. Look it over once more, then publish.');
       return;
     }
     const sent = step.off;
     if (sent !== off) setOff(sent);
     const latest = getState().drafts;
-    const going = Object.values(latest).filter((d) => !d.listsPages && !allOffIn(d, sent)).map((d) => d.path).sort((a, b) => a.localeCompare(b));
+    const going = Object.values(latest).filter((d) => !onlyLists(d) && !allOffIn(d, sent)).map((d) => d.path).sort((a, b) => a.localeCompare(b));
     const anyOff = (path: string) => Object.keys(sent).some((k) => sent[k] && k.startsWith(path + '#'));
     // Publish only the changes left switched on. The rest stay here as unpublished changes.
-    const r = await publish(note.trim() || describe(going, pages, files.length), undefined, (d, attempt) => {
+    const r = await publish(note.trim() || describe(going, pages, sending), undefined, (d, attempt) => {
       if (attempt > 0 && boot.mode === 'source') return 'stale';
       if (!anyOff(d.path)) return d.content;
       if (attempt > 0) return 'stale';
@@ -223,10 +235,12 @@ export function PublishDialog({ onClose }: { onClose: () => void }) {
     const first = (r.published || []).find((p) => pages.some((x) => x.path === p) || /\.html?$/.test(p)) || null;
     // A site built from code rebuilds itself after a change, and there is no single file to watch for.
     const rebuilds = !r.live && boot.mode === 'source' && (r.published || []).some((p) => latest[p]);
+    // On a developer's own computer nothing is live and nothing rebuilds: the change is a commit in the folder.
+    if (boot.local) return setDone({ path: first, live: 'local', merged: r.merged || [], held, incomplete });
     setDone({ path: first, live: first ? 'waiting' : rebuilds ? 'building' : 'yes', merged: r.merged || [], held, incomplete });
     if (first) {
       const live = await waitUntilLive(first, setWaited);
-      setDone({ path: first, live: live ? 'yes' : 'slow', merged: r.merged || [], held, incomplete });
+      setDone({ path: first, live, merged: r.merged || [], held, incomplete });
     }
   }
 
@@ -250,9 +264,9 @@ export function PublishDialog({ onClose }: { onClose: () => void }) {
   }
 
   if (done) {
-    const open = /^#\/live\//.test(location.hash) ? decodeURIComponent(location.hash.slice(7)) : '/';
+    const open = /^#\/live\//.test(location.hash) ? pageFromHash(location.hash) : '/';
     const address = done.path ? pageUrlFor(done.path, boot.cleanUrls) : open;
-    const href = (boot.liveUrl || '') + address;
+    const href = siteBase(boot) + address;
     return (
       <Modal
         title={done.live === 'yes' ? 'Published and live' : 'Published'}
@@ -264,7 +278,12 @@ export function PublishDialog({ onClose }: { onClose: () => void }) {
           </>
         }
       >
-        {done.live === 'waiting' ? (
+        {done.live === 'local' ? (
+          <div>
+            <b>Saved as a Git commit in this folder. Push or deploy it the way you usually do to put it on your live site.</b>
+            <div class="muted small">To let people edit the live site themselves, run <code>npx https://pagemancer.com/get setup</code></div>
+          </div>
+        ) : done.live === 'waiting' ? (
           <div class="row">
             <span class="spin" />
             <div>
@@ -282,6 +301,8 @@ export function PublishDialog({ onClose }: { onClose: () => void }) {
             <b>Your changes are saved.</b>
             <div class="muted small">Visitors will see the changes when the site finishes rebuilding. You can keep editing.</div>
           </div>
+        ) : done.live === 'unchecked' ? (
+          <b>{UNCHECKED}</b>
         ) : (
           <div>
             <b>Your changes are saved.</b>
@@ -351,17 +372,18 @@ export function PublishDialog({ onClose }: { onClose: () => void }) {
             {/* Nothing can be changed or left while the publish is on its way: what comes back is matched to what was sent. */}
             <Btn disabled={busy} onClick={onClose}>Keep editing</Btn>
             {/* Never grey without a reason: pressing it before the box is ticked points at the box. */}
-            <Btn kind="go" disabled={checking} busy={busy} onClick={run}>Publish to the live site</Btn>
+            <Btn kind="go" disabled={checking} busy={busy} onClick={run}>{words('publish')}</Btn>
           </>
         ) : (
           <Btn kind="primary" onClick={onClose}>Close</Btn>
         )
       }
     >
-      {!total ? (
+      <LostNotice />
+      {!total ? lost ? null : (
         <div class="empty">
           <h2>Nothing is waiting</h2>
-          <p>The live site matches everything you have changed.</p>
+          <p>{words('nothingWaiting')}</p>
         </div>
       ) : (
         <>
@@ -391,7 +413,7 @@ export function PublishDialog({ onClose }: { onClose: () => void }) {
                     {many ? <div class="small muted">{paths.slice(0, 3).map(nameOf).map((n) => clip(n, 34)).join(', ')}{paths.length > 3 ? ` and ${paths.length - 3} more` : ''}</div> : null}
                   </div>
                   <div class="row" style="gap:6px">
-                    {many || boot.mode === 'source' ? null : <Btn size="sm" kind="quiet" disabled={busy} onClick={() => { onClose(); go(`/edit/${encodeURIComponent(d.path)}`); }}>Open</Btn>}
+                    {many || boot.mode === 'source' ? null : <Btn size="sm" kind="quiet" disabled={busy} onClick={() => { onClose(); openPage(`/edit/${encodeURIComponent(d.path)}`); }}>Open</Btn>}
                     <Btn size="sm" kind="quiet" class="danger" disabled={busy} onClick={() => setTossing({ paths, page: !!d.page })}>Discard</Btn>
                   </div>
                 </div>
@@ -401,14 +423,15 @@ export function PublishDialog({ onClose }: { onClose: () => void }) {
                     {unsaved.stuck[d.path] ? <Trouble error={stuckTrouble(d.path)} disabled={busy} /> : null}
                   </>
                 ) : unsaved.waiting.includes(d.path) ? <p class="small muted" style="margin:0" role="status">Not saved yet. Trying again.</p> : null}
-                {!checking && review.scopes.has(d.path) && !allOff(d.path) ? <ScopeNotice scope={review.scopes.get(d.path)!} /> : null}
+                {!checking && review.scopes.has(d.path) && !allOff(d.path) ? <ScopeNotice scope={shownScope(review.scopes.get(d.path)!, review.known)} /> : null}
                 {d.baseSha === null ? (
                   <div class="change"><span class="body"><span class="now">This page will be added to the site{d.page ? ` at ${d.page.to}` : ''}.</span></span></div>
                 ) : (
                   <>
                     {words.slice(0, 40).map(({ r, i }) => (
-                      <label key={i} class={`change ${isOff(i) ? 'off' : ''}`} style={d.steps?.length ? '' : 'cursor:pointer'}>
-                        {d.steps?.length ? null : <input type="checkbox" checked={!isOff(i)} disabled={busy} onChange={(e) => toggle(i, e.currentTarget.checked)} style="margin-top:3px;width:17px;height:17px;accent-color:var(--accent)" />}
+                      <label key={i} class={`change ${isOff(i) ? 'off' : ''}`} style={d.steps?.length || d.listsPages ? '' : 'cursor:pointer'}>
+                        {/* Wording in a file a new page was added to goes out with that page. */}
+                        {d.steps?.length || d.listsPages ? null : <input type="checkbox" checked={!isOff(i)} disabled={busy} onChange={(e) => toggle(i, e.currentTarget.checked)} style="margin-top:3px;width:17px;height:17px;accent-color:var(--accent)" />}
                         <span class="body">
                           {r.before ? <span class="was">{r.before}</span> : null}
                           {r.after ? <span class="now">{r.after}</span> : <span class="muted">Removed</span>}
@@ -429,7 +452,9 @@ export function PublishDialog({ onClose }: { onClose: () => void }) {
                 <div key={path} class="change" style="align-items:center">
                   {/\.(png|jpe?g|webp|gif|avif|svg)$/i.test(path) ? <img src={f.url} alt="" style="width:44px;height:44px;object-fit:cover;border-radius:6px" /> : null}
                   <span class="body"><b class="clip">{path.split('/').pop()}</b><span class="muted small">{bytes(f.size)}</span>
-                    {review.replacing.has(path) ? <span class="banner">This replaces the file on every page that uses it.</span> : null}
+                    {pickAgain(f)
+                      ? <span class="banner">Pick this picture again. It was chosen before an update, so we can't tell whether the one on the site has changed since.</span>
+                      : review.replacing.has(path) ? <span class="banner">This replaces the file on every page that uses it.</span> : null}
                   </span>
                   <Btn size="sm" kind="quiet" class="danger" disabled={busy} onClick={() => unstageFile(path)}>Discard this upload</Btn>
                 </div>
@@ -459,7 +484,7 @@ export function PublishDialog({ onClose }: { onClose: () => void }) {
             </div>
           ) : null}
           <Field label="Note for the history (optional)">
-            <input class="input" value={note} placeholder={describe(list.map((x) => x.d.path), pages, files.length)} onInput={(e) => setNote(e.currentTarget.value)} />
+            <input class="input" value={note} placeholder={describe(list.map((x) => x.d.path), pages, sending)} onInput={(e) => setNote(e.currentTarget.value)} />
           </Field>
           {!checking && needsConsent ? (
             <>
@@ -482,7 +507,7 @@ export function PublishDialog({ onClose }: { onClose: () => void }) {
       )}
     </Modal>
     {tossing ? (
-      <Confirm title="Throw away these changes?" danger yes="Throw away" body="This cannot be undone. Your live site stays as it is."
+      <Confirm title="Throw away these changes?" danger yes="Throw away" body={words('throwAway')}
         onClose={() => setTossing(null)}
         onYes={async () => {
           if (tossing.page) await discardPage(tossing.paths[0]);

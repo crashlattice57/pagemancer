@@ -1,7 +1,8 @@
 /** Small shared pieces of the admin interface. */
 import { cloneElement, isValidElement, toChildArray, type ButtonHTMLAttributes, type ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { BASE, get } from './api.ts';
+import { BASE, get, syncOnPress } from './api.ts';
+import { siteBase } from './lib.ts';
 import { PRODUCT, markSvg } from './brand.ts';
 import { Said, say, type ErrorAction } from './errors.ts';
 import { ICONS } from './icons.gen.ts';
@@ -288,17 +289,30 @@ function findSiteIcon(): Promise<string> {
   iconLookup ||= fetch(location.origin + '/', { credentials: 'omit' })
     .then((r) => (r.ok ? r.text() : ''))
     .then((html) => {
-      const found: { rel: string; href: string }[] = [];
-      for (const tag of html.match(/<link\b[^>]*>/gi) || []) {
-        const rel = /\brel\s*=\s*["']?([^"'>]+)/i.exec(tag)?.[1].toLowerCase() || '';
-        const href = /\bhref\s*=\s*["']?([^"'\s>]+)/i.exec(tag)?.[1] || '';
-        if (href && /\bicon\b/.test(rel)) found.push({ rel, href });
-      }
-      const best = found.find((f) => f.rel.includes('apple-touch-icon')) || found[0];
-      return new URL(best ? best.href : '/favicon.ico', location.origin + '/').href;
+      return declaredIcon(html, location.origin + '/');
     })
-    .catch(() => location.origin + '/favicon.ico');
+    .catch(() => '');
   return iconLookup;
+}
+
+/**
+ * The icon a page declares in its head, as a full address. Empty when it declares none: an address
+ * nobody declared (such as "/favicon.ico") is never asked for, and the tile shows the site's first letter.
+ */
+export function declaredIcon(html: string, base: string): string {
+  const found: { rel: string; href: string }[] = [];
+  for (const tag of html.match(/<link\b[^>]*>/gi) || []) {
+    const rel = /\brel\s*=\s*["']?([^"'>]+)/i.exec(tag)?.[1].toLowerCase() || '';
+    const href = /\bhref\s*=\s*["']?([^"'\s>]+)/i.exec(tag)?.[1] || '';
+    if (href && /\bicon\b/.test(rel)) found.push({ rel, href });
+  }
+  const best = found.find((f) => f.rel.includes('apple-touch-icon')) || found[0];
+  if (!best) return '';
+  try {
+    return new URL(best.href, base).href;
+  } catch {
+    return '';
+  }
 }
 
 /** A square tile with the site's icon, or its first letter when it has none. */
@@ -315,7 +329,7 @@ export function SiteIcon({ name, logo }: { name: string; logo?: string }) {
   useEffect(() => {
     if (logo || src) return;
     let gone = false;
-    findSiteIcon().then((u) => !gone && setSrc(u));
+    findSiteIcon().then((u) => !gone && u && setSrc(u));
     return () => {
       gone = true;
     };
@@ -391,7 +405,7 @@ export function Thumb({ path, url, tall, version, fromSite }: { path: string; ur
   /** A page that only draws itself once its scripts run is shown running, since its saved copy is blank. */
   const [running, setRunning] = useState(false);
   const draft = useStore((s) => (fromSite ? undefined : s.drafts[path]?.content));
-  const origin = useStore((s) => s.boot?.liveUrl || location.origin);
+  const origin = useStore((s) => (s.boot ? siteBase(s.boot) : '') || location.origin);
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -568,6 +582,21 @@ export function initials(nameOrEmail: string): string {
 
 export function go(hash: string): void {
   location.hash = hash;
+}
+
+/**
+ * Open a page for editing because the person chose it. What a developer changed in the site's
+ * files is brought in first: the editor shows at once that it is opening the page, and reads the
+ * page after that. Only for a press: see syncOnPress.
+ */
+export function openPage(hash: string): void {
+  void syncOnPress();
+  go(hash);
+}
+
+/** A press on a link to History. The list is read after what a developer changed has been brought in. */
+export function pressedHistory(): void {
+  void syncOnPress();
 }
 
 export async function copyText(text: string): Promise<boolean> {

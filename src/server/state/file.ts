@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import type { StateStore } from '../types.ts';
-import { checkState, StateError } from './errors.ts';
+import { checkState, StateBackupError, StateError } from './errors.ts';
 
 /** Keeps each key as a JSON file in a private folder on this machine. */
 export function createFileState(dirPath: string): StateStore {
@@ -60,7 +60,7 @@ export function createFileState(dirPath: string): StateStore {
             await fs.rename(part, bak);
           } catch (e) {
             await fs.rm(part, { force: true }).catch(() => undefined);
-            throw e;
+            throw new StateBackupError(key, (e as Error).message);
           }
         }
         const tmp = `${p}.tmp-${process.pid}`;

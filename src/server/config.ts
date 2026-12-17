@@ -46,6 +46,7 @@ export function normalizeConfig(raw: Partial<SiteConfig> & Record<string, unknow
     },
     blockInEditor: arr(raw.blockInEditor, DEFAULT_BLOCKED),
     webhook: String(raw.webhook || ''),
+    git: { pushCodeUpdates: (raw.git as Partial<SiteConfig['git']> | undefined)?.pushCodeUpdates === true },
     collections: Array.isArray(raw.collections)
       ? (raw.collections as any[]).map((c) => ({ name: String(c.name || c.dir), dir: cleanDir(String(c.dir || '')), template: String(c.template || '') }))
       : [],
@@ -83,14 +84,15 @@ export function nearest(word: string, known: readonly string[]): string | undefi
 }
 
 type Check = 'string' | 'boolean' | 'strings' | 'boolean or string' | readonly string[];
-const TOP: Record<string, Check | 'storage' | 'state' | 'editor' | 'brand' | 'collections'> = {
+const TOP: Record<string, Check | 'storage' | 'state' | 'editor' | 'brand' | 'git' | 'collections'> = {
   siteName: 'string', root: 'string', kind: ['source', 'html'], sourceDirs: 'strings', pages: 'strings', exclude: 'strings',
   collections: 'collections', mediaDir: 'string', mediaExtraDirs: 'strings', cleanUrls: 'boolean', liveUrl: 'string',
   sitemap: 'boolean or string', basePath: 'string', storage: 'storage', state: 'state', editor: 'editor', brand: 'brand',
-  blockInEditor: 'strings', webhook: 'string', allowedOrigins: 'strings',
+  blockInEditor: 'strings', webhook: 'string', allowedOrigins: 'strings', git: 'git',
 };
 const HUB: Record<string, Check> = { origins: 'strings', tokenEnv: 'string', setupCodeEnv: 'string' };
 const EDITOR: Record<string, Check> = { structure: 'boolean', pages: 'boolean', seo: 'boolean', media: 'boolean' };
+const GIT: Record<string, Check> = { pushCodeUpdates: 'boolean' };
 const BRAND: Record<string, Check> = { name: 'string', url: 'string', logo: 'string', accent: 'string', supportEmail: 'string' };
 
 function plain(v: unknown): v is Record<string, unknown> {
@@ -135,6 +137,7 @@ export function validateConfig(raw: unknown, file = 'site-admin.config.json', o:
     const check = top[key];
     if (check === 'editor') group(key, v, EDITOR);
     else if (check === 'brand') group(key, v, BRAND);
+    else if (check === 'git') group(key, v, GIT);
     else if (check === 'storage') {
       // A group with no type has always meant this checkout, so it still does.
       if (!plain(v) || (v.type !== undefined && v.type !== 'local' && v.type !== 'github')) return fail('"storage.type" must be "local" or "github".');

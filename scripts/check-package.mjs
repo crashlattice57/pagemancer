@@ -3,7 +3,36 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, posix, resolve } from 'node:path';
+
+/** The addresses GitHub gives the headings of a Markdown file. */
+function headings(markdown) {
+  const seen = new Map();
+  return new Set([...markdown.matchAll(/^#{1,6} +(.+?) *#*$/gm)].map(([, text]) => {
+    const slug = text.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').toLowerCase().replace(/[^\p{L}\p{N}_\- ]/gu, '').trim().replaceAll(' ', '-');
+    const n = seen.get(slug) ?? 0;
+    seen.set(slug, n + 1);
+    return n ? `${slug}-${n}` : slug;
+  }));
+}
+
+/** Every relative link in these Markdown files that has no file, or no heading, to land on. */
+function brokenLinks(pages, files, read) {
+  // Sample code can hold text that looks like a link or a heading.
+  const text = file => read(file).replace(/\r\n/g, '\n').replace(/^ *(```|~~~)[^]*?^ *\1 *$/gm, '');
+  const broken = [];
+  for (const page of pages) {
+    const prose = text(page).replace(/`[^`\n]*`/g, '');
+    for (const m of prose.matchAll(/\]\(\s*<?([^)\s>]+)|^ *\[[^\]]+\]: *<?([^\s>]+)|\b(?:href|src)="([^"]+)"/gm)) {
+      const link = m[1] ?? m[2] ?? m[3];
+      if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(link)) continue;
+      const [path, anchor] = link.split('#');
+      const target = path ? posix.join(posix.dirname(page), decodeURIComponent(path)) : page;
+      if (!files.has(target) || (anchor && !headings(text(target)).has(anchor))) broken.push(`${page}: ${link}`);
+    }
+  }
+  return broken;
+}
 
 const scratch = mkdtempSync(join(tmpdir(), 'pagemancer-archive-'));
 const root = process.cwd();
@@ -12,7 +41,7 @@ try {
   const [pkg] = JSON.parse(npm(['pack', '--offline', '--ignore-scripts', '--json', '--pack-destination', scratch]));
   const files = new Set(pkg.files.map(f => f.path));
   for (const path of ['LICENSE', 'README.md', 'CONTRIBUTING.md', 'dist/THIRD_PARTY_NOTICES.txt',
-    'docs/modules.md', 'docs/setup.md', 'docs/shared-content.md', 'docs/discovery.md']) {
+    'docs/modules.md', 'docs/setup.md', 'docs/shared-content.md', 'docs/discovery.md', 'docs/status.md']) {
     assert(files.has(path), 'Missing from the archive: ' + path);
   }
   for (const file of files) {
@@ -22,6 +51,8 @@ try {
   writeFileSync(join(scratch, 'package.json'), '{"name":"pagemancer-package-check","private":true,"type":"module"}');
   npm(['install', '--offline', '--ignore-scripts', '--no-fund', '--no-audit', './' + pkg.filename], scratch);
   const installed = join(scratch, 'node_modules/pagemancer');
+  const broken = brokenLinks([...files].filter(f => f.endsWith('.md')), files, f => readFileSync(join(installed, f), 'utf8'));
+  assert.deepEqual(broken, [], 'Links that lead nowhere in the archive');
   const manifest = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8'));
   const imports = [];
   for (const [name, entry] of Object.entries(manifest.exports)) {
@@ -35,8 +66,10 @@ try {
   execFileSync(process.execPath, [resolve('node_modules/typescript/bin/tsc'), '--noEmit', '--strict',
     '--module', 'nodenext', '--target', 'es2022', '--types', 'node', '--typeRoots', resolve('node_modules/@types'),
     'consumer.mts'], { cwd: scratch, stdio: 'inherit' });
-  const cli = join(scratch, 'node_modules/.bin/pagemancer');
-  const inspect = (folder, command, ...flags) => JSON.parse(execFileSync(cli, [command, folder, '--json', ...flags],
+  // The installed command is a script for cmd on Windows, which can't be started as a program. Node runs the same file there.
+  const [cli, ...entry] = process.platform === 'win32'
+    ? [process.execPath, join(installed, manifest.bin.pagemancer)] : [join(scratch, 'node_modules/.bin/pagemancer')];
+  const inspect = (folder, command, ...flags) => JSON.parse(execFileSync(cli, [...entry, command, folder, '--json', ...flags],
     { cwd: scratch, encoding: 'utf8' }));
   for (const [site, framework] of Object.entries({ 'static-html': 'html', 'next-app': 'next', astro: 'astro',
     'vite-react': 'vite', 'vite-vue': 'vite', sveltekit: 'sveltekit' })) {

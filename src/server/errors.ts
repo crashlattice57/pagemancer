@@ -1,4 +1,4 @@
-import { StateError } from './state/errors.ts';
+import { StateBackupError, StateError } from './state/errors.ts';
 
 /** Only errors with a message safe for the editor may cross the API boundary. */
 export class HttpError extends Error {
@@ -42,6 +42,10 @@ export function ownerError(e: unknown): OwnerError | null {
       return { status: 503, message: "The saved requests on this site can't be read right now. Ask your developer to check the editor's data." };
     }
     return { status: 503, message: "Some of the editor's saved data can't be read right now. Ask your developer to check it." };
+  }
+  if (e instanceof StateBackupError) {
+    const what = /^(?:users|login-fails|sessions|invites)(?:\/|$)/.test(e.key) ? 'saved sign-ins' : /^requests(?:\/|$)/.test(e.key) ? 'saved requests' : 'saved data';
+    return { status: 503, message: `The editor couldn't keep a safety copy of its ${what}, so nothing was changed. Ask your developer to check that the editor's data folder has free space and can be written to, then try again.` };
   }
   if (e instanceof GitHubError) {
     const s = e.status;

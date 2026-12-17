@@ -66,6 +66,8 @@ export interface LiveHost {
   entryFor?(file: string, ord: number): number | undefined;
   /** The address to load for a page that does not exist on the site yet. */
   frameFor?(url: string): string;
+  /** What has to finish before a page is loaded, or null. It never fails. */
+  before?(): Promise<void> | null;
 }
 
 const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'TEXTAREA', 'IFRAME', 'CODE', 'PRE', 'SVG', 'svg']);
@@ -84,6 +86,29 @@ export function inlineImageSource(entries: SourceEntry[], alt: string): number |
   const sources = entries.flatMap((e, i) =>
     e.file === description.file && e.imageStart === description.imageStart && e.attr === 'src' ? [i] : []);
   return sources.length === 1 && /^\/(?!\/)/.test(entries[sources[0]].text) ? sources[0] : null;
+}
+
+/**
+ * An address on this site, as the editing frame may open it: it starts with exactly one "/".
+ * Anything else ("javascript:", "data:", "//other.site", "/\\other.site") is not an address here.
+ * Tabs and line breaks are refused too, because a browser drops them and "/<tab>/other.site" becomes another site.
+ */
+export function isSitePath(url: unknown): url is string {
+  return typeof url === 'string' && /^\/(?![\\/])/.test(url) && !/[\u0000-\u001f]/.test(url);
+}
+
+/** The address to open for whatever was asked for: itself when it is on this site, the home page when it is not. */
+export function sitePath(url: unknown): string {
+  return isSitePath(url) ? url : '/';
+}
+
+/** The page a "#/live/..." link asks for. A link that does not name an address on this site opens the home page. */
+export function pageFromHash(hash: string): string {
+  try {
+    return sitePath(decodeURIComponent(hash.replace(/^#?\/live\//, '')));
+  } catch {
+    return '/';
+  }
 }
 
 export class LiveEditor {
@@ -105,6 +130,8 @@ export class LiveEditor {
   private settle = 0;
   private attached: Document | null = null;
   private opening = 0;
+  /** Goes up with every page that is asked for, so one that had to wait never replaces a later one. */
+  private turn = 0;
   private pins: Pins = new Map();
   private made: { clones: Element[]; hidden: Element[] } = { clones: [], hidden: [] };
   /** How many of the waiting steps are on the page now. */
@@ -132,7 +159,7 @@ export class LiveEditor {
       } catch {
         return;
       }
-      if (!/^\/(?![\\/])/.test(path) || path === this.lastUrl) return;
+      if (!isSitePath(path) || path === this.lastUrl) return;
       this.pick(null);
       this.open(path);
     };
@@ -143,8 +170,19 @@ export class LiveEditor {
   }
 
   open(url: string): void {
+    const turn = ++this.turn;
+    const wait = this.host.before?.();
+    if (!wait) return this.load(url);
+    void wait.then(() => {
+      if (turn === this.turn) this.load(url);
+    });
+  }
+
+  private load(url: string): void {
     const previous = this.doc;
-    this.frame.src = this.host.frameFor?.(url) ?? url;
+    // The address can come straight from a link someone was sent, so it is checked here, where every way in ends.
+    const to = sitePath(url);
+    this.frame.src = sitePath(this.host.frameFor?.(to) ?? to);
     // Start on DOM readiness instead of waiting for analytics and all images.
     clearInterval(this.opening);
     const until = Date.now() + 15000;
@@ -156,6 +194,7 @@ export class LiveEditor {
   }
 
   destroy(): void {
+    this.turn++;
     clearInterval(this.timer);
     clearInterval(this.opening);
     clearTimeout(this.scanTimer);
@@ -177,11 +216,13 @@ export class LiveEditor {
     if (!w) return;
     let href = '';
     try {
+      // An empty frame is at "about:blank", whose path reads "blank". That is not a page of the site.
+      if (w.location.protocol === 'about:') return;
       href = w.location.pathname + w.location.search;
     } catch {
       return;
     }
-    if (href && href !== this.lastUrl && !href.startsWith('about:')) {
+    if (href && href !== this.lastUrl) {
       const first = !this.lastUrl;
       this.lastUrl = href;
       if (!first) this.forget();
@@ -731,7 +772,13 @@ export class LiveEditor {
   /** Follow a link while staying in edit mode. */
   go(url: string): void {
     const w = this.frame.contentWindow;
-    if (w) w.location.href = url;
+    let same = false;
+    try {
+      same = new URL(url, location.href).origin === location.origin;
+    } catch {
+      /* not an address */
+    }
+    if (w && same) w.location.href = url;
   }
 
   reload(): void {

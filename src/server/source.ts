@@ -2,6 +2,7 @@
 import { buildIndex, indexFile, isIndexable } from '../engine/live-index.ts';
 import { buildImpact, type ImpactMap } from '../engine/impact.ts';
 import { safeRelative } from './config.ts';
+import { isServerFile } from './guard.ts';
 import type { SourceEntry, SourceFile } from '../engine/live-types.ts';
 import { writeEntries } from '../engine/live-write.ts';
 import { blockSite } from '../engine/block-site.ts';
@@ -17,7 +18,7 @@ export function createSourceReader(storage: Storage, dirs?: string[]): SourceRea
   const inDirs = (p: string) => {
     // The static admin can live next to the site's own source files.
     if (!safeRelative(p) || /^(?:(?:public|static|(?:src\/)?app)\/)?(?:site-admin|pagemancer|pagemancer-vendor)\//.test(p)) return false;
-    if (/^(?:(?:src\/)?(?:app|pages)\/api\/|site-admin\.config\.json$)/.test(p)) return false;
+    if (/^(?:(?:src\/)?(?:app|pages)\/api\/|site-admin\.config\.json$)/.test(p) || isServerFile(p)) return false;
     return !dirs || !dirs.length || dirs.some((d) => p === d || p.startsWith(d.replace(/\/+$/, '') + '/'));
   };
 

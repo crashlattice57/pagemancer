@@ -5,10 +5,12 @@ import { ApiError, get, rawUrl } from '../api.ts';
 import { say } from '../errors.ts';
 import { HtmlEditor, type Selected } from '../editor/html-editor.ts';
 import { readHead, writeHead, type HeadFields } from '../../engine/head.ts';
+import { seoAllowed } from '../lib.ts';
 import { MediaPicker } from '../media-lib.tsx';
 import { PageSettingsForm, loadDraft } from '../page-settings.tsx';
 import { changeCount, flushDrafts, getState, putDraft, toast, useStore, type Draft } from '../store.ts';
 import { Btn, Field, Icon, Modal, NotKept, go } from '../ui.tsx';
+import { words } from '../wording.ts';
 
 type Device = 'desktop' | 'tablet' | 'phone';
 const WIDTHS: Record<Device, string> = { desktop: '100%', tablet: '820px', phone: '390px' };
@@ -302,12 +304,14 @@ export function EditorScreen({ path, onPublish }: { path: string; onPublish: () 
         <Btn icon="redo" label="Redo" disabled={!ed.current.editor?.canRedo} onClick={() => { editor().redo(); setTick((n) => n + 1); }} />
         <span class="sep hide-sm" />
         <Btn icon="list" label="Sections of this page" class={`hide-sm ${panel === 'outline' ? 'on' : ''}`} onClick={() => setPanel(panel === 'outline' ? '' : 'outline')} />
-        <Btn icon="sliders" label="Page settings" class={panel === 'settings' ? 'on' : ''} onClick={() => setPanel(panel === 'settings' ? '' : 'settings')}>
-          <span class="hide-sm">Page settings</span>
-        </Btn>
+        {seoAllowed(boot) ? (
+          <Btn icon="sliders" label="Page settings" class={panel === 'settings' ? 'on' : ''} onClick={() => setPanel(panel === 'settings' ? '' : 'settings')}>
+            <span class="hide-sm">Page settings</span>
+          </Btn>
+        ) : null}
         <span class={`status hide-sm ${hasDraft || sel?.editing ? '' : 'saved'}`}>
           <span class="dot" />
-          {hasDraft ? 'Unpublished changes' : sel?.editing ? 'Editing' : 'Matches the live page'}
+          {hasDraft ? 'Unpublished changes' : sel?.editing ? 'Editing' : words('pageMatches')}
         </span>
         <Btn kind="go" disabled={pending === 0 && !sel?.editing} onClick={() => { ed.current.editor?.commitText(); if (changeCount()) onPublish(); else toast('Nothing has changed yet, so there is nothing to publish.', 'info'); }}>
           Publish{pending ? ` (${pending})` : ''}

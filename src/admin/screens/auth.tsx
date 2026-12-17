@@ -1,7 +1,9 @@
 /** Sign in, first-time setup, and the page an invite or reset link opens. */
 import { useEffect, useState } from 'preact/hooks';
 import { get, keepToken, post, type Boot } from '../api.ts';
+import { siteBase } from '../lib.ts';
 import { BrowserFrame, Btn, Field, Icon, SiteIcon, ProductBadge, Thumb } from '../ui.tsx';
+import { words } from '../wording.ts';
 
 /** The link printed when Pagemancer starts carries the setup code. Take it out of the address bar at once. */
 const fromLink = (() => {
@@ -18,7 +20,7 @@ const fromLink = (() => {
 
 export function AuthScreen({ boot, hash, onDone, keptWork }: { boot: Boot; hash: string; onDone: () => void; keptWork?: boolean }) {
   const linkToken = hash.startsWith('/welcome/') ? hash.slice(9) : '';
-  const address = (boot.liveUrl || location.origin).replace(/^https?:\/\//, '').replace(/\/$/, '');
+  const address = (siteBase(boot) || location.origin).replace(/^https?:\/\//, '').replace(/\/$/, '');
   const heading = linkToken ? 'Welcome' : boot.needsSetup ? 'Set up your site admin' : 'Sign in';
   const sub = linkToken ? `Choose a password to open the admin for ${boot.siteName}.` : boot.needsSetup ? `The first account owns ${boot.siteName}.` : `Change the words and pictures on ${boot.siteName}.`;
   return (
@@ -58,7 +60,7 @@ export function AuthScreen({ boot, hash, onDone, keptWork }: { boot: Boot; hash:
           <h2>Your website, in your hands</h2>
           <ul>
             <li><Icon name="check" size={17} />Click any word or picture on a page to change it.</li>
-            <li><Icon name="check" size={17} />Nothing goes live until you press Publish.</li>
+            <li><Icon name="check" size={17} />{words('untilPublish')}</li>
             <li><Icon name="check" size={17} />Every change is kept, so any of them can be undone.</li>
           </ul>
         </div>

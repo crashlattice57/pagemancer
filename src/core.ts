@@ -22,6 +22,8 @@ export function createAdmin(
   if (!credentials.secret?.trim() || !credentials.setupCode?.trim()) throw new Error('Set a session secret and a setup code.');
   // Whoever guesses the secret can sign in as anyone.
   if (credentials.secret.trim().length < 16) throw new Error('SITE_ADMIN_SECRET is too short. Use at least 32 random characters.');
+  // The setup code makes the owner account. The ones made here are longer than this, so a short one was chosen by a person.
+  if (credentials.setupCode.trim().length < 12) throw new Error('The setup code is too short. Set SITE_ADMIN_SETUP_CODE to at least 12 characters that are hard to guess.');
   if (modules.routes?.length && !modules.framework && settings.kind !== 'source') {
     throw new Error('Route providers need a site built from source. Set kind to "source".');
   }
@@ -38,6 +40,8 @@ export function createAdmin(
     source: framework?.(modules.storage, dirs),
     routes: modules.routes,
     components: modules.components,
+    // Set by the start command only. The settings file is not allowed to say it.
+    local: settings.local === true,
     allowedOrigins: Array.isArray(settings.allowedOrigins) ? settings.allowedOrigins as string[] : [],
   });
 }

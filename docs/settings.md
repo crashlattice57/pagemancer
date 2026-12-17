@@ -23,6 +23,7 @@ Settings live in `site-admin.config.json` at the top of the project. On a static
 | `brand` | Your name, link, logo, accent colour and support email, shown in the admin | None |
 | `blockInEditor` | Script addresses that are switched off inside the editor, so editing is not counted as visits | Common analytics tools |
 | `webhook` | An address to call after every publish, for hosts that need a nudge to rebuild. A publish that is saved but has not reached the Git remote yet calls it once it has been sent | None |
+| `git` | For a site folder with a Git `remote`: `{ "pushCodeUpdates": true }` pushes a developer's own unpushed work in that folder along with the next publish. Left out, such a publish is saved and waits until the developer has pushed | Waits for the developer |
 | `allowedOrigins` | Other addresses the admin may be opened from | Only the site's own |
 
 ## How the file is checked
@@ -34,7 +35,7 @@ site-admin.config.json: "basPath" is not a setting. Did you mean "basePath"? See
 site-admin.config.json: "storage.type" must be "local" or "github". See docs/settings.md.
 ```
 
-- A setting that is not in the table above is refused, also inside `storage`, `state`, `editor` and `brand`. Before 0.8.1 it was ignored without a word, so a misspelled `basePath` left the editor on the old address. If an older settings file holds a stray entry, remove it or rename it as below.
+- A setting that is not in the table above is refused, also inside `storage`, `state`, `editor`, `brand` and `git`. Before 0.8.1 it was ignored without a word, so a misspelled `basePath` left the editor on the old address. If an older settings file holds a stray entry, remove it or rename it as below.
 - A name that starts with `_` or `$` is always allowed. Use `"_note"` for a comment and `"$schema"` for an editor hint.
 - Each value has to be of the right kind: text in quotes, `true` or `false`, or a list of text values. `kind` is `"source"` or `"html"`.
 - `storage.type` is `"local"` or `"github"`, and `state.type` is `"file"` or `"branch"`. Storage and sign-in stores of your own are [passed in code](modules.md#swap-a-single-part), never named in this file.

@@ -5,6 +5,7 @@
 import { parse, parseFragment } from 'parse5';
 import { indexFile } from '../engine/live-index.ts';
 import type { SourceEntry } from '../engine/live-types.ts';
+import { INLINE_ATOMIC, INLINE_TEXT, isTextBlock, SourceDoc, type SNode } from '../engine/source.ts';
 
 const squeeze = (s: string) => s.replace(/[\u0000-\u0020\u007f-\u00a0\u200b-\u200f\u2028\u2029\ufeff]/g, '');
 
@@ -67,9 +68,80 @@ export function addsRisk(before: string, after: string): boolean {
   return false;
 }
 
+const same = (doc: SourceDoc, a: SNode, other: SourceDoc, b: SNode, name: string) => (doc.attr(a, name) ?? '') === (other.attr(b, name) ?? '');
+
+/**
+ * True when the parts of a page are not the ones it had, in the same order: something was moved, copied, added or
+ * removed. Changing words inside a piece of text, and swapping a picture for another, leave the parts as they were.
+ */
+export function movesSections(before: string, after: string): boolean {
+  const [was, now] = [new SourceDoc(before), new SourceDoc(after)];
+  const parts = (list: SNode[]) => list.filter((n) => n.kind === 'el' && !n.inHead && n.tag !== 'head');
+  const inline = (list: SNode[]): boolean => list.every((n) => n.kind !== 'el' || INLINE_ATOMIC.has(n.tag) || (INLINE_TEXT.has(n.tag) && inline(n.children)));
+  const differ = (from: SNode[], to: SNode[]): boolean => {
+    const [a, b] = [parts(from), parts(to)];
+    if (a.length !== b.length) return true;
+    if (a.some((n, i) => n.tag !== b[i].tag || !same(was, n, now, b[i], 'id') || !same(was, n, now, b[i], 'class'))) return true;
+    // Two parts that look alike and changed places. Words typed over one another are not a move.
+    const [old, fresh] = [a.map((n) => was.slice(n)), b.map((n) => now.slice(n))];
+    const swapped = a.some((n, i) => old[i] !== fresh[i] && parts(n.children).length > 0 && !isTextBlock(was, n)
+      && old.some((x, j) => j !== i && x === fresh[i] && fresh[j] !== x));
+    if (swapped) return true;
+    // Parts with only words in them moved when each holds exactly what another one held, all the way round. Cells of a table are typed into.
+    const [held, holds] = [old, fresh].map((list) => list.map((s) => s.replace(/\s+/g, '')));
+    const typed = a.map((n, i) => !['td', 'th'].includes(n.tag) && held[i] !== holds[i]);
+    const where = new Map<string, number[]>();
+    held.forEach((s, i) => typed[i] && where.set(s, [...(where.get(s) ?? []), i]));
+    // 1 while a part is being followed, 2 once it is known to lead nowhere. Coming back to a 1 is a full round.
+    const seen = new Uint8Array(a.length);
+    const round = (i: number): boolean => {
+      if (seen[i]) return seen[i] === 1;
+      seen[i] = 1;
+      for (const j of where.get(holds[i]) ?? []) if (round(j)) return true;
+      seen[i] = 2;
+      return false;
+    };
+    if (typed.some((t, i) => t && round(i))) return true;
+    return a.some((n, i) => {
+      // What is inside a piece of text is typing, as long as it is still text.
+      if (isTextBlock(was, n)) return !inline(b[i].children);
+      // The other sizes of a picture may be dropped when the picture is replaced. The picture itself stays, and nothing joins it.
+      if (n.tag === 'picture') {
+        const size = (c: SNode) => c.kind === 'el' && c.tag === 'source';
+        const [sizes, rest] = [(list: SNode[]) => list.filter(size), (list: SNode[]) => list.filter((c) => !size(c))];
+        return sizes(b[i].children).length > sizes(n.children).length || differ(rest(n.children), rest(b[i].children));
+      }
+      return differ(n.children, b[i].children);
+    });
+  };
+  return differ(was.root, now.root);
+}
+
+/** Everything a page says to Google and to the sites it is shared on, to compare two versions of it. */
+export function pageSettings(html: string): string {
+  const doc = new SourceDoc(html);
+  const out: string[] = [];
+  const walk = (list: SNode[]) => {
+    for (const n of list) {
+      if (n.kind !== 'el') continue;
+      const facts = n.tag === 'script' && (doc.attr(n, 'type') || '').trim().toLowerCase() === 'application/ld+json';
+      if (n.tag === 'head') out.push(doc.inner(n));
+      else if (n.inHead || facts || (!n.foreign && ['title', 'meta', 'link', 'base'].includes(n.tag))) out.push(doc.slice(n));
+      else walk(n.children);
+    }
+  };
+  walk(doc.root);
+  return out.join('\n');
+}
+
+/** Files a host or a framework runs on the server by where they are or how they are named. They hold no wording. */
+export function isServerFile(path: string): boolean {
+  return /^(?:api|functions|netlify\/(?:edge-)?functions|supabase\/functions)\//i.test(path) || /(?:^|\/)(?:[^/]*\.server|\+server)\.[^/]+$/i.test(path);
+}
+
 /** Files that set up the site instead of holding its wording. */
 export function isSetupFile(path: string): boolean {
-  return /(?:^|\/)(?:[^/]+\.config\.[^/]+|[^/]*rc\.(?:json|ya?ml|[cm]?js)|(?:docker-)?compose[^/]*\.ya?ml|middleware\.[^/]+|instrumentation[^/]*|(?:vercel|netlify|firebase|wrangler|turbo|nx|lerna|composer|deno|app|manifest|railway|fly|render|now|staticwebapp\.config)\.(?:json|ya?ml)|\.[^/]+)$/i.test(path) ||
+  return isServerFile(path) || /(?:^|\/)(?:[^/]+\.config\.[^/]+|[^/]*rc\.(?:json|ya?ml|[cm]?js)|(?:docker-)?compose[^/]*\.ya?ml|middleware\.[^/]+|instrumentation[^/]*|(?:vercel|netlify|firebase|wrangler|turbo|nx|lerna|composer|deno|app|manifest|railway|fly|render|now|staticwebapp\.config)\.(?:json|ya?ml)|\.[^/]+)$/i.test(path) ||
     /(?:^|\/)(?:app|pages)\/(?:.*\/)?api\//i.test(path) || /(?:^|\/)route\.[cm]?[jt]s$/i.test(path);
 }
 

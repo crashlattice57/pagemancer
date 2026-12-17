@@ -85,6 +85,42 @@ function program(content: string): Node | null {
   }
 }
 
+/** The files SvelteKit loads for a page from the folder it is in: +page.server.ts and +page.ts. A copy or a delete takes these along and no other file. */
+export function besidePage(page: string, paths: Iterable<string>, match = isBeside): string[] {
+  const dir = /^(.*\/)\+page[^/]*\.(?:svelte|md|svx)$/.exec(page)?.[1];
+  if (!dir) return [];
+  return [...new Set(paths)].filter(p => p.startsWith(dir) && match(p.slice(dir.length)));
+}
+
+/** True for the name of a file that runs for the SvelteKit page beside it: one of exactly four names. */
+export function isBeside(name: string): boolean {
+  return /^\+page(?:\.server)?\.[jt]s$/.test(name);
+}
+
+/** True for a name that may hold code for the page beside it, whatever it ends in. Only for turning an editor away: nothing is copied or deleted by this. */
+export function maybeBeside(name: string): boolean {
+  return /^\+page(?:\.server\.[^/]+|\.[jt]s)$/i.test(name);
+}
+
+/** True when a page's own file also answers requests on the server: it exports a loader or an action. */
+export function runsOnServer(path: string, content: string): boolean {
+  if (!CODE.test(path)) return false;
+  const root = program(content);
+  // Code this cannot read is judged by its words alone.
+  if (root?.type !== 'Program') return /\bexport\b[\s\S]*\b(?:loader|action)\b/.test(content);
+  const names = new Set<string>();
+  for (const n of root.body) {
+    // Everything another file exports may include one.
+    if (n.type === 'ExportAllDeclaration' && n.exportKind !== 'type') return true;
+    if (n.type !== 'ExportNamedDeclaration' || n.exportKind === 'type') continue;
+    for (const s of n.specifiers) names.add(s.exported.type === 'StringLiteral' ? s.exported.value : s.exported.name);
+    const d = n.declaration;
+    if (d?.type === 'VariableDeclaration') for (const v of d.declarations) eachNode(v.id as Node, x => x.type === 'Identifier' && names.add(x.name));
+    else if ((d?.type === 'FunctionDeclaration' || d?.type === 'ClassDeclaration') && d.id) names.add(d.id.name);
+  }
+  return names.has('loader') || names.has('action');
+}
+
 /** A page named in a list of routes: <Route path="/about" element={<About />} /> or { path: '/about', component: About }. */
 function readRouters(site: BlockSite, files: SourceFile[]): Map<string, Found[]> {
   const all = new Map<string, Found[]>();
@@ -291,10 +327,10 @@ export function copyPage(site: BlockSite, files: SourceFile[], from: string, to:
     out.main = newRouteFile(src.file, url);
     out.plain = ownAddress(moveImports(content, src.file, out.main));
     // SvelteKit keeps what a page loads in a file beside it.
-    const beside = /^(.*\/)\+page\.(?:svelte|md|svx)$/.exec(src.file);
-    if (beside) for (const f of files) {
-      if (!/^\+page(?:\.server)?\.[jt]s$/.test(f.path.slice(beside[1].length)) || !f.path.startsWith(beside[1])) continue;
-      const path = dirOf(out.main) + f.path.slice(beside[1].length);
+    const beside = besidePage(src.file, files.map(f => f.path));
+    for (const f of files) {
+      if (!beside.includes(f.path)) continue;
+      const path = dirOf(out.main) + f.path.slice(dirOf(src.file).length);
       out.files.push({ path, content: moveImports(f.content, f.path, path), isNew: true });
     }
   }
@@ -321,9 +357,7 @@ export function removePage(site: BlockSite, files: SourceFile[], url: string): {
   const src = find(site, files, url);
   if (!src) throw new PageError('This page is put together by the site\'s code, so it cannot be deleted here. Ask for a change instead.');
   if (!src.router) {
-    const beside = /^(.*\/)\+page\.(?:svelte|md|svx)$/.exec(src.file);
-    const also = beside ? files.filter(f => f.path.startsWith(beside[1]) && /^\+page(?:\.server)?\.[jt]s$/.test(f.path.slice(beside[1].length))) : [];
-    return [src.file, ...also.map(f => f.path)].map(path => ({ path, delete: true }));
+    return [src.file, ...besidePage(src.file, files.map(f => f.path))].map(path => ({ path, delete: true }));
   }
   const r = src.router;
   const router = site.read(r.file)!;

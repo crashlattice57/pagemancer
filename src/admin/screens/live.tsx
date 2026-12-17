@@ -10,17 +10,19 @@ import { ComponentPanel, previewComponents } from '../component-panel.tsx';
 import { LiveEditor, type Picked, type Piece } from '../editor/live-editor.ts';
 import type { PartStep } from '../editor/parts.ts';
 import type { Block, BlockOp } from '../../engine/blocks.ts';
-import { post } from '../api.ts';
+import { post, syncing, syncOnPress } from '../api.ts';
 import type { SourceEntry } from '../../engine/live-types.ts';
 import type { ImpactMap } from '../../engine/impact.ts';
-import { otherFiles, otherPages, scopeFor } from '../../engine/impact-scope.ts';
+import { otherFiles, otherPages, scopeFor, shownScope } from '../../engine/impact-scope.ts';
 import { ScopeNotice } from '../shared-content.tsx';
-import { pageTitle, publicAddress, resolveAsset, whereLabel } from '../lib.ts';
+import { pageTitle, publicAddress, resolveAsset, seoAllowed, whereLabel } from '../lib.ts';
 import { say } from '../errors.ts';
-import { aliasFor, editedText, editsIn, flushEdits, forgetPositions, holdWording, isLocked, restoreDraft, setEdit, setLiveHandlers, settleShape, stuckTrouble, syncDrafts, takeStale } from '../live-store.ts';
+import { aliasFor, editedText, editsIn, flushEdits, forgetPositions, hasStale, holdWording, isLocked, oneAtATime, putStaleBack, restoreDraft, setEdit, setLiveHandlers, settleShape, stuckTrouble, syncDrafts } from '../live-store.ts';
+import { LostNotice } from '../lost-words.tsx';
 import { MediaPicker, stageOver } from '../media-lib.tsx';
 import { flushDrafts, getState, loadSite, toast, unsavedWork, unstageFile, useStore, type Draft, type NewPage } from '../store.ts';
 import { Btn, Field, NotKept, Trouble, go } from '../ui.tsx';
+import { words } from '../wording.ts';
 
 type Device = 'desktop' | 'tablet' | 'phone';
 const WIDTHS: Record<Device, string> = { desktop: '100%', tablet: '820px', phone: '390px' };
@@ -34,6 +36,7 @@ function withSpaces(original: string, text: string): string {
 export function LiveScreen({ url, publishing, onPublish }: { url: string; publishing: boolean; onPublish: () => void }) {
   const boot = useStore((s) => s.boot)!;
   const site = useStore((s) => s.site);
+  const findingPages = useStore((s) => s.findingPages);
   const drafts = useStore((s) => s.drafts);
   const staged = useStore((s) => s.staged);
   // Counts wording that has not reached its draft yet, so a first change that could not be saved still leads to Publish.
@@ -65,6 +68,8 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
   const lastStale = useRef(0);
   const [cur, setCur] = useState(url);
   const [ready, setReady] = useState(false);
+  /** The next page waits for the site's files to be brought up to date. What the frame holds until then is not the page that was asked for. */
+  const waiting = useRef(false);
   const [indexed, setIndexed] = useState(false);
   const indexedOnce = useRef(false);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -156,18 +161,19 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
     return standing.current;
   }
 
-  async function loadIndex(refresh = false): Promise<void> {
+  /** Read the code the page is made from. 'overtaken' means a newer reading started meanwhile and this one was dropped. */
+  async function loadIndex(refresh = false): Promise<'read' | 'overtaken' | 'failed'> {
     const request = ++indexRequest.current;
     try {
       const r = await readIndex(getState().site?.head, refresh);
-      if (indexRequest.current !== request) return;
+      if (indexRequest.current !== request) return 'overtaken';
       loadedHead.current = r.head;
       componentFiles.current = new Set(r.components?.map(spec => spec.file));
       components.current = bindComponents(r.components ?? [], r.entries);
       impact.current = r.impact;
       published.current = r.entries;
       await loadShapes();
-      if (indexRequest.current !== request) return;
+      if (indexRequest.current !== request) return 'overtaken';
       layer();
       live.current?.unpin();
       forgetPositions(componentFiles.current);
@@ -177,11 +183,13 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
       setLoadFailed(false);
       setIndexed(true);
       live.current?.scan();
+      return indexRequest.current === request ? 'read' : 'overtaken';
     } catch (e) {
-      if (indexRequest.current !== request) return;
+      if (indexRequest.current !== request) return 'overtaken';
       // The first read failing leaves nothing to edit, so the page says so instead of spinning for ever.
       if (!indexedOnce.current) setLoadFailed(true);
       else toast(say(e), 'error');
+      return 'failed';
     }
   }
 
@@ -246,6 +254,13 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
         if (was || page) layer();
         return page ? page.from : to;
       },
+      before: () => {
+        const sync = syncing();
+        waiting.current = !!sync;
+        return sync && sync.then(() => {
+          waiting.current = false;
+        });
+      },
       onPick: (p) => {
         endSession();
         partAsk.current++;
@@ -280,7 +295,7 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
         setLayouts([...new Set(Array.from(groups, node => node.dataset.pagemancerLayout!).filter(id => components.current.get(id)?.fields[0].type === 'order'))]);
         setActive([...new Set(Array.from(roots, root => root.dataset.pagemancerComponent!).filter(id => components.current.has(id) && components.current.get(id)?.fields[0].type !== 'order'))]);
         preview();
-        setReady(true);
+        if (!waiting.current) setReady(true);
         bump();
       },
     });
@@ -294,6 +309,7 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
     };
     document.addEventListener('visibilitychange', onHide);
     const onLoad = () => {
+      if (waiting.current) return;
       let ok = false;
       try {
         ok = !!f.contentDocument && !!f.contentWindow && f.contentWindow.location.origin === location.origin;
@@ -304,29 +320,40 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
       if (!ok) setReady(true);
     };
     f.addEventListener('load', onLoad);
+    // The code moved under an edit. Read it again and put the edit back where its words are now.
+    // Until that has worked the edit stays kept, also when this screen is closed first: the next time it opens it goes on.
+    let retry: number | undefined;
+    const putBack = async () => {
+      await loadSite(true);
+      let how: 'read' | 'overtaken' | 'failed' = 'overtaken';
+      // The new version of the site starts a reading of its own, which can overtake this one. A few times, not for ever.
+      for (let reads = 0; reads < 4 && how === 'overtaken' && live.current === ed; reads++) how = await loadIndex(true);
+      if (live.current !== ed || !hasStale()) return;
+      if (how !== 'read') {
+        clearTimeout(retry);
+        retry = window.setTimeout(() => live.current === ed && hasStale() && recover(), 10_000);
+        return;
+      }
+      const again = Date.now() - lastStale.current < 15000;
+      lastStale.current = Date.now();
+      // What could not be put back is shown by the notice that stays, with the words in it.
+      if (!putStaleBack(entries.current, again)) toast('The site\'s code changed a moment ago. Your changes were kept.', 'info');
+      ed.reload();
+    };
+    // One at a time: two files that meet a code change together are put back by the same reading.
+    const recover = oneAtATime(putBack);
     setLiveHandlers(
-      () => {
-        // The code moved under an edit. Read it again and put the edit back where its words are now.
-        const again = Date.now() - lastStale.current < 15000;
-        lastStale.current = Date.now();
-        loadSite(true)
-          .then(() => loadIndex(true))
-          .then(() => {
-            let lost = 0;
-            for (const x of takeStale()) {
-              const hits = again ? [] : entries.current.filter((e) => e.file === x.file && e.text === x.was);
-              if (hits.length !== 1 || !setEdit(hits[0], x.newText)) lost++;
-            }
-            toast(lost ? 'The site\'s code changed a moment ago. The page was refreshed, so make your last change once more.' : 'The site\'s code changed a moment ago. Your changes were kept.', 'info');
-            ed.reload();
-          });
-      },
+      recover,
       // Said once. After that the chip in the bar, or the note beside the change, is what stays, so nothing is left
       // on screen once the change is saved or thrown away.
       (m, _file, state) => toast(m, state === 'stuck' ? 'error' : 'info', undefined, false),
     );
     ed.open(url);
-    loadIndex();
+    // A change can have met a code change while no page was open to put it back on. It was kept, and this is where it goes back.
+    // The code is read after the same wait as the page, never from what was read before the press.
+    void loadIndex(waiting.current).then(() => {
+      if (live.current === ed && hasStale()) recover();
+    });
     return () => {
       endSession();
       document.removeEventListener('visibilitychange', onHide);
@@ -641,16 +668,19 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
   /** The file behind what is open in the small box, when the site refused a change to it. */
   const refused = [entry, srcEntry, altEntry, linkEntry].find((e) => e && unsaved.stuck[e.file])?.file;
   const canReplace = !!pick && !!pick.image && (!!resolveAsset(pick.imageSrc || '', mediaPaths) || !!srcEntry);
+  // A page that was made here and is not published yet is a page too.
+  const pagesKnown = { finding: findingPages, count: (site?.routes?.length ?? 0) + Object.values(drafts).filter((d) => d.page).length };
   // A large site can have thousands of URLs. Resolve once per file, not per keystroke.
   const scope = useMemo(() => {
     const graph = impact.current;
     const byFile = new Map<string, ReturnType<typeof scopeFor>>();
     return (e: SourceEntry) => {
       if (standing.current?.path === e.file) return { kind: 'page' as const, pages: [standing.current.to], generated: false };
-      if (!byFile.has(e.file)) byFile.set(e.file, scopeFor(e.file, graph, routes));
+      // On a site with one page, and no more being looked for, there is no other page a change could reach.
+      if (!byFile.has(e.file)) byFile.set(e.file, shownScope(scopeFor(e.file, graph, routes), pagesKnown));
       return byFile.get(e.file)!;
     };
-  }, [impact.current, routes]);
+  }, [impact.current, routes, pagesKnown.finding, pagesKnown.count]);
   const where = (e: SourceEntry | null) => (e ? whereLabel(e.hint, e.file) : '');
   const sameOrigin = (a: HTMLAnchorElement) => {
     try {
@@ -677,9 +707,13 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
           onChange={(e) => {
             const to = e.currentTarget.value;
             if (to) {
+              // Choosing a page is a press, so what a developer changed in the site's files is brought in.
+              void syncOnPress();
               close();
               setReady(false);
               ed().open(to);
+              // The page is loaded after that, so the code it is made from is read again too when it has changed.
+              if (waiting.current) void loadSite(true);
             }
           }}
         >
@@ -690,7 +724,7 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
         </select>
         <div class="seg">
           <button class={mode === 'edit' ? 'on' : ''} onClick={() => setMode('edit')} title="Click text and pictures to change them">Edit</button>
-          <button class={mode === 'browse' ? 'on' : ''} onClick={() => { setMode('browse'); setPanel(''); }} title="Use the site as a visitor would: follow links, open menus">Browse</button>
+          <button class={mode === 'browse' ? 'on' : ''} onClick={() => { setMode('browse'); setPanel(''); }} title={words('browse')}>Browse</button>
         </div>
         {layouts.length && mode === 'edit' && (boot.user?.role === 'owner' || boot.editor.structure) ? (
           <Btn class={arranging ? 'on' : 'line'} icon="list" aria-pressed={arranging} onClick={() => {
@@ -711,13 +745,15 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
         </div>
         <span class="sep hide-sm" />
         <Btn icon="undo" label="Undo" disabled={!undo.current.length && !session.current} onClick={takeBack} />
-        <Btn icon="sliders" label="Page name on Google" class={panel === 'settings' ? 'on' : ''} onClick={() => setPanel(panel === 'settings' ? '' : 'settings')}>
-          <span class="hide-sm">Google</span>
-        </Btn>
+        {seoAllowed(boot) ? (
+          <Btn icon="sliders" label="Page name on Google" class={panel === 'settings' ? 'on' : ''} onClick={() => setPanel(panel === 'settings' ? '' : 'settings')}>
+            <span class="hide-sm">Google</span>
+          </Btn>
+        ) : null}
         {unsaved.waiting.length ? <span class="wait-chip" role="status">Not saved yet. Trying again.</span> : null}
         <span class={`status hide-sm ${hasDraft ? '' : 'saved'}`}>
           <span class="dot" />
-          {hasDraft ? 'Unpublished changes' : 'Matches the live site'}
+          {hasDraft ? 'Unpublished changes' : words('matches')}
         </span>
         <Btn kind="go" disabled={pending === 0} onClick={publishNow}>
           Publish{pending ? ` (${pending})` : ''}
@@ -727,14 +763,17 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
       <div class="ed-body">
         <div ref={stage} class={`ed-stage ${device !== 'desktop' ? 'device' : ''}`}>
           <iframe ref={frame} class="ed-frame" title="Page being edited" style={`width:${WIDTHS[device]}`} />
-          <NotKept floating />
+          <div class="ed-notes">
+            <NotKept />
+            <LostNotice />
+          </div>
           {loadFailed && !indexed ? (
             <div class="ed-load">
               <div class="col" style="align-items:center;max-width:360px;text-align:center">
                 <b>This page could not be opened.</b>
                 <span class="muted">Check your connection and try again.</span>
                 <div class="row" style="gap:8px;justify-content:center">
-                  <Btn kind="primary" onClick={() => { setLoadFailed(false); void loadIndex(); }}>Try again</Btn>
+                  <Btn kind="primary" onClick={() => { void syncOnPress(); setLoadFailed(false); setReady(false); ed().open(cur); void loadIndex(waiting.current); }}>Try again</Btn>
                   <Btn onClick={leave}>Back to pages</Btn>
                 </div>
               </div>
@@ -910,7 +949,7 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
             </Btn>)}</div>
           </aside>
         ) : null}
-        {panel === 'settings' ? (
+        {panel === 'settings' && seoAllowed(boot) ? (
           <aside class="ed-panel">
             <header>
               <h2>This page on Google</h2>

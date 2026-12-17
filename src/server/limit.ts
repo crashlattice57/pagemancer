@@ -56,6 +56,31 @@ export class Limiter {
   }
 }
 
+/**
+ * How often one address may ask for something that needs no sign-in, within a minute. Kept in this process only:
+ * a count saved with the accounts would turn every visit by a stranger into a write.
+ */
+export class Window {
+  private seen = new Map<string, number>();
+  private until = 0;
+
+  constructor(private max: number) {}
+
+  /** Counts one request. True while the address is within its share. */
+  take(address: string): boolean {
+    const now = Date.now();
+    if (now >= this.until) {
+      this.seen.clear();
+      this.until = now + 60_000;
+    }
+    // A flood from made-up addresses shares one count, so the list stays short.
+    const key = this.seen.has(address) || this.seen.size < 5000 ? address : '';
+    const n = (this.seen.get(key) ?? 0) + 1;
+    this.seen.set(key, n);
+    return n <= this.max;
+  }
+}
+
 export function waitMessage(mins: number): string {
   return `Too many tries. Wait ${mins} minute${mins === 1 ? '' : 's'} and try again.`;
 }

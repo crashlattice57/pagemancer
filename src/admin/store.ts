@@ -1,6 +1,6 @@
 /** One small shared store for the whole admin, plus the drafts people have not published yet. */
 import { useEffect, useState } from 'preact/hooks';
-import { BASE, get, type Boot, type Site } from './api.ts';
+import { BASE, get, syncOnPress, type Boot, type Site } from './api.ts';
 import type { PartStep } from './editor/parts.ts';
 import { mergeRoutes } from '../engine/discovery.ts';
 import { sitemapRoutes } from './sitemap.ts';
@@ -11,6 +11,11 @@ export interface StagedFile {
   /** Object URL for showing it before it is published. */
   url: string;
   size: number;
+  /**
+   * The version of the file on the site that this one takes the place of, or null when the site has
+   * no file at this address yet. Missing on a file that was chosen before versions were recorded.
+   */
+  replaces?: string | null;
 }
 
 export interface Draft {
@@ -29,7 +34,16 @@ export interface Draft {
   page?: NewPage;
   /** This draft only lists the new pages above, so it goes out and is thrown away together with them. */
   listsPages?: boolean;
+  /**
+   * Wording that was already waiting in this file when a new page was added to it: the file with
+   * only that wording, and with only the new pages. `content` holds both.
+   */
+  wording?: string;
+  routes?: string;
 }
+
+/** Whether a draft holds nothing but a list of new pages, so it is not shown or counted as a change of its own. */
+export const onlyLists = (d: Draft): boolean => !!d.listsPages && d.wording === undefined;
 
 export interface NewPage {
   from: string;
@@ -51,6 +65,14 @@ export interface LiveState {
   waiting: string[];
   /** Files whose change the site refused, with the site's reason. */
   stuck: Record<string, string>;
+}
+
+/** Words that could not be put back by themselves after a code change. They stay until the person discards them. */
+export interface LostWords {
+  id: string;
+  file: string;
+  /** What the person typed. */
+  words: string;
 }
 
 export interface Toast {
@@ -75,9 +97,10 @@ export interface State {
   /** This browser cannot keep unpublished work (private window, storage full). */
   notKept: boolean;
   live: LiveState;
+  lost: LostWords[];
 }
 
-let state: State = { boot: null, site: null, siteLoading: false, findingPages: false, drafts: {}, staged: {}, discards: 0, toasts: [], notKept: false, live: { unsaved: [], waiting: [], stuck: {} } };
+let state: State = { boot: null, site: null, siteLoading: false, findingPages: false, drafts: {}, staged: {}, discards: 0, toasts: [], notKept: false, live: { unsaved: [], waiting: [], stuck: {} }, lost: [] };
 const listeners = new Set<() => void>();
 let siteRequest = 0;
 let discovery: AbortController | undefined;
@@ -147,7 +170,7 @@ export async function loadSite(quiet = false): Promise<Site | null> {
     if (findingPages) {
       discovery = new AbortController();
       const { signal } = discovery;
-      void sitemapRoutes({ origin: location.origin, liveUrl: boot.liveUrl, adminPath: BASE, sitemap: boot.sitemap, signal }).then((extra) => {
+      void sitemapRoutes({ origin: location.origin, liveUrl: boot.local ? boot.publicUrl : boot.liveUrl, adminPath: BASE, sitemap: boot.sitemap, signal }).then((extra) => {
         if (signal.aborted || request !== siteRequest || state.site !== site) return;
         if (!extra.length) return setState({ findingPages: false });
         const routes = mergeRoutes([...site.routes, ...extra], new URL(location.origin), BASE);
@@ -161,6 +184,15 @@ export async function loadSite(quiet = false): Promise<Site | null> {
     if (!quiet) toast((e as Error).message, 'error');
     return null;
   }
+}
+
+/**
+ * Load the site again because the person pressed Refresh or "Try again". What a developer changed
+ * in the site's files is brought in first. Only for a press: see syncOnPress.
+ */
+export function reloadSite(): Promise<Site | null> {
+  void syncOnPress();
+  return loadSite();
 }
 
 // ---------------------------------------------------------------- drafts
@@ -203,8 +235,8 @@ export async function flushDrafts(): Promise<void> {
   try {
     const d = await db();
     try {
-      const staged: Record<string, { base64: string; size: number }> = {};
-      for (const [k, v] of Object.entries(state.staged)) staged[k] = { base64: v.base64, size: v.size };
+      const staged: Record<string, { base64: string; size: number; replaces?: string | null }> = {};
+      for (const [k, v] of Object.entries(state.staged)) staged[k] = { base64: v.base64, size: v.size, ...(v.replaces !== undefined ? { replaces: v.replaces } : {}) };
       await new Promise<void>((ok, bad) => {
         const tx = d.transaction(STORE, 'readwrite');
         tx.oncomplete = () => ok();
@@ -238,8 +270,8 @@ export async function restoreDrafts(): Promise<void> {
     });
     if (!saved) return;
     const staged: Record<string, StagedFile> = {};
-    for (const [k, v] of Object.entries(saved.staged || {}) as [string, { base64: string; size: number }][]) {
-      staged[k] = { base64: v.base64, size: v.size, url: URL.createObjectURL(base64Blob(v.base64, k)) };
+    for (const [k, v] of Object.entries(saved.staged || {}) as [string, { base64: string; size: number; replaces?: string | null }][]) {
+      staged[k] = { base64: v.base64, size: v.size, url: URL.createObjectURL(base64Blob(v.base64, k)), ...(v.replaces !== undefined ? { replaces: v.replaces } : {}) };
     }
     setState({ drafts: saved.drafts || {}, staged });
   } catch {
@@ -271,9 +303,33 @@ export function dropDraft(path: string): void {
   persist();
 }
 
-export function stageFile(path: string, f: StagedFile): void {
-  setState({ staged: { ...state.staged, [path]: f } });
+/**
+ * The version of the site's file that a file staged at this address takes the place of: null when
+ * the site has none. A file that is staged a second time still replaces what the site had the first time.
+ */
+function replacedBy(path: string): string | null {
+  const before = state.staged[path];
+  if (before && before.replaces !== undefined) return before.replaces;
+  return state.site?.media.find((m) => m.path === path)?.sha ?? null;
+}
+
+/**
+ * Keep a file as an unpublished change. Every way to add or replace a file ends here, so this is
+ * where the version it replaces is written down. Publishing sends it, and the site refuses the file
+ * when someone else has changed that file since.
+ */
+export function stageFile(path: string, f: Omit<StagedFile, 'replaces'>): void {
+  setState({ staged: { ...state.staged, [path]: { base64: f.base64, url: f.url, size: f.size, replaces: replacedBy(path) } } });
   persist();
+}
+
+/**
+ * A file that was chosen before versions were recorded. Nobody can tell whether it is new or takes
+ * the place of one that has been changed or deleted on the site since, so it stays out of a publish
+ * until it is picked again or thrown away.
+ */
+export function pickAgain(f: StagedFile): boolean {
+  return f.replaces === undefined;
 }
 
 export function unstageFile(path: string): void {
@@ -305,8 +361,40 @@ export function clearPublished(paths: string[], sent?: { drafts: Record<string, 
   return newer;
 }
 
+/** The version Git gives a file with these bytes, which is what the site reports. Empty when this browser cannot work it out. */
+async function versionOf(base64: string): Promise<string> {
+  if (!globalThis.crypto?.subtle) return '';
+  const body = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+  const head = new TextEncoder().encode(`blob ${body.length}\0`);
+  const all = new Uint8Array(head.length + body.length);
+  all.set(head);
+  all.set(body, head.length);
+  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-1', all)), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * After a publish, a newer file waiting at the same address takes the place of the one that just
+ * went out, not of the one before it. Its version is worked out from what was sent. The list of
+ * files read afterwards is not used: someone else may have changed the file by then, and that has
+ * to be refused at the next publish.
+ */
+export async function followPublished(sent: Record<string, StagedFile>): Promise<void> {
+  for (const [path, f] of Object.entries(sent)) {
+    const was = f.replaces ?? null;
+    const waits = () => {
+      const now = state.staged[path];
+      return now && now !== f && (now.replaces ?? null) === was ? now : undefined;
+    };
+    if (!waits()) continue;
+    const version = await versionOf(f.base64).catch(() => '');
+    const now = waits();
+    if (now && version) setState({ staged: { ...state.staged, [path]: { ...now, replaces: version } } });
+  }
+  persist();
+}
+
 export function changeCount(s: State = state): number {
-  return Object.values(s.drafts).filter((d) => !d.listsPages).length + Object.keys(s.staged).length;
+  return Object.values(s.drafts).filter((d) => !onlyLists(d)).length + Object.keys(s.staged).length;
 }
 
 /**
@@ -314,7 +402,7 @@ export function changeCount(s: State = state): number {
  * changes that are on their way to a draft, waiting for a connection, or refused by the site.
  */
 export function unsavedWork(s: State = state): number {
-  return changeCount(s) + s.live.unsaved.filter((f) => !s.drafts[f] || s.drafts[f].listsPages).length;
+  return changeCount(s) + s.live.unsaved.filter((f) => !s.drafts[f] || onlyLists(s.drafts[f])).length;
 }
 
 let forgetLive: (path: string) => void = () => undefined;
@@ -323,9 +411,11 @@ export function onDiscard(fn: (path: string) => void): void {
   forgetLive = fn;
 }
 
-/** Throw away unpublished work the person no longer wants. */
+/** Throw away unpublished work the person no longer wants. New pages listed in the same file keep their place in it. */
 export function discardDraft(path: string): void {
+  const d = state.drafts[path];
   forgetLive(path);
-  dropDraft(path);
+  if (d?.routes !== undefined) putDraft({ ...d, content: d.routes, wording: undefined, routes: undefined });
+  else dropDraft(path);
   setState({ discards: state.discards + 1 });
 }

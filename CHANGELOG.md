@@ -1,5 +1,54 @@
 # Changes
 
+## 0.8.2
+
+**This version fixes security problems found by an outside review. Please update.**
+
+**Check these before you update**
+
+- With a Git `remote`, a publish no longer pushes a developer's own work along with it. If the site folder holds changes or commits of yours that are not on the remote, the publish is saved, the owner is told it is waiting for a developer, and it goes out once you have pushed. Set `"git": { "pushCodeUpdates": true }` in the settings file to keep the old behaviour.
+- A publish that 0.8.1 saved and could not send yet is not sent by 0.8.2 on its own. If the admin shows one as waiting when you update, push it from the site folder once.
+- A picture that was uploaded or replaced in 0.8.1 and not published yet has to be picked again after the update. The review names it.
+- If a commit hook in the site folder rewrites files as they are committed (a formatter, for example), publishes wait for a developer's push, because the editor can no longer prove the commit is its own. Set `git.pushCodeUpdates` to push them anyway.
+- A setup code you chose yourself must be at least 12 characters, or the editor will not start. Codes that Pagemancer made are longer already.
+- The editor no longer commits or pushes anything when a page of the admin is merely opened. Files changed outside the editor are committed, and a waiting publish is sent, when someone opens a page or History from inside the admin, or publishes.
+- A storage of your own that is asked to replace a picture now gets the version being replaced, and an editor's undo needs the new `filesOf(id)` method. See [Extending Pagemancer](docs/modules.md).
+
+**Security**
+
+- A crafted link to the editor could run code as the signed-in person. The editor now opens only addresses on the site itself.
+- Someone with the editor role could undo a developer's code commit by forging an entry in History. Undo is now judged by the files Git itself reports for that commit, and History can no longer be forged through a note or a name.
+- Someone with the editor role could copy a SvelteKit page together with its server code, or a route with a loader or an action, to a new address. Only an owner can copy such a page now.
+- Files that run on the server (`api/`, `functions/`, Netlify and Supabase functions, `*.server.*`, `+server.*`) are never offered as wording.
+- `editor.structure: false` and `editor.seo: false` are now enforced on the server. Before, only the buttons were hidden.
+- The built-in server no longer follows a shortcut that points outside the site folder.
+- The check that a page is live asks only the address in your settings. Before, it could be pointed at another address through a request header.
+- Opening the sign-in page over and over can no longer use up a site's GitHub allowance, and guesses at the setup address are limited.
+- Sign-ins are refused in a public GitHub repository also when their branch already exists.
+- `--host` with an address other than this computer prints a warning, because sign-in is then sent over the network without encryption.
+
+**Saving and publishing**
+
+- A change that the server turned away because the code had moved on is kept and counted as unsaved until it is back in place. Before, closing the tab at the wrong moment lost it without a warning.
+- Adding a page no longer throws away wording you had not published yet on the page it was copied into.
+- Replacing a picture that a developer changed in the meantime says so. Before, the newer picture was overwritten.
+- The editor never ends a rebase a developer started, also when the remote can't be reached at that moment.
+- A commit hook that refuses a publish, and a backup of the accounts that can't be written, each say what happened and what to do.
+
+**First run**
+
+- On your own computer the editor says so: "On this computer" in place of "Live", and after publishing, "Saved as a Git commit in this folder. Push or deploy it the way you usually do to put it on your live site." It never calls your deploy hook or checks your live address from there.
+- A site with one page no longer asks you to confirm "shared changes" before the first publish.
+- Opening a page no longer shows a page called "Blank" for a moment.
+- The editor has its own tab icon and no longer logs an error on a site without one.
+- Pages that are not saved as UTF-8 are named on the Pages screen. Before, they were missing without a word.
+- The Overview no longer scrolls sideways on a phone.
+
+**The project**
+
+- [What works today](docs/status.md) lists how each framework and host was tested, which systems are supported, and the known limits.
+- Issue forms, a pull request template and a code of conduct on GitHub. The check can be run on macOS and Windows by hand before a release.
+
 ## 0.8.1
 
 **This version makes the editor hold up when something goes wrong, and say what happened and what to do next.** Editing, publishing and undoing work as before when nothing goes wrong.

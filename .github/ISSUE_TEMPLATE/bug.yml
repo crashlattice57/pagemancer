@@ -1,0 +1,50 @@
+name: Something is not working
+description: The editor, setup or a command did something wrong.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time. Please leave out passwords, access keys, private addresses and anything from a customer's site.
+        A security problem does not belong here. [Report it privately](https://github.com/crashlattice57/pagemancer/security/advisories/new).
+  - type: input
+    id: version
+    attributes:
+      label: Pagemancer version
+      description: Run `pagemancer version`, or look in Settings in the editor.
+      placeholder: 0.8.2 (2b802a48bf)
+    validations:
+      required: true
+  - type: dropdown
+    id: framework
+    attributes:
+      label: What the site is built with
+      options: [Plain HTML, Next.js, Astro, SvelteKit, Vite with React, Vite with Vue, Something else]
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where the editor runs
+      options: [My own computer, My own server or Docker, Vercel, Netlify, Cloudflare, A Next.js route, Static hosting with the hub, Something else]
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System and Node.js version
+      placeholder: macOS 15, Node.js 22.18
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what you saw. Paste the message the editor or the command gave you, word for word.
+    validations:
+      required: true
+  - type: textarea
+    id: repeat
+    attributes:
+      label: How to see it again
+      description: The smallest set of steps. A public sample site that shows it helps most.

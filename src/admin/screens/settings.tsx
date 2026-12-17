@@ -1,6 +1,7 @@
 import { useState } from 'preact/hooks';
 import { keepToken, post } from '../api.ts';
 import { say } from '../errors.ts';
+import { siteBase } from '../lib.ts';
 import { signOut } from '../session.ts';
 import { getState, setState, toast, useStore } from '../store.ts';
 import { Btn, Field, Icon, initials } from '../ui.tsx';
@@ -53,7 +54,7 @@ export function SettingsScreen() {
   }
 
   if (!boot || !user) return <div class="empty"><span class="spin" /></div>;
-  const address = boot.liveUrl || location.origin;
+  const address = siteBase(boot) || location.origin;
   const permissions = [
     'Edit the words on a page',
     boot.editor.structure && 'Move, copy and remove sections',

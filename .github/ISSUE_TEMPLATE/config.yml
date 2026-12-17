@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security problem
+    url: https://github.com/crashlattice57/pagemancer/security/advisories/new
+    about: Please report security problems privately, not as a public issue.
+  - name: Setup guide and docs
+    url: https://pagemancer.com/docs/
+    about: Setup, hosting, settings and what works today.

@@ -13,7 +13,7 @@ Some limits to know about:
 - Editors can read the source files that hold the site's wording. Keep passwords and keys in environment variables and out of those files.
 - Text in code can do more than appear on a page. Pagemancer leaves out setup files, API routes and text given to calls such as `fetch` and `exec`, but it can't know every way a site uses its text. Give the editor role to people you trust.
 - The editor runs on the site's own address, so a script on the site can reach a signed-in editor. Only add scripts you trust.
-- `pagemancer` listens on this computer only. `--host 0.0.0.0` opens it to your network.
+- `pagemancer`, `pagemancer serve` and `pagemancer hub` listen on this computer only. `--host` with any other address serves the sign-in page to that network over plain HTTP, so others on it could read a password when someone signs in. For anything but a quick test, put a web server with HTTPS in front.
 
 ## Settings that matter
 

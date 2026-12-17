@@ -148,7 +148,7 @@ test('a sync that meets a clash leaves no half-merged page here, in history or o
   const about = await w.storage.read('about.html');
   const done = await w.storage.commit({ message: 'Edit about', author, changes: [{ path: 'about.html', content: 'About the shop\n', baseSha: about!.sha }] });
   assert.ok(done.commit);
-  assert.equal(done.notSent, 'conflict');
+  assert.equal(done.notSent, 'developer', 'the line changed here by hand is not pushed along with the publish');
   assert.equal(w.storage.notSent!(), true);
   await assertSettled(w.site);
   assert.equal(w.remoteFile('index.html'), HOME.replace('Welcome to the shop', 'Welcome to our shop'), 'the remote holds the developer change and nothing else');
@@ -300,6 +300,8 @@ test('with the remote away a publish is saved and not announced, then sent and a
 
   await w.plug();
   later(t);
+  assert.equal((await s.get('site')).body.notSent, true, 'opening the site sends nothing by itself');
+  assert.equal((await s.post('sync', {})).status, 200);
   assert.equal((await s.get('site')).body.notSent, false);
   await new Promise(done => setTimeout(done, 20));
   assert.equal(hooks.length, 1);
@@ -639,8 +641,12 @@ test('a waiting publish that a developer has rewritten is not sent on its own', 
   });
   later(t);
   assert.equal(await w.storage.sync(), undefined);
-  console.error = real;
   assert.equal(w.remoteHead(), sent, 'nothing was sent');
+  assert.equal(w.storage.notSent!(), true, 'it still waits for the developer');
+  dev(w.site, 'push', '-q', w.origin, 'main');
+  later(t);
+  assert.equal(await w.storage.sync(), undefined);
+  console.error = real;
   assert.equal(w.storage.notSent!(), false);
   assert.equal(existsSync(join(w.site, '.git', UNSENT)), false);
   assert.equal(errors.length, 1, errors.join('\n'));
@@ -844,7 +850,7 @@ test('unsaved work outside the site folder that clashes when Git puts it back st
 
 /**
  * A stand-in for Git, first on the path, that does something of its own the next time the admin runs one command.
- * `before` runs just ahead of the real command, as a developer typing in the same folder at that moment would.
+ * `when` names the command, or several with | between them. `before` runs just ahead of the real command, as a developer typing in the same folder at that moment would.
  * `failAfter` lets the real command run and then reports that it failed.
  */
 async function meddle(t: any, when: string, how: { before?: string; failAfter?: boolean }) {
@@ -854,12 +860,12 @@ async function meddle(t: any, when: string, how: { before?: string; failAfter?: 
   const lines = [
     '#!/bin/sh',
     `GIT='${real}'`,
-    `if [ -f '${armed}' ]; then for a in "$@"; do if [ "$a" = '${when}' ]; then`,
+    `if [ -f '${armed}' ]; then for a in "$@"; do case "$a" in ${when})`,
     `  rm -f '${armed}'`,
-    how.before ? `  ( ${how.before} ) >/dev/null 2>&1` : '',
+    how.before ? `  ( unset GIT_REFLOG_ACTION; ${how.before} ) >/dev/null 2>&1` : '',
     how.failAfter ? '  "$GIT" "$@"; exit 1' : '',
-    '  break',
-    'fi; done; fi',
+    '  break ;;',
+    'esac; done; fi',
     'exec "$GIT" "$@"',
   ];
   await fs.writeFile(join(bin, 'git'), lines.join('\n') + '\n', { mode: 0o755 });
@@ -892,17 +898,18 @@ test("a rebase a developer starts in the moment before the admin's pull is left 
   dev(w.site, 'checkout', '-q', 'main');
   await put(w.site, { 'about.html': 'About us, on main\n' });
   dev(w.site, 'commit', '-q', '-am', 'Main work');
-  // The remote moved, so the publish is turned away and the admin goes to pull.
+  dev(w.site, 'push', '-q', w.origin, 'main');
+  // The remote moved, so the publish has to be put on top of it.
   await w.developer('news.html', 'News, by the developer\n');
   const sent = w.remoteHead();
   const snap = join(w.root, 'snap');
-  const m = await meddle(t, 'pull', {
+  const m = await meddle(t, 'pull|rebase', {
     before: `"$GIT" -c user.name=Dev -c user.email=dev@example.invalid rebase side; cp -R .git/rebase-merge '${snap}'; cp about.html '${snap}.about'; "$GIT" status --porcelain > '${snap}.status'`,
   });
   const home = await w.storage.read('index.html');
   await m.arm();
   const done = await w.storage.commit({ message: 'Edit home', author, changes: [{ path: 'index.html', content: HOME.replace('Find us in town', 'Find us by the river'), baseSha: home!.sha }] });
-  assert.equal(m.fired(), true, 'the developer got in before the pull');
+  assert.equal(m.fired(), true, 'the developer got in before the rebase');
   assert.equal(done.notSent, 'unreachable');
   assert.equal(w.remoteHead(), sent, 'nothing was pushed');
   assert.equal(existsSync(join(w.site, '.git', 'rebase-merge')), true, "the developer's rebase is still under way");
@@ -1028,7 +1035,7 @@ test('a pull that fails and leaves files clashing with no rebase under way count
   await b.clashingNotes();
   const sent = b.remoteHead();
   const errors = quiet(t);
-  const m = await meddle(t, 'pull', { failAfter: true });
+  const m = await meddle(t, 'pull|rebase', { failAfter: true });
   later(t);
   await m.arm();
   assert.equal(await b.storage.sync(), undefined);
@@ -1046,7 +1053,7 @@ test('a publish whose pull fails and leaves files clashing says conflict, not th
   await b.clashingNotes();
   const sent = b.remoteHead();
   quiet(t);
-  const m = await meddle(t, 'pull', { failAfter: true });
+  const m = await meddle(t, 'pull|rebase', { failAfter: true });
   const home = await b.storage.read('index.html');
   await m.arm();
   const done = await b.storage.commit({ message: 'Edit home', author, changes: [{ path: 'index.html', content: HOME.replace('Find us in town', 'Find us by the river'), baseSha: home!.sha }] });
@@ -1072,10 +1079,490 @@ test('the catch-up announcement names the commit that was sent, not a later one 
   await put(w.site, { 'about.html': 'About us, work in progress\n' });
   dev(w.site, 'commit', '-q', '-am', 'Work in progress');
   later(t);
+  assert.equal((await s.post('sync', {})).status, 200);
   assert.equal((await s.get('site')).body.notSent, false);
   await new Promise(done => setTimeout(done, 20));
   assert.equal(hooks.length, 1);
   assert.equal(hooks[0].commit, w.remoteHead());
   assert.equal(hooks[0].commit, waiting);
   assert.notEqual(hooks[0].commit, w.head(), "the developer's commit stays here and is not announced");
+});
+
+// ---------------------------------------------------------------- 0.8.2
+
+const RIVER = HOME.replace('Find us in town', 'Find us by the river');
+
+/** Publish one change to the home page through a storage. */
+async function editHome(storage: ReturnType<typeof createLocalStorage>, content = RIVER) {
+  const home = await storage.read('index.html');
+  return storage.commit({ message: 'Edit home', author, changes: [{ path: 'index.html', content, baseSha: home!.sha }] });
+}
+
+test('a note or a name cannot forge an entry in History or a field of one', async t => {
+  const dir = await repo(t, { 'index.html': HOME, 'code.js': 'let a = 1;\n' });
+  const storage = createLocalStorage({ dir });
+  await put(dir, { 'code.js': 'let a = 2;\n' });
+  dev(dir, 'commit', '-q', '-am', 'Change the code');
+  const code = dev(dir, 'rev-parse', 'HEAD').trim();
+  const forged = `Edit\x1f\nM\tindex.html\n\x1e${code}\x1fDev\x1fdev@example.invalid\x1f2026-01-01T00:00:00Z\x1fNothing to see\x1f\nM\tindex.html\n`;
+  // Once as an older version stored it, once through a publish, where the control characters go.
+  await put(dir, { 'index.html': RIVER });
+  dev(dir, '-c', 'user.name=Ev\x1fil', 'commit', '-q', '-am', forged);
+  await storage.commit({ message: forged + '\ttabbed', author: { name: 'Pat\x1f\x1e\n', email: author.email }, changes: [{ path: 'index.html', content: HOME }] });
+  const list = await storage.history({ limit: 10 });
+  assert.deepEqual(list.map(c => c.id), dev(dir, 'log', '--format=%H').trim().split('\n'));
+  assert.deepEqual(list.map(c => c.files.map(f => f.path)), [['index.html'], ['index.html'], ['code.js'], ['code.js', 'index.html']]);
+  assert.deepEqual(list.map(c => c.email), [author.email, 'dev@example.invalid', 'dev@example.invalid', 'dev@example.invalid']);
+  assert.equal(list[0].author, 'Pat');
+  assert.equal(list[0].viaEditor, true);
+  assert.doesNotMatch(list[0].message, /[\x00-\x08\x0b-\x1f]/);
+  assert.match(list[0].message, /\n[\s\S]*\ttabbed$/, 'line breaks and tabs stay');
+  assert.deepEqual((await storage.history({ limit: 1, skip: 2 })).map(c => c.id), [code]);
+});
+
+test('the files of one commit come from Git, with the ones outside the site named as outside', async t => {
+  const dir = await repo(t, { 'site/index.html': HOME, 'code.js': 'let a = 1;\n' });
+  const storage = createLocalStorage({ dir: join(dir, 'site') });
+  const first = dev(dir, 'rev-parse', 'HEAD').trim();
+  const page = (await editHome(storage)).commit!;
+  assert.deepEqual(await storage.filesOf!(page), [{ path: 'index.html', status: 'modified' }]);
+  assert.deepEqual(await storage.filesOf!(first), [{ path: '../code.js', status: 'added' }, { path: 'index.html', status: 'added' }]);
+  dev(dir, 'mv', 'code.js', 'site/code.js');
+  await fs.rm(join(dir, 'site/index.html'));
+  dev(dir, 'commit', '-q', '-am', 'Move and remove');
+  assert.deepEqual(await storage.filesOf!(dev(dir, 'rev-parse', 'HEAD').trim()), [
+    { path: '../code.js', status: 'removed' }, { path: 'code.js', status: 'added' }, { path: 'index.html', status: 'removed' },
+  ]);
+  // Nothing that is not one change in this site's own history: another branch, a merge, an id nobody knows.
+  dev(dir, 'checkout', '-q', '-b', 'side', first);
+  await put(dir, { 'site/index.html': 'Side\n' });
+  dev(dir, 'commit', '-q', '-am', 'Side work');
+  const side = dev(dir, 'rev-parse', 'HEAD').trim();
+  dev(dir, 'checkout', '-q', 'main');
+  assert.deepEqual(await storage.filesOf!(side), []);
+  dev(dir, 'merge', '-q', '-s', 'ours', '-m', 'Join', 'side');
+  assert.deepEqual(await storage.filesOf!(dev(dir, 'rev-parse', 'HEAD').trim()), []);
+  assert.deepEqual(await storage.filesOf!('f'.repeat(40)), []);
+  assert.deepEqual(await storage.filesOf!('--output=x'), []);
+});
+
+test('a publish over a commit a developer has not pushed waits for them, and goes out with their push', async t => {
+  const w = await world(t);
+  const s = await admin(t, w.storage);
+  const sent = w.remoteHead();
+  await put(w.site, { 'about.html': 'About us, work in progress\n' });
+  dev(w.site, 'commit', '-q', '-am', 'Work in progress');
+  const done = await s.post('publish', { message: 'Edit home', changes: [{ path: 'index.html', content: RIVER, baseSha: (await w.storage.read('index.html'))!.sha }] });
+  assert.equal(done.status, 200, JSON.stringify(done.body));
+  assert.equal(done.body.notSent, 'developer');
+  assert.equal(done.body.commit, w.head());
+  assert.equal(w.remoteHead(), sent, 'nothing was pushed');
+  later(t);
+  assert.equal(await w.storage.sync(), undefined);
+  assert.equal(w.remoteHead(), sent, 'catching up does not push it either');
+  assert.equal(w.storage.notSent!(), true);
+  const undone = await s.post('revert', { id: done.body.commit });
+  assert.equal(undone.body.notSent, 'developer', JSON.stringify(undone.body));
+  assert.equal(w.remoteHead(), sent, 'an undo waits the same way');
+
+  dev(w.site, 'push', '-q', w.origin, 'main');
+  later(t);
+  await w.storage.refresh!();
+  assert.equal(w.storage.notSent!(), false, 'it went out with the developer push, so nothing waits');
+  const next = await editHome(w.storage);
+  assert.equal(next.notSent, undefined);
+  assert.equal(w.remoteHead(), next.commit);
+});
+
+test('files a developer changed and did not commit are kept in a code update and not pushed by a publish', async t => {
+  const w = await world(t);
+  const sent = w.remoteHead();
+  await put(w.site, { 'about.html': 'About us, half rewritten\n' });
+  const done = await editHome(w.storage);
+  assert.equal(done.notSent, 'developer');
+  assert.equal(w.remoteHead(), sent);
+  assert.match(dev(w.site, 'log', '--format=%s'), /^Edit home\nCode update /);
+});
+
+test('with git.pushCodeUpdates a publish takes the developer work in the folder along', async t => {
+  const w = await world(t);
+  const storage = createLocalStorage({ dir: w.site, remote: w.origin, branch: 'main', pushCodeUpdates: true });
+  await put(w.site, { 'about.html': 'About us, half rewritten\n' });
+  const done = await editHome(storage);
+  assert.equal(done.notSent, undefined);
+  assert.equal(w.remoteHead(), done.commit);
+  assert.equal(w.remoteFile('about.html'), 'About us, half rewritten\n');
+});
+
+test('a commit a developer makes between the check and the push stays here', async t => {
+  const w = await world(t);
+  const work = `echo 'About us, work in progress' > about.html; "$GIT" -c user.name=Dev -c user.email=dev@example.invalid commit -q -am 'Work in progress'`;
+  const m = await meddle(t, 'push', { before: work });
+  await m.arm();
+  const done = await editHome(w.storage);
+  assert.equal(m.fired(), true);
+  assert.equal(done.notSent, undefined);
+  assert.equal(w.remoteHead(), done.commit, 'the remote holds the publish and nothing after it');
+  assert.equal(dev(w.site, 'log', '-1', '--format=%s').trim(), 'Work in progress');
+  assert.equal(w.remoteFile('about.html'), 'About us\n');
+
+  // The same for an undo, which first needs the developer's commit on the remote.
+  dev(w.site, 'push', '-q', w.origin, 'main');
+  await m.arm();
+  await fs.writeFile(join(m.bin, 'git'), (await fs.readFile(join(m.bin, 'git'), 'utf8')).replace('work in progress', 'more work'));
+  const undone = await w.storage.revert(done.commit!, author);
+  assert.equal(m.fired(), true);
+  assert.equal(undone.notSent, undefined);
+  assert.equal(w.remoteHead(), undone.commit);
+  assert.equal(w.remoteFile('about.html'), 'About us, work in progress\n');
+  assert.equal(await read(w.site, 'about.html'), 'About us, more work\n');
+});
+
+test('catching up does not send a waiting publish that sits on top of unpushed developer work', async t => {
+  const w = await world(t);
+  const sent = w.remoteHead();
+  await put(w.site, { 'about.html': 'About us, work in progress\n' });
+  dev(w.site, 'commit', '-q', '-am', 'Work in progress');
+  await w.unplug();
+  assert.equal((await editHome(w.storage)).notSent, 'unreachable');
+  await w.plug();
+  later(t);
+  assert.equal(await w.storage.sync(), undefined);
+  assert.equal(w.remoteHead(), sent);
+  assert.equal(w.storage.notSent!(), true);
+});
+
+/** The list, kept beside the note, of the commits the admin made itself that the remote does not have yet. */
+const OWN = 'pagemancer-own';
+const ownList = async (site: string) => (await fs.readFile(join(site, '.git', OWN), 'utf8').catch(() => '')).split('\n').filter(Boolean);
+
+test('an admin commit a developer amended with their own work is theirs, so a publish over it waits for them', async t => {
+  const w = await world(t);
+  const waiting = await waitingPublish(w);
+  const sent = w.remoteHead();
+  assert.deepEqual(await ownList(w.site), [waiting]);
+  // The developer adds unfinished work to the commit that waits, and keeps its note as it was, the admin's own line included.
+  await put(w.site, { 'about.html': 'About us, work in progress\n' });
+  dev(w.site, 'commit', '-q', '-a', '--amend', '--no-edit');
+  assert.match(dev(w.site, 'log', '-1', '--format=%B'), /^Site-Admin: /m);
+  quiet(t);
+  later(t);
+  assert.equal(await w.storage.sync(), undefined);
+  const done = await editHome(w.storage, RIVER.replace('Open every day', 'Open most days'));
+  assert.equal(done.notSent, 'developer');
+  assert.equal(w.remoteHead(), sent, 'nothing was pushed');
+  assert.equal(w.remoteFile('about.html'), 'About us\n');
+  later(t);
+  assert.equal(await w.storage.sync(), undefined);
+  assert.equal(w.remoteHead(), sent, 'catching up does not push it either');
+  // Once the developer has pushed their work, publishing goes out again.
+  dev(w.site, 'push', '-q', w.origin, 'main');
+  const next = await editHome(w.storage, RIVER);
+  assert.equal(next.notSent, undefined);
+  assert.equal(w.remoteHead(), next.commit);
+  assert.deepEqual(await ownList(w.site), [waiting], 'only the commit as the admin made it is left, which is no longer part of the branch');
+});
+
+test("the list of the admin's own commits follows them through a publish, an undo and its own rebase", async t => {
+  const w = await world(t, { 'index.html': HOME, 'about.html': 'About us\n', 'news.html': 'News\n' });
+  const done = await editHome(w.storage);
+  assert.equal(done.notSent, undefined);
+  assert.equal(w.remoteHead(), done.commit);
+  assert.deepEqual(await ownList(w.site), [], 'nothing is kept once it is sent');
+  const undone = await w.storage.revert(done.commit!, author);
+  assert.equal(undone.notSent, undefined);
+  assert.equal(w.remoteHead(), undone.commit);
+  assert.deepEqual(await ownList(w.site), []);
+  // Two changes wait, the remote moves, and the catch-up puts both on top of it under new ids.
+  await w.unplug();
+  const first = await editHome(w.storage);
+  const second = await w.storage.commit({ message: 'Edit about', author, changes: [{ path: 'about.html', content: 'About the shop\n' }] });
+  assert.deepEqual(await ownList(w.site), [first.commit, second.commit]);
+  await w.plug();
+  await w.developer('news.html', 'News, by the developer\n');
+  later(t);
+  const caught = (await w.storage.sync()) as any;
+  assert.equal(caught?.caughtUp, true);
+  assert.notEqual(caught.commit, second.commit, 'the catch-up gave it a new id');
+  assert.equal(w.remoteHead(), caught.commit);
+  assert.equal(w.remoteFile('index.html'), RIVER);
+  assert.equal(w.remoteFile('about.html'), 'About the shop\n');
+  assert.equal(w.remoteFile('news.html'), 'News, by the developer\n');
+  assert.deepEqual(await ownList(w.site), []);
+  // A publish that meets a newer remote on its own way out is sent the same way.
+  await w.developer('news.html', 'More news\n');
+  const met = await editHome(w.storage, HOME);
+  assert.equal(met.notSent, undefined);
+  assert.equal(w.remoteHead(), met.commit);
+  await assertSettled(w.site);
+});
+
+test("a change whose place in the list cannot be written waits for a developer, and says so once in the log", async t => {
+  const w = await world(t);
+  const sent = w.remoteHead();
+  // The list cannot be made: its place leads to a folder that is not there.
+  await fs.symlink(join(w.root, 'nowhere', 'list'), join(w.site, '.git', OWN));
+  const errors = quiet(t);
+  const done = await editHome(w.storage);
+  assert.equal(done.notSent, 'developer');
+  assert.equal(w.remoteHead(), sent);
+  assert.equal(errors.length, 1, errors.join('\n'));
+  assert.doesNotMatch(errors[0], /origin\.git/);
+});
+
+test('an admin commit a developer amends in the moment after it is made is theirs, and is not sent', async t => {
+  const w = await world(t);
+  const sent = w.remoteHead();
+  // The developer adds unfinished work to the commit the admin has just made, and keeps its note, the admin's own line included.
+  const amend = `echo 'About us, work in progress' > about.html; "$GIT" -c user.name=Dev -c user.email=dev@example.invalid commit -q -a --amend --no-edit`;
+  // The first thing the admin asks Git once its commit is made: which commit that was.
+  const m = await meddle(t, '--grep=*|--format=%H%n%P%n%T', { before: amend });
+  await m.arm();
+  const done = await editHome(w.storage);
+  assert.equal(m.fired(), true);
+  assert.match(dev(w.site, 'log', '-1', '--format=%B'), /^Site-Admin: /m);
+  assert.equal(dev(w.site, 'show', 'HEAD:about.html'), 'About us, work in progress\n');
+  assert.equal(done.notSent, 'developer');
+  assert.equal(w.remoteHead(), sent, 'nothing was pushed');
+  assert.deepEqual(await ownList(w.site), [], 'the commit is not kept as one of the admin\'s own');
+
+  // The same for an undo, once the developer has pushed their work.
+  dev(w.site, 'push', '-q', w.origin, 'main');
+  const pushed = w.remoteHead();
+  await fs.writeFile(join(m.bin, 'git'), (await fs.readFile(join(m.bin, 'git'), 'utf8')).replace('work in progress', 'more work'));
+  await m.arm();
+  const undone = await w.storage.revert(w.head(), author);
+  assert.equal(m.fired(), true);
+  assert.equal(dev(w.site, 'show', 'HEAD:about.html'), 'About us, more work\n');
+  assert.equal(undone.notSent, 'developer');
+  assert.equal(w.remoteHead(), pushed, 'nothing was pushed');
+  assert.deepEqual(await ownList(w.site), []);
+});
+
+/** Extra work put into the commit on top, keeping its name, time and note: what `git commit --amend --no-edit` does. */
+const AMEND = (work: string) => `${work}; "$GIT" -c user.name=Dev -c user.email=dev@example.invalid commit -q -a --amend --no-edit`;
+const about = "echo 'About us, work in progress' > about.html";
+
+test("a publish a developer amends in the moment before the admin's rebase is theirs, and is not sent", async t => {
+  const works: [string, string][] = [
+    [about, 'a page of their own'],
+    ["printf 'Welcome to the shop\\nOpen every day\\nFind us bytheriver\\n' > index.html", 'only spaces'],
+    ["printf 'Welcome to the shop\\nOpen every day\\nFind us by the river' > index.html", 'only the last line break'],
+    ["printf '\\000\\003' > lake.png", 'another picture'],
+  ];
+  for (const [work, what] of works) {
+    const w = await world(t, { 'index.html': HOME, 'about.html': 'About us\n', 'news.html': 'News\n', 'lake.png': '\0\u0001' });
+    await w.developer('news.html', 'News, by the developer\n');
+    const sent = w.remoteHead();
+    const m = await meddle(t, 'rebase', { before: AMEND(work) });
+    await m.arm();
+    const changes = [{ path: 'index.html', content: RIVER }, { path: 'lake.png', base64: Buffer.from('\0\u0002').toString('base64') }];
+    const done = await w.storage.commit({ message: 'Edit home', author, changes });
+    assert.equal(m.fired(), true);
+    assert.match(dev(w.site, 'log', '-1', '--format=%an%n%B'), /^Site Owner\nEdit home\n[^]*^Site-Admin: /m, what);
+    assert.equal(done.notSent, 'developer', what);
+    assert.equal(w.remoteHead(), sent, 'nothing was pushed');
+    assert.deepEqual(await ownList(w.site), [], what);
+    assert.equal(w.storage.notSent!(), true);
+    process.env.PATH = process.env.PATH!.split(delimiter).slice(1).join(delimiter);
+  }
+});
+
+test('a waiting publish a developer amends while the catch-up moves it keeps its note until their push', async t => {
+  const w = await world(t, { 'index.html': HOME, 'about.html': 'About us\n', 'news.html': 'News\n' });
+  const before = await w.storage.read('index.html');
+  const waiting = await waitingPublish(w);
+  await w.developer('news.html', 'News, by the developer\n');
+  const sent = w.remoteHead();
+  const m = await meddle(t, 'rebase', { before: AMEND(about) });
+  await m.arm();
+  const errors = quiet(t);
+  for (let i = 0; i < 2; i++) {
+    later(t);
+    assert.equal(await w.storage.sync(), undefined);
+    assert.equal(m.fired(), true);
+    assert.equal(w.remoteHead(), sent, 'nothing was pushed');
+    assert.deepEqual(await ownList(w.site), []);
+    assert.equal((await read(w.site, '.git/' + UNSENT)).trim(), waiting, 'the note is not handed to another commit');
+  }
+  // The same publish sent again finds its words in the file. That does not make it sent.
+  const again = await w.storage.commit({ message: 'Edit home', author, changes: [{ path: 'index.html', content: RIVER, baseSha: before!.sha }] });
+  assert.equal(again.notSent, 'developer');
+  assert.equal(w.remoteHead(), sent);
+  dev(w.site, 'push', '-q', w.origin, 'main');
+  later(t);
+  assert.equal(await w.storage.sync(), undefined);
+  assert.equal(w.storage.notSent!(), false);
+  assert.equal(errors.length, 1, errors.join('\n'));
+});
+
+test('two publishes with the same name, note and second are each followed to their own new id', async t => {
+  process.env.GIT_AUTHOR_DATE = '2026-12-17T12:00:00Z';
+  t.after(() => {
+    delete process.env.GIT_AUTHOR_DATE;
+  });
+  for (const dropped of [false, true]) {
+    const w = await world(t, { 'index.html': HOME, 'about.html': 'About us\n', 'news.html': 'News\n' });
+    await w.unplug();
+    const first = await w.storage.commit({ message: 'Edit', author, changes: [{ path: 'index.html', content: RIVER }] });
+    const second = await w.storage.commit({ message: 'Edit', author, changes: [{ path: 'about.html', content: 'About the shop\n' }] });
+    assert.equal(dev(w.site, 'log', '-1', '--format=%an %at %B', first.commit!), dev(w.site, 'log', '-1', '--format=%an %at %B', second.commit!));
+    await w.plug();
+    await w.developer('news.html', 'News, by the developer\n');
+    const sent = w.remoteHead();
+    // The remote takes nothing, so what the list and the note say can be looked at.
+    await fs.writeFile(join(w.origin, 'hooks/pre-receive'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    // The second time a developer takes the newer one out in the moment before the rebase.
+    const m = await meddle(t, 'rebase', { before: dropped ? '"$GIT" reset -q --hard HEAD~1' : undefined });
+    await m.arm();
+    quiet(t);
+    later(t);
+    assert.equal(await w.storage.sync(), undefined);
+    assert.equal(m.fired(), true);
+    assert.equal(w.remoteHead(), sent);
+    const changed = (id: string) => dev(w.site, 'show', '--name-only', '--format=', id).trim();
+    const list = await ownList(w.site);
+    assert.deepEqual(list.map(changed), dropped ? ['index.html'] : ['index.html', 'about.html']);
+    assert.ok(list.every(id => id !== first.commit && id !== second.commit));
+    assert.equal((await read(w.site, '.git/' + UNSENT)).trim(), dropped ? second.commit : list[1], 'the waiting publish is never taken for the other one');
+    process.env.PATH = process.env.PATH!.split(delimiter).slice(1).join(delimiter);
+  }
+});
+
+test('a publish whose commit a developer rewrote at once is never reported as sent because an older one was', async t => {
+  const w = await world(t);
+  assert.equal((await w.storage.commit({ message: 'Edit about', author, changes: [{ path: 'about.html', content: 'About the shop\n' }] })).notSent, undefined);
+  const sent = w.remoteHead();
+  // The developer's own note takes the admin's line out, so the newest commit that has the line is the older one.
+  const reword = `${about}; "$GIT" -c user.name=Dev -c user.email=dev@example.invalid commit -q -a --amend -m 'Mine now'`;
+  const m = await meddle(t, '--grep=*|--format=%H%n%P%n%T', { before: reword });
+  await m.arm();
+  const done = await editHome(w.storage);
+  assert.equal(m.fired(), true);
+  assert.equal(done.notSent, 'developer');
+  assert.equal(w.remoteHead(), sent);
+  assert.equal(w.storage.notSent!(), true);
+});
+
+test('a note reworded in the moment after a publish goes out under the id it has by then', async t => {
+  const w = await world(t);
+  const m = await meddle(t, '--grep=*|--format=%H%n%P%n%T', { before: `"$GIT" -c user.name=Dev -c user.email=dev@example.invalid commit -q --amend -m 'Reworded'` });
+  await m.arm();
+  const done = await editHome(w.storage);
+  assert.equal(m.fired(), true);
+  assert.equal(done.notSent, undefined);
+  assert.equal(done.commit, w.head());
+  assert.equal(w.remoteHead(), w.head());
+  assert.equal(dev(w.origin, 'log', '-1', '--format=%s', 'main').trim(), 'Reworded');
+});
+
+test("with no remote to send to, no list of the admin's own commits is kept", async t => {
+  const dir = await repo(t);
+  const storage = createLocalStorage({ dir });
+  let last = '';
+  for (let i = 0; i < 10; i++) last = (await storage.commit({ message: 'Edit home', author, changes: [{ path: 'index.html', content: HOME + i + '\n' }] })).commit!;
+  assert.equal(dev(dir, 'rev-list', '--count', 'HEAD').trim(), '11');
+  await storage.revert(last, author);
+  assert.equal(existsSync(join(dir, '.git', OWN)), false);
+});
+
+const REBASE = (snap: string) => `rebase theirs; cp -R .git/rebase-merge '${snap}'; cp index.html '${snap}.home'`;
+
+/** The developer's rebase stopped on its clash and nobody touched it since. */
+async function assertTheirs(site: string, snap: string) {
+  assert.equal(existsSync(join(site, '.git/rebase-merge')), true, "the developer's rebase is still under way");
+  assert.deepEqual(await tree(join(site, '.git/rebase-merge')), await tree(snap));
+  assert.equal(await read(site, 'index.html'), await fs.readFile(snap + '.home', 'utf8'));
+  assert.match(await read(site, 'index.html'), /^<<<<<<< /m);
+}
+
+test('a rebase a developer starts while the admin is waiting for a remote that never answers is left alone', async t => {
+  const w = await world(t);
+  await w.developer('index.html', HOME.replace('Welcome to the shop', 'Welcome to our shop'));
+  dev(w.site, 'fetch', '-q', w.origin, 'main:refs/heads/theirs');
+  const snap = join(w.root, 'snap');
+  // The connection itself: the developer types their command while Git asks the remote what it has, and then it breaks off.
+  const line = join(w.root, 'line.sh');
+  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  await fs.writeFile(line, `#!/bin/sh\ncase "$*" in *upload-pack*) cd '${w.site}'; unset GIT_REFLOG_ACTION GIT_DIR GIT_WORK_TREE; '${real}' -c user.name=Dev -c user.email=dev@example.invalid ${REBASE(snap)};; esac\nexit 1\n`, { mode: 0o755 });
+  process.env.GIT_SSH_COMMAND = line;
+  t.after(() => {
+    delete process.env.GIT_SSH_COMMAND;
+  });
+  const storage = createLocalStorage({ dir: w.site, remote: 'ssh://example.invalid/site.git', branch: 'main' });
+  const done = await editHome(storage, HOME.replace('Welcome to the shop', 'Welcome, come in'));
+  assert.equal(done.notSent, 'unreachable');
+  await assertTheirs(w.site, snap);
+});
+
+test('a rebase a developer starts from the same commit onto the same remote commit as the admin is left alone', async t => {
+  const w = await world(t);
+  await w.developer('index.html', HOME.replace('Welcome to the shop', 'Welcome to our shop'));
+  dev(w.site, 'fetch', '-q', w.origin, 'main:refs/heads/theirs');
+  const snap = join(w.root, 'snap');
+  // Both start from the publish just made here. Only who started it differs.
+  const m = await meddle(t, 'pull|rebase', { before: `"$GIT" -c user.name=Dev -c user.email=dev@example.invalid ${REBASE(snap)}` });
+  await m.arm();
+  const done = await editHome(w.storage, HOME.replace('Welcome to the shop', 'Welcome, come in'));
+  assert.equal(m.fired(), true);
+  assert.equal(done.notSent, 'unreachable');
+  await assertTheirs(w.site, snap);
+});
+
+test('opening History commits nothing, and a refresh only ever moves forward', async t => {
+  const w = await world(t);
+  const start = w.head();
+  await put(w.site, { 'index.html': RIVER });
+  const before = dev(w.site, 'status', '--porcelain');
+  assert.equal((await w.storage.history({ limit: 5 })).length, 1);
+  assert.equal(w.head(), start, 'history made no commit');
+  await w.developer('about.html', 'About us, by the developer\n');
+  const remote = w.remoteHead();
+  later(t);
+  await w.storage.refresh!();
+  assert.equal(w.head(), start, 'with uncommitted files nothing moves');
+  assert.equal(dev(w.site, 'status', '--porcelain'), before);
+
+  await w.storage.snapshot!();
+  const kept = w.head();
+  assert.match(dev(w.site, 'log', '-1', '--format=%s'), /^Code update /);
+  later(t);
+  await w.storage.refresh!();
+  assert.equal(w.head(), kept, 'work here that the remote does not have is not rewritten');
+  assert.equal(w.remoteHead(), remote, 'and not pushed');
+
+  dev(w.site, 'reset', '-q', '--hard', start);
+  later(t);
+  await w.storage.refresh!();
+  assert.equal(w.head(), remote);
+  assert.equal(await read(w.site, 'about.html'), 'About us, by the developer\n');
+  assert.equal(Buffer.from((await w.storage.read('about.html'))!.bytes).toString(), 'About us, by the developer\n');
+});
+
+test('a refresh fills a folder that has no history yet', async t => {
+  const w = await world(t);
+  const fresh = createLocalStorage({ dir: join(w.root, 'fresh'), remote: w.origin, branch: 'main' });
+  await fresh.refresh!();
+  assert.equal(await read(join(w.root, 'fresh'), 'index.html'), HOME);
+  assert.equal(await fresh.head(), w.remoteHead());
+});
+
+test("a check in the repository that turns a change down is named, and nothing is saved", async t => {
+  const dir = await repo(t);
+  const s = await admin(t, createLocalStorage({ dir }));
+  const base = (await s.get('file?path=index.html')).body.sha;
+  const done = await s.post('publish', { message: 'Edit home', changes: [{ path: 'index.html', content: RIVER, baseSha: base }] });
+  await fs.mkdir(join(dir, '.git/hooks'), { recursive: true });
+  await fs.writeFile(join(dir, '.git/hooks/pre-commit'), '#!/bin/sh\necho "error: lint failed" >&2\nexit 1\n', { mode: 0o755 });
+  const errors = quiet(t);
+  const message = 'A check your developer set up for this site turned the change down, so nothing was saved. Ask your developer to look at that check, then try again.';
+  const again = await s.post('publish', { message: 'Edit again', changes: [{ path: 'index.html', content: HOME }] });
+  assert.equal(again.status, 409);
+  assert.deepEqual(again.body, { error: message });
+  const undo = await s.post('revert', { id: done.body.commit });
+  assert.equal(undo.status, 409);
+  assert.deepEqual(undo.body, { error: message });
+  assert.equal(await read(dir, 'index.html'), RIVER);
+  assert.equal(dev(dir, 'status', '--porcelain'), '');
+  assert.equal(errors.filter(e => /lint failed/.test(e)).length, 2, 'the developer finds the reason in the log');
 });

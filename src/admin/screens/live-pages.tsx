@@ -4,13 +4,15 @@ import { onSite, pageAddress } from '../../engine/discovery.ts';
 import { BASE, post, type Committed } from '../api.ts';
 import { slugFor } from './pages.tsx';
 import { discardPage, makePage } from '../new-page.ts';
-import { pageTitle } from '../lib.ts';
+import { pageTitle, siteBase } from '../lib.ts';
 import { afterCommit } from '../publish.ts';
-import { loadSite, useStore } from '../store.ts';
-import { Btn, Confirm, Field, Icon, Modal, Thumb, go } from '../ui.tsx';
+import { loadSite, reloadSite, useStore } from '../store.ts';
+import { Btn, Confirm, Field, Icon, Modal, Thumb, go, openPage } from '../ui.tsx';
+import { Unreadable } from './pages.tsx';
+import { words } from '../wording.ts';
 
 function open(url: string): void {
-  go(`/live/${encodeURIComponent(url)}`);
+  openPage(`/live/${encodeURIComponent(url)}`);
 }
 
 const pageSize = 12;
@@ -107,7 +109,7 @@ function DeletePageDialog({ url, onClose }: { url: string; onClose: () => void }
         <Btn kind="danger" busy={busy} onClick={remove}>Delete this page</Btn>
       </>
     }>
-      <p>Visitors who open {url} will see that the page does not exist. Links to it on other pages stay, so change those too. You can bring the page back from History.</p>
+      <p>{words('pageGone')} {url} will see that the page does not exist. Links to it on other pages stay, so change those too. You can bring the page back from History.</p>
       {error ? <p class="error-text" role="alert">{error}</p> : null}
     </Modal>
   );
@@ -141,7 +143,7 @@ export function LivePagesScreen() {
   if (!site) {
     return (
       <div class="empty">
-        {loading ? <span class="spin" /> : <><h2>The site could not be loaded</h2><Btn kind="primary" onClick={() => loadSite()}>Try again</Btn></>}
+        {loading ? <span class="spin" /> : <><h2>The site could not be loaded</h2><Btn kind="primary" onClick={() => reloadSite()}>Try again</Btn></>}
       </div>
     );
   }
@@ -166,15 +168,16 @@ export function LivePagesScreen() {
         <div class="row" style="max-width:100%">
           <input type="search" class="input search" aria-label="Search pages" placeholder="Search pages" value={q}
             onInput={(e) => { setPage(0); setQ(e.currentTarget.value); }} style="max-width:260px;min-width:0" />
-          <Btn size="sm" busy={loading || findingPages} onClick={() => { setPage(0); void loadSite(); }}>Refresh</Btn>
+          <Btn size="sm" busy={loading || findingPages} onClick={() => { setPage(0); void reloadSite(); }}>Refresh</Btn>
           {canAdd ? <Btn kind="primary" icon="plus" onClick={() => setAdding('')}>New page</Btn> : null}
         </div>
       </div>
 
+      <Unreadable files={site.unreadable} />
       {adding !== null ? <NewPageDialog from={adding || undefined} onClose={() => { setAdding(null); if (location.hash === '#/pages/new') go('/pages'); }} /> : null}
       {deleting ? <DeletePageDialog url={deleting} onClose={() => setDeleting('')} /> : null}
       {tossing ? (
-        <Confirm title="Throw away these changes?" danger yes="Throw away" body="This cannot be undone. Your live site stays as it is."
+        <Confirm title="Throw away these changes?" danger yes="Throw away" body={words('throwAway')}
           onClose={() => setTossing('')} onYes={() => discardPage(tossing)} />
       ) : null}
       {fresh.length ? (
@@ -222,7 +225,7 @@ export function LivePagesScreen() {
                   <b class="clip" style="display:block">{pageTitle(r.url)}</b>
                   <span class="small muted clip" style="display:block">{r.url}</span>
                 </div>
-                <a class="btn sm icon" href={(boot.liveUrl || '') + r.url} target="_blank" rel="noopener" aria-label="View this page" title="View this page"><Icon name="external" size={16} /></a>
+                <a class="btn sm icon" href={siteBase(boot) + r.url} target="_blank" rel="noopener" aria-label="View this page" title="View this page"><Icon name="external" size={16} /></a>
                 {canAdd ? <Btn size="sm" icon="copy" label="Start a new page from this one" onClick={() => setAdding(r.url)} /> : null}
                 {boot.parts && owner && r.url !== '/' ? <Btn size="sm" icon="trash" label="Delete this page" onClick={() => setDeleting(r.url)} /> : null}
                 <Btn size="sm" kind="primary" icon="pencil" onClick={() => open(r.url)}>Edit</Btn>

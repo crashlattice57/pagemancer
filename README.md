@@ -18,6 +18,9 @@ npx https://pagemancer.com/get
 
 It works out what the site is built with, starts it, and opens the editor in your browser. Choose a password and click the words you want to change. Your site's files stay as they are until you press Publish, and nothing leaves your computer. Press Ctrl+C to stop the editor and the site together.
 
+<!-- systems -->
+Linux is supported. macOS and Windows have not been verified yet. On Windows, use WSL.
+
 When a command can't go on, it stops with one sentence that says what is wrong and what to do next. `pagemancer help` lists the commands, and `pagemancer help serve` shows the options of one.
 
 ## Put it on your live site
@@ -111,7 +114,9 @@ Some text cannot be changed by clicking: sentences the code assembles from sever
 | Netlify Functions, Cloudflare Pages | A function using `pagemancer/web`. `pagemancer setup` writes it | GitHub |
 | Deno, Bun | `pagemancer/web` (untested) | GitHub |
 
-A hosted Next.js sample saved changes to GitHub, rebuilt after a publish and undid a heading change while preserving a later edit to another page. The static Vercel integration used a local stand-in. Netlify and Cloudflare checks used local runtimes with test storage. The static shell and hub ran on separate local servers.
+A hosted Next.js sample saved changes to GitHub, rebuilt after a publish and undid a heading change while preserving a later edit to another page. The static Vercel integration used a local stand-in. Netlify and Cloudflare checks used local runtimes with test storage. The static shell and hub ran on separate local servers. A site with its own Node server, rebuilt from Git on a hosting server, published a heading change and took it back. The Docker container runs beside a live site on a server, saving to a Git folder and pushing each publish.
+
+[What works today](docs/status.md) lists how each framework and host was tested, the known limits and where to get help.
 
 Step by step for each: [docs/install.md](docs/install.md). Every setting: [docs/settings.md](docs/settings.md). A settings file with a misspelled or unknown setting stops the command with a message that names it.
 
@@ -127,7 +132,7 @@ Step by step for each: [docs/install.md](docs/install.md). Every setting: [docs/
 
 ## Working on this project
 
-See [Contributing](CONTRIBUTING.md) for the release check and [Extending Pagemancer](docs/modules.md) for the framework, storage, sign-in and host interfaces. [SECURITY.md](SECURITY.md) explains what the owner and editor roles protect.
+See [Contributing](CONTRIBUTING.md) for the release check and [Extending Pagemancer](docs/modules.md) for the framework, storage, sign-in and host interfaces. [SECURITY.md](https://github.com/crashlattice57/pagemancer/blob/main/SECURITY.md) explains what the owner and editor roles protect.
 
 ```sh
 npm ci

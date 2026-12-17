@@ -22,3 +22,13 @@ export function tryText(bytes: Uint8Array): string | null {
     return null;
   }
 }
+
+/** A commit note as it is stored: line breaks and tabs stay, other control characters go. */
+export function cleanNote(text: string): string {
+  return text.replace(/[\u0000-\u0008\u000b-\u001f]/g, '');
+}
+
+/** A person's name or email as it is stored on a commit: one line, with no control characters. */
+export function cleanName(text: string): string {
+  return text.replace(/[\u0000-\u001f]/g, '');
+}

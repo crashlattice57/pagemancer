@@ -1,6 +1,7 @@
 import { Buffer } from 'node:buffer';
 import { gunzipSync } from 'node:zlib';
 import { GitHubError } from '../errors.ts';
+import { cleanName, cleanNote } from '../text.ts';
 import type { Author, Change, CommitInfo, CommitResult, Storage } from '../types.ts';
 
 type Options = {
@@ -221,7 +222,9 @@ export function createGitHubStorage(opts: Options & { root: string }): Storage {
   }
 
   type Edit = Change & { restore?: Entry };
-  async function write(message: string, author: Author, changes: Edit[]): Promise<CommitResult> {
+  async function write(message: string, by: Author, changes: Edit[]): Promise<CommitResult> {
+    const email = cleanName(by.email);
+    const author = { name: cleanName(by.name) || email, email };
     for (const { path } of changes) {
       if (path.includes('\\') || path.split('/').some(part => !part || part === '.' || part === '..')) {
         throw new Error('Invalid site path');
@@ -246,7 +249,7 @@ export function createGitHubStorage(opts: Options & { root: string }): Storage {
         );
         return { path: prefix + change.path, type: 'blob', mode, sha };
       });
-      const result = await api.publish(parent, tree, message.trimEnd() + '\n\nSite-Admin: ' + author.email, author);
+      const result = await api.publish(parent, tree, cleanNote(message).trimEnd() + '\n\nSite-Admin: ' + author.email, author);
       if (typeof result === 'string') {
         current = Promise.resolve(result);
         return { commit: result };
@@ -286,6 +289,35 @@ export function createGitHubStorage(opts: Options & { root: string }): Storage {
     };
   }
 
+  /** Every file one commit changed. One outside the site root starts with "../", and a moved file counts at both addresses. */
+  async function filesOf(id: string): Promise<CommitInfo['files']> {
+    if (!/^[0-9a-f]{7,64}$/.test(id)) return [];
+    // GitHub answers for a commit on any branch, and even in someone else's copy. Only one the site's own branch holds counts.
+    const branch = opts.branch.split('/').map(encodeURIComponent).join('/');
+    try {
+      const { status } = await api.request<{ status: string }>(`/compare/${id}...${branch}?per_page=1`);
+      if (status !== 'ahead' && status !== 'identical') return [];
+    } catch (error) {
+      if (error instanceof GitHubError && error.status === 404) return [];
+      throw error;
+    }
+    const at = (path: string) => (path.startsWith(prefix) ? path.slice(prefix.length) : '../' + path);
+    const revision = await details(id);
+    // Joining two lines of work is never one change to undo. Git's own answer for it is empty as well.
+    // GitHub lists at most 3,000 files, so a longer list may be missing some and is not one to judge by.
+    if (revision.parents.length > 1 || revision.files.length >= 3000) return [];
+    return revision.files.flatMap(({ filename, previous_filename, status }): CommitInfo['files'] => [
+      ...(status === 'renamed' && previous_filename ? [{ path: at(previous_filename), status: 'removed' as const }] : []),
+      { path: at(filename), status: status === 'renamed' || status === 'copied' ? 'added' : status === 'added' || status === 'removed' ? status : 'modified' },
+    ]);
+  }
+
+  /** Read the branch again the next time something is asked for. */
+  async function refresh() {
+    current = undefined;
+    trees.clear();
+  }
+
   /** Fetch many files at once. One download replaces one request per file. */
   async function warm(paths: string[]) {
     const id = await head();
@@ -309,7 +341,10 @@ export function createGitHubStorage(opts: Options & { root: string }): Storage {
 
   return {
     kind: 'github',
-    head, read, warm,
+    head, read, warm, filesOf, refresh,
+    // Every change is a commit on GitHub already, so there is nothing to collect and nothing waiting to be sent.
+    async snapshot() {},
+    sync: refresh,
     async list() {
       return Array.from(await files(await head()), ([path, { sha, size }]) => ({ path, sha, size }));
     },
@@ -344,10 +379,6 @@ export function createGitHubStorage(opts: Options & { root: string }): Storage {
       }
       const result = await write('Undo: ' + revision.commit.message.split(/\r?\n/)[0], author, changes);
       return result.conflicts ? { conflict: true } : { commit: result.commit };
-    },
-    async sync() {
-      current = undefined;
-      trees.clear();
     },
   };
 }

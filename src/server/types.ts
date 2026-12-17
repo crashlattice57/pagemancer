@@ -36,6 +36,11 @@ export interface SiteConfig {
   blockInEditor: string[];
   /** Called with a JSON body when something happens (publish, invite, change request). */
   webhook: string;
+  /** How a site folder with a Git remote is pushed. */
+  git: {
+    /** True to push a developer's own unpushed work in the folder along with the next publish. */
+    pushCodeUpdates: boolean;
+  };
   /** Groups of pages made from a template, such as blog posts. */
   collections: CollectionConfig[];
 }
@@ -85,8 +90,11 @@ export interface CommitInfo {
   files: { path: string; status: 'added' | 'modified' | 'removed' }[];
 }
 
-/** Why a saved change has not reached the publishing branch: someone changed the same lines there, or it could not be reached. */
-export type NotSent = 'conflict' | 'unreachable';
+/**
+ * Why a saved change has not reached the publishing branch: someone changed the same lines there, it could not be reached,
+ * or a developer has changes in this folder that they have not pushed and that would go out with it.
+ */
+export type NotSent = 'conflict' | 'unreachable' | 'developer';
 
 export interface CommitResult {
   commit?: string;
@@ -113,7 +121,16 @@ export interface Storage {
   history(opts: { path?: string; limit: number; skip?: number }): Promise<CommitInfo[]>;
   /** Undo one commit with a new commit. */
   revert(id: string, author: Author): Promise<{ commit?: string; conflict?: boolean; notSent?: NotSent }>;
-  /** Bring in changes made elsewhere (a pushed code change). Safe to call often. `caughtUp` means it sent changes an earlier push could not, and `commit` is the one it sent. */
+  /**
+   * The files one commit changed, read from Git by its exact id. Empty when the commit is not part of the published history.
+   * A file outside the site root is listed with a path that starts with "../".
+   */
+  filesOf?(id: string): Promise<CommitInfo['files']>;
+  /** Bring in what others pushed, when that needs nothing but moving forward. Never commits, pushes or rewrites anything, so a page that is only opened may call it. */
+  refresh?(): Promise<void>;
+  /** Commit what was changed in the folder outside the admin, so History is complete. */
+  snapshot?(): Promise<void>;
+  /** Bring in changes made elsewhere and send what is waiting. It can commit and push, so only something the person pressed may call it. `caughtUp` means it sent changes an earlier push could not, and `commit` is the one it sent. */
   sync(): Promise<{ caughtUp?: boolean; commit?: string } | void>;
   /** True while a saved change is waiting to reach the publishing branch. */
   notSent?(): boolean;

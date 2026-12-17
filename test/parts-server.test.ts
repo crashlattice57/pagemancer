@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { createAdmin, createFileState, createLocalStorage } from '../src/index.ts';
 import { moved } from '../src/admin/editor/parts.ts';
 import { buildImpact } from '../src/engine/impact.ts';
+import { merge3 } from '../src/engine/merge.ts';
 import { otherFiles } from '../src/engine/impact-scope.ts';
 
 const HOME = 'export default function Home() {\n  return <div>\n    <h1>Three Parks</h1>\n    <ul>\n      <li>Carry water.</li>\n      <li>Check the road.</li>\n    </ul>\n  </div>;\n}\n';
@@ -88,6 +89,24 @@ test('a new page is published as the copy the server makes, and only an owner de
   await assert.rejects(s.text(file.path));
   assert.equal((await s.call('revert', { id: gone.body.commit }, s.owner)).status, 200);
   assert.match(await s.text(file.path), /Pack warm layers/);
+});
+
+test('an editor can publish a new page together with wording that waited in the list of pages', async t => {
+  const s = await admin(t);
+  const router = "import About from './About';\n\nexport const title = 'Three Parks';\nexport const phone = '555 0100';\n\nexport const routes = [\n  { path: '/about', component: About },\n];\n";
+  await writeFile(join(s.dir, 'src/routes.tsx'), router);
+  await writeFile(join(s.dir, 'src/About.tsx'), 'export default function About() {\n  return <h1>About the parks</h1>;\n}\n');
+  const { status, body: { page } } = await s.call('source/page-copy', { from: '/about', to: '/winter', title: 'Winter' }, s.helper);
+  assert.equal(status, 200);
+  const list = page.files.find((f: any) => f.path === 'src/routes.tsx');
+  const both = merge3(list.base, router.replace('Three Parks', 'Winter in Three Parks'), list.content);
+  assert.deepEqual(both.conflicts, []);
+  const changes = page.files.map((f: any) => ({ path: f.path, content: f === list ? both.text : f.content, baseSha: f.sha }));
+  const done = await s.call('publish', { message: 'Add a page', changes, pages: [{ from: '/about', to: '/winter', title: 'Winter', day: page.day }] }, s.helper);
+  assert.equal(done.status, 200, JSON.stringify(done.body));
+  const now = await s.text('src/routes.tsx');
+  assert.match(now, /Winter in Three Parks/);
+  assert.match(now, /path: '\/winter'/);
 });
 
 test('words keep their place when parts are copied, removed and swapped', () => {

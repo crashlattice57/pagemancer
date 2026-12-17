@@ -8,6 +8,16 @@ export class StateError extends Error {
   }
 }
 
+/** A save that stopped because the version it replaces could not be kept first. Nothing was changed. */
+export class StateBackupError extends Error {
+  constructor(
+    readonly key: string,
+    readonly reason: string,
+  ) {
+    super(`The saved "${key}" data was not changed, because a copy of it could not be kept first: ${reason}`);
+  }
+}
+
 type Shape = (value: unknown) => boolean;
 
 const list: Shape = (v) => Array.isArray(v);

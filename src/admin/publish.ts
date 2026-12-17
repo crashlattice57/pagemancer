@@ -3,8 +3,9 @@ import { ApiError, get, post, type ChangeIn, type Committed, type NotSent, type 
 import { changesBetween, merge3, type Conflict } from '../engine/merge.ts';
 import { say } from './errors.ts';
 import { fileLabel, pageTitle } from './lib.ts';
-import { flushEdits, generation, unsettled } from './live-store.ts';
-import { clearPublished, dismissToast, flushDrafts, getState, loadSite, putDraft, setState, toast, type Draft, type State } from './store.ts';
+import { flushEdits, generation, staleFiles, unsettled } from './live-store.ts';
+import { clearPublished, dismissToast, flushDrafts, followPublished, getState, loadSite, pickAgain, putDraft, setState, toast, type Draft, type State } from './store.ts';
+import { words } from './wording.ts';
 
 export interface PendingConflict {
   path: string;
@@ -27,6 +28,8 @@ export interface PublishResult {
   error?: string;
   /** The change is saved but has not reached the live site yet. */
   notSent?: NotSent;
+  /** The site's own sentence about why it is waiting. */
+  reason?: string;
   /** Nothing went out, because a change has not reached its draft yet. */
   notSaved?: boolean;
   /** A page that was removed from the site while it was being edited here. */
@@ -38,10 +41,18 @@ export interface PublishResult {
 }
 
 export const NOT_SAVED = 'Some changes are not saved yet. Check your connection, then publish again.';
+/** Said when the only thing in the way is wording that waits to be put back after a code change. */
+export const CODE_MOVED = 'The site\'s code changed while you were editing, and one of your changes is being put back. Wait a moment, then publish again. If this message stays, open the page in the editor.';
+/** The sentence for a publish that is held up by wording that has not been saved. */
+export function notSavedSaid(waiting: string[] = unsettled()): string {
+  const moved = staleFiles();
+  return waiting.length > 0 && waiting.every((f) => moved.includes(f)) ? CODE_MOVED : NOT_SAVED;
+}
 
-const NOT_SENT: Record<NotSent, string> = {
-  conflict: 'Your change is saved, but it is not on the live site yet because a developer changed the same part of the page. Ask your developer to bring the two together.',
-  unreachable: 'Your change is saved, but it could not be sent to the live site yet. It will be sent again in a moment. If this message stays, ask your developer to check the site\'s connection.',
+const NOT_SENT: Record<NotSent, () => string> = {
+  developer: () => 'Saved. Other changes in this folder have not been pushed yet. Ask your developer to push them, and this goes out with them.',
+  conflict: () => words('conflict'),
+  unreachable: () => words('unreachable'),
 };
 
 let standing = 0;
@@ -50,7 +61,7 @@ let standing = 0;
  * Say how a change that was just saved went. Every screen that saves straight to the site ends here.
  * Returns true when the change is on its way to visitors, false when it is saved but not sent yet.
  */
-export function afterCommit(response: { notSent?: NotSent } | null | undefined, doneMessage: string): boolean {
+export function afterCommit(response: { notSent?: NotSent; reason?: string } | null | undefined, doneMessage: string): boolean {
   const why = response?.notSent;
   if (!why) {
     if (doneMessage) toast(doneMessage);
@@ -60,7 +71,9 @@ export function afterCommit(response: { notSent?: NotSent } | null | undefined, 
   if (site && !site.notSent) setState({ site: { ...site, notSent: true } });
   dismissToast(standing);
   // A standing notice, not a success message: it stays until it is closed or the change has been sent.
-  standing = toast(NOT_SENT[why] || NOT_SENT.unreachable, 'info', undefined, true);
+  // The site's own sentence comes first: it knows why this change is waiting.
+  const reason = typeof response?.reason === 'string' ? response.reason.trim() : '';
+  standing = toast(reason || (NOT_SENT[why] || NOT_SENT.unreachable)(), 'info', undefined, true);
   return false;
 }
 
@@ -124,8 +137,14 @@ function nameFor(path: string): string {
 export function rebase(d: Draft, theirs: string, theirSha: string, choices?: ('mine' | 'theirs')[]): Conflict[] {
   const r = merge3(d.baseContent, d.content, theirs, choices);
   if (r.conflicts.length && !choices) return r.conflicts;
+  // Wording and new pages that share a file are also kept apart, so both move along, with the same choices.
+  const along = (part: string | undefined) => {
+    if (part === undefined) return undefined;
+    const picks = merge3(d.baseContent, part, theirs).conflicts.map((c) => choices?.[r.conflicts.findIndex((x) => x.base === c.base && x.theirs === c.theirs)] ?? 'mine');
+    return merge3(d.baseContent, part, theirs, picks).text;
+  };
   // Positions recorded against the old code mean nothing in the combined text.
-  putDraft({ ...d, shape: undefined, steps: undefined, baseSha: theirSha, baseContent: theirs, content: r.text });
+  putDraft({ ...d, wording: along(d.wording), routes: along(d.routes), shape: undefined, steps: undefined, baseSha: theirSha, baseContent: theirs, content: r.text });
   return [];
 }
 
@@ -227,7 +246,7 @@ export async function publish(message: string, paths?: string[], pick?: Picker):
   const merged: string[] = [];
   // Every way to publish comes through here, so this is where unsaved wording is checked.
   const saved = await flushEdits();
-  if (saved.waiting.length) return { ok: false, merged, notSaved: true, error: NOT_SAVED };
+  if (saved.waiting.length) return { ok: false, merged, notSaved: true, error: notSavedSaid(saved.waiting) };
   for (let attempt = 0; attempt < 3; attempt++) {
     const s = getState();
     const left = leftOut(s.drafts, saved.stuck);
@@ -254,13 +273,20 @@ export async function publish(message: string, paths?: string[], pick?: Picker):
       if (d.page) pages.push({ from: d.page.from, to: d.page.to, title: d.page.title, day: d.page.day });
       if (d.steps?.length) steps[d.path] = d.steps.map(({ texts, at, op }) => ({ texts, at, op }));
     }
+    let again = 0;
     for (const [path, f] of Object.entries(s.staged)) {
       if (paths && !paths.includes(path)) continue;
-      changes.push({ path, base64: f.base64 });
+      if (pickAgain(f)) {
+        again++;
+        continue;
+      }
+      // A file that takes the place of one on the site says which version it replaces. A new file says nothing.
+      changes.push({ path, base64: f.base64, ...(typeof f.replaces === 'string' ? { baseSha: f.replaces } : {}) });
     }
     if (!changes.length) {
       const why = incomplete.length && !saved.stuck.length ? incompleteSaid(incomplete) : 'The changes that are left can\'t be saved.';
-      return { ok: false, merged, leftOut: [...left.keys()], incomplete, error: left.size ? `Nothing was published. ${why}` : 'There is nothing to publish.' };
+      const error = left.size ? `Nothing was published. ${why}` : again ? `Nothing was published. ${again === 1 ? 'One picture has' : `${again} pictures have`} to be picked again first.` : 'There is nothing to publish.';
+      return { ok: false, merged, leftOut: [...left.keys()], incomplete, error };
     }
     try {
       // A change that is saved but could not be sent on yet still counts as published here.
@@ -273,8 +299,14 @@ export async function publish(message: string, paths?: string[], pick?: Picker):
         ...partial.filter((p) => !newer.some((d) => d.path === p.path)).map((p) => keepNow({ ...p.draft, content: p.full }, p.sent)),
         ...newer.map((d) => keepNow(d, changes.find((c) => c.path === d.path)!.content!)),
       ].filter((k) => k !== undefined);
-      if (rest.length) await flushDrafts();
+      const files = Object.fromEntries(changes.filter((c) => c.base64 !== undefined).map((c) => [c.path, s.staged[c.path]]));
+      await followPublished(files);
+      // Always, not only when something stayed behind: a picture added while the request was on its
+      // way is in the list now, and it must be in the browser's own copy before the tab can close.
+      await flushDrafts();
       await loadSite(true);
+      // Also a file that was chosen while the list of files on the screen was still the old one.
+      await followPublished(files);
       let clash = false;
       for (const k of rest) {
         const how = await keepRest(k);
@@ -282,7 +314,10 @@ export async function publish(message: string, paths?: string[], pick?: Picker):
         clash ||= how === 'clash';
       }
       if (clash) toast(CLASH, 'info');
-      return { ok: true, commit: r.commit, live: r.live, merged, published: changes.map((c) => c.path), notSent: r.notSent, leftOut: [...left.keys()], incomplete };
+      // Once more, as the last thing: what was written above, and a picture added while the site
+      // was being read again, would otherwise wait for the short delay before a write.
+      await flushDrafts();
+      return { ok: true, commit: r.commit, live: r.live, merged, published: changes.map((c) => c.path), notSent: r.notSent, reason: r.reason, leftOut: [...left.keys()], incomplete };
     } catch (e) {
       if (!(e instanceof ApiError) || e.status !== 409 || !e.data?.conflicts) return { ok: false, merged, error: say(e) };
       const need: PendingConflict[] = [];
@@ -412,18 +447,26 @@ export function describe(paths: string[], pages: PageInfo[], staged: number): st
   return s || 'Update the site';
 }
 
-/** Ask the server until the published page is what visitors get, or time runs out. */
-export async function waitUntilLive(path: string, onTick?: (seconds: number) => void, limitSeconds = 240): Promise<boolean> {
+/** Said after a publish when the site has no address in its settings to look at. */
+export const UNCHECKED = 'Published. We can\'t check the live page from here, so open it to see the change.';
+
+/**
+ * Ask the server until the published page is what visitors get. 'slow' means time ran out, and
+ * 'unchecked' that the site cannot be looked at from here at all.
+ */
+export async function waitUntilLive(path: string, onTick?: (seconds: number) => void, limitSeconds = 240): Promise<'yes' | 'slow' | 'unchecked'> {
   const start = Date.now();
   for (;;) {
     try {
-      const r = await get<{ live: boolean }>(`live?path=${encodeURIComponent(path)}`);
-      if (r.live) return true;
+      const r = await get<{ live: boolean; checked?: false }>(`live?path=${encodeURIComponent(path)}`);
+      if (r.live) return 'yes';
+      // The site has no address in its settings to look at, so asking again gives the same answer.
+      if (r.checked === false) return 'unchecked';
     } catch {
       /* keep trying */
     }
     const waited = (Date.now() - start) / 1000;
-    if (waited > limitSeconds) return false;
+    if (waited > limitSeconds) return 'slow';
     onTick?.(Math.round(waited));
     await new Promise((r) => setTimeout(r, waited < 20 ? 2500 : 6000));
   }

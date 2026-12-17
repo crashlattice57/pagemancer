@@ -144,3 +144,21 @@ test('the kept copy is private even when the file it copies was not', async t =>
   if (process.platform !== 'win32') assert.equal((await fs.stat(file + '.bak')).mode & 0o777, 0o600);
   assert.deepEqual((await fs.readdir(dir)).filter(n => n.includes('.tmp-')), []);
 });
+
+test('a save that cannot keep a copy of the accounts says what happened and what to do', async t => {
+  const s = await admin(t);
+  const owner = await s.app.auth.createOwner('owner@example.invalid', 'Owner', PASSWORD);
+  const session = await s.app.auth.sessionFor(owner);
+  await fs.rm(s.file('users') + '.bak', { force: true });
+  await fs.mkdir(s.file('users') + '.bak');
+  const before = await fs.readFile(s.file('users'));
+  const real = console.error;
+  console.error = () => undefined;
+  t.after(() => {
+    console.error = real;
+  });
+  const invite = await s.call('POST', 'users', { email: 'editor@example.invalid', name: 'Editor', role: 'editor' }, session);
+  assert.equal(invite.status, 503);
+  assert.deepEqual(invite.body, { error: "The editor couldn't keep a safety copy of its saved sign-ins, so nothing was changed. Ask your developer to check that the editor's data folder has free space and can be written to, then try again." });
+  assert.deepEqual(await fs.readFile(s.file('users')), before);
+});

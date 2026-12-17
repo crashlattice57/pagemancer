@@ -2,6 +2,27 @@
 import { changedWords, plainText } from '../engine/merge.ts';
 import type { PageInfo, Site } from './api.ts';
 
+/**
+ * Where links to the site's own pages start. An editor that runs on a developer's own computer
+ * links to the site on that computer, never to a saved address of the live one.
+ */
+/** Whether this person may change a page's title, summary and other Google and sharing settings. The site refuses them from anyone else. */
+export function seoAllowed(boot: { user?: { role?: string } | null; editor: { seo: boolean } } | null | undefined): boolean {
+  return !!boot && (boot.user?.role === 'owner' || boot.editor.seo);
+}
+
+export function siteBase(boot: { local?: boolean; liveUrl?: string }): string {
+  return boot.local ? '' : boot.liveUrl || '';
+}
+
+/** What to say above the list of pages about the ones that are missing from it because they are not saved as UTF-8. */
+export function unreadableSaid(files: string[]): string {
+  const names = files.join(', ');
+  return files.length === 1
+    ? `1 page can't be edited here because it isn't saved as UTF-8: ${names}. Save it as UTF-8 and it will appear.`
+    : `${files.length} pages can't be edited here because they aren't saved as UTF-8: ${names}. Save them as UTF-8 and they will appear.`;
+}
+
 export function pageName(p: PageInfo): string {
   return p.h1 || p.title || p.path;
 }

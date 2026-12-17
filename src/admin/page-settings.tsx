@@ -6,7 +6,7 @@ import { readHead, writeHead, type HeadFields } from '../engine/head.ts';
 import { SourceDoc } from '../engine/source.ts';
 import { MediaPicker, fileUrl } from './media-lib.tsx';
 import { getState, putDraft, toast, useStore, type Draft } from './store.ts';
-import { resolveRef } from './lib.ts';
+import { resolveRef, seoAllowed } from './lib.ts';
 import { Btn, Field, Modal } from './ui.tsx';
 
 /** The unpublished version of a page if there is one, otherwise the page as it is on the site. */
@@ -18,13 +18,14 @@ export async function loadDraft(path: string): Promise<Draft> {
 }
 
 export function siteOrigin(): string {
-  return getState().boot?.liveUrl || location.origin;
+  const boot = getState().boot;
+  return boot?.publicUrl || boot?.liveUrl || location.origin;
 }
 
 export function PageSettingsForm({ path, url, initial, onSave, busy, onDirty }: { path: string; url: string; initial: HeadFields; onSave: (patch: Partial<HeadFields>) => void; busy?: boolean; onDirty?: (dirty: boolean) => void }) {
   const [v, setV] = useState<HeadFields>(initial);
   const [picking, setPicking] = useState(false);
-  const canSeo = useStore((s) => s.boot?.user?.role === 'owner' || !!s.boot?.editor.seo);
+  const canSeo = useStore((s) => seoAllowed(s.boot));
   useEffect(() => setV(initial), [path, initial.title, initial.description, initial.ogImage, initial.noindex, initial.ogTitle, initial.ogDescription]);
   const dirty = (Object.keys(v) as (keyof HeadFields)[]).some((k) => v[k] !== initial[k]);
   useEffect(() => onDirty?.(dirty), [dirty]);

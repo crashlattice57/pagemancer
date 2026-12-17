@@ -1,18 +1,21 @@
 import { render } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { BASE, get, setSignedOutHandler, type Boot, type Site } from './api.ts';
+import { seoAllowed, siteBase } from './lib.ts';
 import { getState, loadSite, restoreDrafts, setState, toast, unsavedWork, useStore } from './store.ts';
 import { markSvg } from './brand.ts';
-import { Btn, Icon, NotKept, SiteIcon, ProductBadge, Toasts, initials } from './ui.tsx';
+import { Btn, Icon, NotKept, SiteIcon, ProductBadge, Toasts, initials, pressedHistory } from './ui.tsx';
 import { signOut } from './session.ts';
 import { AuthScreen } from './screens/auth.tsx';
 import { OverviewScreen } from './screens/overview.tsx';
 import { PagesScreen } from './screens/pages.tsx';
 import { EditorScreen } from './screens/editor.tsx';
 import { LiveScreen } from './screens/live.tsx';
+import { pageFromHash } from './editor/live-editor.ts';
 import { LivePagesScreen } from './screens/live-pages.tsx';
 import { clearIndex, readIndex } from './source-index.ts';
 import { savePending, syncDrafts } from './live-store.ts';
+import { LostNotice } from './lost-words.tsx';
 import { MediaScreen } from './screens/media.tsx';
 import { SeoScreen } from './screens/seo.tsx';
 import { HistoryScreen } from './screens/history.tsx';
@@ -21,6 +24,7 @@ import { RequestsScreen } from './screens/requests.tsx';
 import { SettingsScreen } from './screens/settings.tsx';
 import { PublishDialog } from './screens/publish-dialog.tsx';
 import { clearCommitNotice, refreshDrafts } from './publish.ts';
+import { words } from './wording.ts';
 
 function useHash(): string {
   const [h, setH] = useState(location.hash.replace(/^#/, '') || '/');
@@ -183,7 +187,7 @@ function App() {
   if (hash.startsWith('/live/')) {
     return (
       <>
-        <LiveScreen key="live" url={decodeURIComponent(hash.slice(6)) || '/'} publishing={publishing} onPublish={() => setPublishing(true)} />
+        <LiveScreen key="live" url={pageFromHash(hash)} publishing={publishing} onPublish={() => setPublishing(true)} />
         {publishing ? <PublishDialog onClose={() => setPublishing(false)} /> : null}
         <Toasts />
       </>
@@ -193,11 +197,12 @@ function App() {
   const code = boot.mode === 'source';
   const route = '/' + (hash.split('/')[1] || '');
   // Titles and summaries of a site built from code are changed on the page itself, in the editor.
-  const items = NAV.filter((n) => (!n.owner || me.role === 'owner') && !(code && n.to === '/seo'));
+  const seo = !code && seoAllowed(boot);
+  const items = NAV.filter((n) => (!n.owner || me.role === 'owner') && (seo || n.to !== '/seo'));
   const screen =
     route === '/pages' ? (code ? <LivePagesScreen /> : <PagesScreen />) :
     route === '/media' ? <MediaScreen /> :
-    route === '/seo' && !code ? <SeoScreen /> :
+    route === '/seo' && seo ? <SeoScreen /> :
     route === '/history' ? <HistoryScreen /> :
     route === '/people' && me.role === 'owner' ? <PeopleScreen /> :
     route === '/requests' ? <RequestsScreen /> :
@@ -206,7 +211,7 @@ function App() {
 
   // The five places a phone shows along the bottom, chosen by what they are, not by where they sit in the list.
   const mobile = ['/', '/pages', '/media', '/history', '/settings'].flatMap((to) => items.find((n) => n.to === to) ?? []);
-  const siteAddress = boot.liveUrl || location.origin;
+  const siteAddress = siteBase(boot) || location.origin;
   const domain = siteAddress.replace(/^https?:\/\//, '').replace(/\/$/, '');
   return (
     <div class="shell">
@@ -223,7 +228,7 @@ function App() {
           {items.map((n) => (
             <>
               {n.group ? <div key={n.group} class="nav-label">{n.group}</div> : null}
-              <a key={n.to} href={`#${n.to}`} class={route === n.to ? 'on' : ''} aria-current={route === n.to ? 'page' : undefined} style={`--h:${n.hue}`}>
+              <a key={n.to} href={`#${n.to}`} class={route === n.to ? 'on' : ''} aria-current={route === n.to ? 'page' : undefined} style={`--h:${n.hue}`} onClick={n.to === '/history' ? pressedHistory : undefined}>
                 <Icon name={n.icon} size={20} />
                 {n.label}
               </a>
@@ -234,13 +239,13 @@ function App() {
           {pending > 0 ? (
             <div class="side-card">
               <b><span class="dot wait" />{pending} unpublished change{pending === 1 ? '' : 's'}</b>
-              <p>Visitors do not see {pending === 1 ? 'it' : 'them'} yet.</p>
+              <p>{words(pending === 1 ? 'unseenOne' : 'unseenMany')}</p>
               <Btn kind="go" size="sm" block onClick={() => setPublishing(true)}>Review and publish</Btn>
             </div>
           ) : notSent ? (
-            <div class="side-live"><span class="dot wait" />Saved changes are waiting to reach the live site.</div>
+            <div class="side-live"><span class="dot wait" />{words('waitingToSend')}</div>
           ) : (
-            <div class="side-live"><span class="dot live" />The live site is up to date</div>
+            <div class="side-live"><span class="dot live" />{words('upToDate')}</div>
           )}
           <div class="me">
             <span class="avatar">{initials(me.name || me.email)}</span>
@@ -275,21 +280,21 @@ function App() {
           <div class="pending-bar">
             <span class="dot wait" />
             <span class="grow">
-              {pending} unpublished change{pending === 1 ? '' : 's'}. Visitors do not see {pending === 1 ? 'it' : 'them'} yet.
+              {pending} unpublished change{pending === 1 ? '' : 's'}. {words(pending === 1 ? 'unseenOne' : 'unseenMany')}
             </span>
             <Btn kind="go" size="sm" onClick={() => setPublishing(true)}>Review and publish</Btn>
           </div>
         ) : notSent ? (
           <div class="pending-bar">
             <span class="dot wait" />
-            <span class="grow">Saved changes are waiting to reach the live site.</span>
+            <span class="grow">{words('waitingToSend')}</span>
           </div>
         ) : null}
-        <div class="page" key={route}><NotKept />{screen}</div>
+        <div class="page" key={route}><NotKept /><LostNotice />{screen}</div>
       </main>
       <nav class="tabbar">
         {mobile.map((n) => (
-          <a key={n.to} href={`#${n.to}`} class={route === n.to ? 'on' : ''}>
+          <a key={n.to} href={`#${n.to}`} class={route === n.to ? 'on' : ''} onClick={n.to === '/history' ? pressedHistory : undefined}>
             <Icon name={n.icon} size={21} />
             {n.short || n.label}
           </a>

@@ -142,7 +142,7 @@ test('init writes settings for a site it recognises and the result passes its ow
   assert.equal(JSON.parse(readFileSync(join(dir, SETTINGS), 'utf8')).basePath, '/pagemancer');
   const code = cli(['code', dir], { data });
   assert.equal(code.status, 0, code.err);
-  assert.match(code.out.trim(), /^[0-9a-f]{10}$/);
+  assert.match(code.out.trim(), /^[0-9a-f]{16}$/);
 });
 
 test('a slip in the settings file stops with the name of the setting', t => {
@@ -183,7 +183,7 @@ test('notes in the settings file and every documented setting are accepted', t =
   }));
   const r = cli(['code', dir], { data });
   assert.equal(r.status, 0, r.err);
-  assert.match(r.out.trim(), /^[0-9a-f]{10}$/);
+  assert.match(r.out.trim(), /^[0-9a-f]{16}$/);
 });
 
 test('an option a command does not have is named, with the one it resembles', t => {
@@ -236,7 +236,7 @@ test('a busy port and a system error are said in plain words', async t => {
   assert.match(debug.err, /^\s+at /m, 'the full error is there when asked for');
 });
 
-test('serve runs a site it was given, on the port it was given', { skip: process.platform === 'win32' }, async t => {
+test('serve runs a site it was given, on the port it was given', async t => {
   const { dir, data } = htmlSite(t);
   const probe = createServer();
   await new Promise<void>(ok => probe.listen(0, '127.0.0.1', ok));

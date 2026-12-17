@@ -154,6 +154,9 @@ Since 0.8.1 a storage that keeps a local copy and sends it on, as the built-in l
 
 - `notSent: 'conflict'` means the publishing branch changed on the same lines. The change stays saved and needs a developer.
 - `notSent: 'unreachable'` means the remote could not be reached. The storage sends the change again on a later `sync()`.
+- `notSent: 'developer'` (from 0.8.2) means the folder holds a developer's changes or commits that are not on the remote, so nothing was pushed. The change goes out once the developer has pushed, or at once when `git.pushCodeUpdates` is on.
+
+From 0.8.2 a storage can also offer `refresh()`, which brings in remote commits without committing or pushing anything and is safe to call while answering a read, `snapshot()`, which commits files changed outside the editor, and `filesOf(id)`, which lists the files one commit changed. The API calls `snapshot()` and `sync()` only from `POST /api/sync`, a publish or an undo, never from a read.
 
 The local storage remembers a failed push with a small file named `pagemancer-unsent` in the repository's Git folder. The file holds the id of the newest publish or undo that was not sent, and it is removed when a push succeeds. `sync()` pushes only while that file is there and only up to that commit, so it also catches up after a restart and never sends anything else on its own: commits a developer made after it stay in the checkout. If that commit is no longer part of the branch because a developer rewrote the history, `sync()` sends nothing, removes the file and logs one line. If the file can't be written, the storage remembers the commit in memory until the process ends and logs one line.
 

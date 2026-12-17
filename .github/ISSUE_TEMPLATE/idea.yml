@@ -1,0 +1,21 @@
+name: An idea or a request
+description: Something Pagemancer should do, or do differently.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What you are trying to do
+      description: The job on a real site, not the feature. For example "the client needs to swap the opening hours every season".
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: What you do today
+      description: How you get it done now, and what gets in the way.
+  - type: input
+    id: stack
+    attributes:
+      label: Framework and hosting
+      placeholder: Astro on Netlify

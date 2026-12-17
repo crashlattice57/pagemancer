@@ -7,7 +7,7 @@ npm ci
 npm run check
 ```
 
-Use a fresh copy of a [sample site](fixtures/README.md) when trying edits. From the Pagemancer checkout, run `node dist/cli.mjs doctor /path/to/sample` to see what setup will do. Run `node dist/cli.mjs setup /path/to/sample` and review the files before approving. Keep the sample in its own Git repository so its publish history stays separate.
+Use a fresh copy of a [sample site](https://github.com/crashlattice57/pagemancer/blob/main/fixtures/README.md) when trying edits. From the Pagemancer checkout, run `node dist/cli.mjs doctor /path/to/sample` to see what setup will do. Run `node dist/cli.mjs setup /path/to/sample` and review the files before approving. Keep the sample in its own Git repository so its publish history stays separate.
 
 ## Where to make a change
 
@@ -29,4 +29,4 @@ For an editor change, try a page in the affected sample. Edit, inspect the diff,
 
 ## Preparing a release
 
-Check the version in both package files, update the guides and run the release check from a clean checkout. Review `npm pack --dry-run` and the third-party notices inside the archive. Use `npm pack` to produce a local installable file. Attach it to the release twice, once under its own name and once as `pagemancer.tgz`, because the install commands point to that name on the newest release. The compatibility workflow runs tests only. Publishing a repository or a package is a separate step.
+Check the version in both package files, update the guides and run the release check from a clean checkout. Review `npm pack --dry-run` and the third-party notices inside the archive. Use `npm pack` to produce a local installable file. Attach it to the release twice, once under its own name and once as `pagemancer.tgz`, because the install commands point to that name on the newest release. The compatibility workflow runs tests only. Start it by hand from the Actions page before a release to run the check on macOS and Windows too, then update the systems named in `docs/status.md`, `README.md` and `website/build.mjs` from the result. Publishing a repository or a package is a separate step.

@@ -3,8 +3,9 @@ import { post, type Committed, type MediaInfo, type Site } from '../api.ts';
 import { mediaUsage, pageName, publicAddress } from '../lib.ts';
 import { fileUrl, prepareImage, stageUploads } from '../media-lib.tsx';
 import { afterCommit } from '../publish.ts';
-import { getState, loadSite, stageFile, toast, unstageFile, useStore } from '../store.ts';
+import { getState, loadSite, reloadSite, stageFile, toast, unstageFile, useStore } from '../store.ts';
 import { Btn, Confirm, Icon, Modal, bytes, copyText, go } from '../ui.tsx';
+import { words } from '../wording.ts';
 
 const fileName = (path: string) => path.split('/').pop()!;
 const fileType = (path: string) => path.split('.').pop()!.toUpperCase().replace(/^JPEG$/, 'JPG');
@@ -87,9 +88,9 @@ function FileDetails({ file, pages, canEdit, onClose }: {
   if (confirm) return (
     <Confirm title="Delete this file?" danger yes="Delete" onClose={() => setConfirm(false)} onYes={remove}
       body={<div class="col" style="overflow-wrap:anywhere">
-        <p>This deletes <b>{name}</b> from the live site right away. You can bring it back from History.{pending && ' It also removes the unpublished replacement.'}</p>
+        <p>This deletes <b>{name}</b> {words('fileOff')} You can bring it back from History.{pending && ' It also removes the unpublished replacement.'}</p>
         {pages.length > 0 && <>
-          <p>These pages still use the file. Visitors may see a missing picture or a broken link.</p>
+          <p>{words('fileUsed')}</p>
           <ul style="margin:0;padding-left:20px">{pages.map((p) => <li key={p.path}>{p.name}</li>)}</ul>
         </>}
       </div>}
@@ -143,7 +144,7 @@ export function MediaScreen() {
   const [selected, setSelected] = useState('');
   const [busy, setBusy] = useState(false);
   const [over, setOver] = useState(false);
-  const usage = useMemo(() => site && usageFor(site, boot?.liveUrl || ''), [site, boot?.liveUrl]);
+  const usage = useMemo(() => site && usageFor(site, boot?.publicUrl || boot?.liveUrl || ''), [site, boot?.publicUrl, boot?.liveUrl]);
   const files = useMemo(() => {
     const saved = new Map(site?.media.map((m) => [m.path, m]));
     const fresh = Object.entries(staged).reverse().map(([path, f]) => ({
@@ -226,7 +227,7 @@ export function MediaScreen() {
       </div>
       {!site ? <div class="empty">{siteLoading ? <span class="spin" /> : <>
         <h2>Couldn’t load your files</h2><p>Try loading your site again.</p>
-        <Btn onClick={() => loadSite()}>Try again</Btn>
+        <Btn onClick={() => reloadSite()}>Try again</Btn>
       </>}</div> : <>
         {canEdit && <div class={over ? 'drop over' : 'drop'} style={over ? 'position:fixed;inset:12px;z-index:80;display:grid;place-items:center;pointer-events:none' : 'padding:12px'}>
           <span class="row" style="justify-content:center"><Icon name="upload" />{over ? 'Drop files to upload' : 'Drop files anywhere on this screen'}</span>

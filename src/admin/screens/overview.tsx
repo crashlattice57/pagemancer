@@ -1,17 +1,18 @@
 /** The first screen: the site as it looks now, what is waiting, what changed lately, and the daily jobs one press away. */
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { get, type Commit } from '../api.ts';
-import { ISSUE_LABEL, fileLabel, findIssues, pageName, type IssueKind } from '../lib.ts';
-import { loadSite, unsavedWork, useStore } from '../store.ts';
-import { BrowserFrame, Btn, Icon, Thumb, bytes, go, initials, timeAgo } from '../ui.tsx';
+import { ISSUE_LABEL, fileLabel, findIssues, pageName, siteBase, type IssueKind } from '../lib.ts';
+import { onlyLists, reloadSite, unsavedWork, useStore } from '../store.ts';
+import { BrowserFrame, Btn, Icon, Thumb, bytes, go, initials, openPage, pressedHistory, timeAgo } from '../ui.tsx';
 import { NewPageDialog } from './pages.tsx';
+import { words } from '../wording.ts';
 
 function edit(path: string): void {
-  go(`/edit/${encodeURIComponent(path)}`);
+  openPage(`/edit/${encodeURIComponent(path)}`);
 }
 
 function editLive(url: string): void {
-  go(`/live/${encodeURIComponent(url)}`);
+  openPage(`/live/${encodeURIComponent(url)}`);
 }
 
 const DAY = 86400000;
@@ -102,7 +103,7 @@ export function OverviewScreen({ onReview }: { onReview: () => void }) {
   const staged = useStore((s) => s.staged);
   const pending = useStore((s) => unsavedWork(s));
   /** Wording that has not reached a draft yet, so it has no row of its own below. */
-  const unsaved = useStore((s) => s.live.unsaved.filter((f) => !s.drafts[f] || s.drafts[f].listsPages).length);
+  const unsaved = useStore((s) => s.live.unsaved.filter((f) => !s.drafts[f] || onlyLists(s.drafts[f])).length);
   const [commits, setCommits] = useState<Commit[] | null>(null);
   /** The list of changes could not be read. That is not the same as a site nobody has changed yet. */
   const [failed, setFailed] = useState(false);
@@ -142,7 +143,7 @@ export function OverviewScreen({ onReview }: { onReview: () => void }) {
   if (!site) {
     return (
       <div class="empty">
-        {loading ? <span class="spin" /> : <><h2>The site could not be loaded</h2><Btn kind="primary" onClick={() => loadSite()}>Try again</Btn></>}
+        {loading ? <span class="spin" /> : <><h2>The site could not be loaded</h2><Btn kind="primary" onClick={() => reloadSite()}>Try again</Btn></>}
       </div>
     );
   }
@@ -168,7 +169,7 @@ export function OverviewScreen({ onReview }: { onReview: () => void }) {
   const collection = boot.collections.find((c) => site.pages.some((p) => p.path.startsWith(c.dir.replace(/\/+$/, '') + '/')));
   const collectionStart = collection ? collection.template || site.pages.find((p) => p.path.startsWith(collection.dir.replace(/\/+$/, '') + '/'))!.path : '';
 
-  const address = (boot.liveUrl || location.origin).replace(/^https?:\/\//, '').replace(/\/$/, '');
+  const address = (siteBase(boot) || location.origin).replace(/^https?:\/\//, '').replace(/\/$/, '');
   const fixPages = new Set(issues.map((i) => i.page)).size;
   const addNew = () => setAdding(collection ? collectionStart : true);
 
@@ -178,9 +179,9 @@ export function OverviewScreen({ onReview }: { onReview: () => void }) {
         <div style="min-width:0">
           <div class="eyebrow">
             <span class={`dot ${pending ? 'wait' : 'live'}`} />
-            {pending ? `${pending} unpublished change${pending === 1 ? '' : 's'}` : 'Live'}
+            {pending ? `${pending} unpublished change${pending === 1 ? '' : 's'}` : words('status')}
             <span class="bar" />
-            <a href={boot.liveUrl || '/'} target="_blank" rel="noopener">{address}</a>
+            <a href={siteBase(boot) || '/'} target="_blank" rel="noopener">{address}</a>
           </div>
           <h1>{first ? `${greeting()}, ${first}` : boot.siteName}</h1>
           <p>
@@ -214,10 +215,10 @@ export function OverviewScreen({ onReview }: { onReview: () => void }) {
           <span class={`ic ${pending || notSent ? 'warn' : 'ok'}`}><Icon name={pending || notSent ? 'clock' : 'check'} size={18} /></span>
           <div class="k">Waiting to publish</div>
           <div class="v">{pending}</div>
-          <div class="s">{pending ? 'Visitors do not see these yet' : notSent ? 'Saved changes are waiting to reach the live site.' : 'The live site is up to date'}</div>
+          <div class="s">{pending ? words('unseen') : notSent ? words('waitingToSend') : words('allPublished')}</div>
         </button>
         {code ? (
-          <a class="card stat" href="#/history" style="text-decoration:none;color:inherit">
+          <a class="card stat" href="#/history" style="text-decoration:none;color:inherit" onClick={pressedHistory}>
             <span class="ic orange"><Icon name="history" size={18} /></span>
             <div class="k">Last change</div>
             <div class="v word">{last ? timeAgo(last.date) : failed ? 'Not loaded' : 'None yet'}</div>
@@ -240,10 +241,10 @@ export function OverviewScreen({ onReview }: { onReview: () => void }) {
               <div class="card-head plain">
                 <div>
                   <h2>Your site right now</h2>
-                  <span class="small muted">{!code && drafts[home.path] ? 'Showing your unpublished changes' : 'The home page as visitors see it'}</span>
+                  <span class="small muted">{!code && drafts[home.path] ? 'Showing your unpublished changes' : words('homeNow')}</span>
                 </div>
                 <div class="row">
-                  <a class="btn sm" href={(boot.liveUrl || '') + home.url} target="_blank" rel="noopener"><Icon name="external" size={16} />View</a>
+                  <a class="btn sm" href={siteBase(boot) + home.url} target="_blank" rel="noopener"><Icon name="external" size={16} />View</a>
                   <Btn size="sm" kind="primary" icon="pencil" onClick={openHome}>Edit</Btn>
                 </div>
               </div>
@@ -259,14 +260,14 @@ export function OverviewScreen({ onReview }: { onReview: () => void }) {
           <div class="card">
             <div class="card-head plain">
               <h2>Changes over time</h2>
-              <a class="btn sm quiet" href="#/history">All history<Icon name="arrow" size={15} /></a>
+              <a class="btn sm quiet" href="#/history" onClick={pressedHistory}>All history<Icon name="arrow" size={15} /></a>
             </div>
             {commits === null ? (
               <div class="empty"><span class="spin" /></div>
             ) : failed ? (
               <div class="empty">
                 <p>The list of changes could not be loaded.</p>
-                <Btn onClick={() => { setCommits(null); setAgain((n) => n + 1); }}>Try again</Btn>
+                <Btn onClick={() => { pressedHistory(); setCommits(null); setAgain((n) => n + 1); }}>Try again</Btn>
               </div>
             ) : !commits.length ? (
               <div class="empty"><p>Nothing has been changed yet. Your first edit will show up here.</p></div>
@@ -307,7 +308,7 @@ export function OverviewScreen({ onReview }: { onReview: () => void }) {
                 <span class="pill warn">{pending}</span>
               </div>
               <div class="list">
-                {Object.values(drafts).filter((d) => !d.listsPages).slice(0, 6).map((d) => (
+                {Object.values(drafts).filter((d) => !onlyLists(d)).slice(0, 6).map((d) => (
                   <button type="button" key={d.path} class="item tap" onClick={() => (d.page ? editLive(d.page.to) : code && !/\.html?$/i.test(d.path) ? (pageOf(d.path) ? editLive(pageOf(d.path)!) : go('/pages')) : edit(d.path))}>
                     <span class="ic warn"><Icon name="pages" size={18} /></span>
                     <div class="grow">
@@ -353,7 +354,7 @@ export function OverviewScreen({ onReview }: { onReview: () => void }) {
                 <span class="ic pink"><Icon name="upload" size={20} /></span>
                 <span><b>Upload images</b><small>Large photos are made web-sized for you</small></span>
               </a>
-              <a class="action" href="#/history">
+              <a class="action" href="#/history" onClick={pressedHistory}>
                 <span class="ic orange"><Icon name="undo" size={20} /></span>
                 <span><b>Undo a change</b><small>Every publish is kept and can be taken back</small></span>
               </a>

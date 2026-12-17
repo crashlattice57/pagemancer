@@ -12,6 +12,7 @@ const version = JSON.parse(read('../package.json')).version;
 const DOCS = [
   ['setup', 'Setup wizard', 'Open the editor on your computer, then put it on your live site.'],
   ['install', 'Installing by host', 'Steps for your own server, Docker, Vercel, Next.js, Netlify, Cloudflare Pages and static hosts.'],
+  ['status', 'What works today', 'How each framework and host was tested, the known limits and where to get help.'],
   ['settings', 'Settings', 'Every setting and environment variable, and what happens when you leave it out.'],
   ['discovery', 'Finding pages', 'How Pagemancer finds the pages on a framework site.'],
   ['shared-content', 'Shared content', 'What happens when the same words appear on several pages.'],
@@ -43,7 +44,7 @@ const page = ({ url, title, description, body, cls = '', ld, extra = '' }) => `<
 <body class="${cls}"><a class="skip" href="#main">Skip to the page</a>
 <header class="top"><div class="wrap"><a class="logo" href="/">${mark.replace('<svg ', '<svg aria-hidden="true" ')}Pagemancer</a><nav aria-label="Main"><a href="/#how">How it works</a><a href="/#setup">Setup</a><a class="keep" href="/docs/">Docs</a><a class="keep" href="${REPO}">GitHub</a></nav></div></header>
 <main id="main">${body}</main>
-<footer><div class="wrap foot"><p>Pagemancer is made by <a href="https://mooreiq.ai/">Moore IQ</a>, which builds custom software and automation for businesses. MIT licensed.</p><nav aria-label="Footer"><a href="/docs/">Docs</a><a href="/docs/setup/">Setup</a><a href="/docs/install/">Install</a><a href="/docs/modules/">Extend it</a><a href="${REPO}">GitHub</a></nav></div></footer>
+<footer><div class="wrap foot"><p>Pagemancer is made by <a href="https://mooreiq.ai/">Moore IQ</a>, which builds custom software and automation for businesses. MIT licensed.</p><nav aria-label="Footer"><a href="/docs/">Docs</a><a href="/docs/setup/">Setup</a><a href="/docs/install/">Install</a><a href="/docs/status/">What works today</a><a href="/docs/modules/">Extend it</a><a href="${REPO}">GitHub</a></nav></div></footer>
 ${extra}</body></html>`;
 const save = (url, html) => { const f = path.join(out, url, 'index.html'); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, html); };
 const maker = { '@type': 'Organization', name: 'Moore IQ', url: 'https://mooreiq.ai/' };
@@ -52,7 +53,7 @@ const homeText = 'A free, open source editor for Next.js, Astro, SvelteKit, Vite
 save('/', page({ url: '/', title: 'Pagemancer | Let clients edit the site you coded', description: homeText,
   body: read('src/home.html').replace('<!--FAQ-->', FAQ.map(([q, a]) => `<details><summary>${esc(q)}</summary><p>${esc(a)}</p></details>`).join('\n')),
   extra: read('src/panel.html') + `<script type="module" src="${js}"></script>`,
-  ld: { '@context': 'https://schema.org', '@graph': [{ '@type': 'WebSite', name: 'Pagemancer', url: SITE + '/' }, { '@type': 'SoftwareApplication', name: 'Pagemancer', applicationCategory: 'DeveloperApplication', operatingSystem: 'Any', softwareVersion: version, downloadUrl: REPO + '/releases', description: homeText, url: SITE + '/', image: SITE + '/static/og.png', license: 'https://opensource.org/license/mit', offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, author: maker }] } }));
+  ld: { '@context': 'https://schema.org', '@graph': [{ '@type': 'WebSite', name: 'Pagemancer', url: SITE + '/' }, { '@type': 'SoftwareApplication', name: 'Pagemancer', applicationCategory: 'DeveloperApplication', operatingSystem: 'Linux', softwareVersion: version, downloadUrl: REPO + '/releases', description: homeText, url: SITE + '/', image: SITE + '/static/og.png', license: 'https://opensource.org/license/mit', offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, author: maker }] } }));
 
 const side = cur => `<nav class="side" aria-label="Docs"><a href="/docs/"${cur ? '' : ' aria-current="page"'}>Overview</a>${DOCS.map(([s, t]) => `<a href="/docs/${s}/"${s === cur ? ' aria-current="page"' : ''}>${t}</a>`).join('')}</nav>`;
 const status = `<p class="status">These docs cover version ${version}. <a href="${REPO}">See the code on GitHub</a>.</p>`;

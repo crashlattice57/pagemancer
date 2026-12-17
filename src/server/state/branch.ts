@@ -7,6 +7,8 @@ export function createBranchState(opts: {
   repo: string; branch: string; token: string; apiUrl?: string; fetch?: typeof fetch;
 }): StateStore {
   const api = githubClient(opts);
+  /** GitHub said the repository is private. Asked before the first save after each start, because that can change. */
+  let isPrivate = false;
 
   async function snapshot<T>(key: string) {
     if (!/^[\w-]+(?:\/[\w-]+)*$/.test(key)) throw new Error('Invalid state key');
@@ -36,9 +38,10 @@ export function createBranchState(opts: {
         const next = fn(structuredClone(value));
         if (next === undefined) return value;
         // Names, emails and password hashes must not land where anyone can read them.
-        if (!parent && (await api.isPublic())) {
+        if (!isPrivate && (await api.isPublic())) {
           throw new HttpError(409, `${opts.repo} is public on GitHub, so sign-ins kept there could be read by anyone. Make the repository private, or keep sign-ins somewhere else. The settings guide shows how.`);
         }
+        isPrivate = true;
         const content = JSON.stringify(next);
         const sha = await api.upload(content);
         const result = await api.publish(parent, [{ path, mode: '100644', type: 'blob', sha }], 'Update ' + path);

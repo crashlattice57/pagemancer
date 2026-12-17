@@ -4,7 +4,8 @@ import { ApiError, get, post, type Commit, type Committed } from '../api.ts';
 import { codeWords, fileLabel, isWordingFile, pageName } from '../lib.ts';
 import { afterCommit } from '../publish.ts';
 import { loadSite, toast, useStore } from '../store.ts';
-import { Btn, Confirm, Icon, clock, dayLabel, go, initials } from '../ui.tsx';
+import { Btn, Confirm, Icon, clock, dayLabel, go, initials, pressedHistory } from '../ui.tsx';
+import { words } from '../wording.ts';
 
 const batchSize = 40;
 type PageChange = {
@@ -123,7 +124,7 @@ function HistoryRow({ entry, name, cache, onUndo, disabled }: {
               {page.layout > 0 && <p class="small muted">{page.layout} layout or code change{page.layout === 1 ? '' : 's'}</p>}
             </section>
           ))}
-          {details.some((p) => p.error) && <Btn onClick={expand}>Try again</Btn>}
+          {details.some((p) => p.error) && <Btn onClick={() => { pressedHistory(); void expand(); }}>Try again</Btn>}
           {otherFiles > 0 && <p class="small muted">{otherFiles} {otherFiles === 1 ? 'other file changed' : 'other files changed'}.</p>}
           {!files.length && <p class="small muted">There are no page changes to show.</p>}
         </>)}
@@ -168,7 +169,7 @@ export function HistoryScreen() {
     setEntries([]);
     setMore(false);
     const [, site] = await Promise.all([load(0), loadSite(true)]);
-    afterCommit(r, 'Undone. It is live as soon as the site finishes updating.');
+    afterCommit(r, words('undone'));
     if (!site) toast('Couldn’t refresh the pages. Reload to see the latest version.', 'error');
   }
 
@@ -205,7 +206,7 @@ export function HistoryScreen() {
       {!days.size && (loading ? <div class="empty"><span class="spin" /></div> : <div class="card empty">
         {failed ? <>
           <h2>Couldn’t load history</h2><p>Try loading your changes again.</p>
-          <Btn onClick={() => load(entries.length)}>Try again</Btn>
+          <Btn onClick={() => { pressedHistory(); void load(entries.length); }}>Try again</Btn>
         </> : entries.length ? <>
           <h2>No matching changes</h2><p>Try another filter{more ? ' or look through older changes' : ''}.</p>
           <Btn onClick={() => setFilter('All changes')}>Show all changes</Btn>
@@ -220,7 +221,7 @@ export function HistoryScreen() {
       {undo && <Confirm title="Undo this change?" yes="Undo" danger onClose={() => setUndo(null)} onYes={() => revert(undo)}
         body={<div class="col" style="overflow-wrap:anywhere">
           <b>{undo.message}</b>
-          <p>This will undo the change on the live site. Files it added will be removed and files it deleted will be restored. Your unpublished changes will stay as they are.</p>
+          <p>{words('undo')} Files it added will be removed and files it deleted will be restored. Your unpublished changes will stay as they are.</p>
         </div>} />}
     </>
   );

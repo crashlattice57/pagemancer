@@ -4,7 +4,7 @@
  */
 import { Auth, type AuthProvider, passwordProblem, publicUser, safeEqual, sha256, token as newToken, validEmail } from './auth.ts';
 import { classifyPath, isImagePath, isMediaPath, matcher, pageUrl, safeRelative } from './config.ts';
-import { addsRisk, codeProblem, svgProblem } from './guard.ts';
+import { addsRisk, codeProblem, movesSections, pageSettings, svgProblem } from './guard.ts';
 import { pageMeta, type PageMeta } from './pages.ts';
 import { sectionOrder } from '../engine/section-order.ts';
 import { componentValues, type EditableComponent } from '../engine/components.ts';
@@ -13,11 +13,14 @@ import { blocksAt, changeBlock, type BlockOp, type BlockSite } from '../engine/b
 import { indexFile } from '../engine/live-index.ts';
 import type { SourceFile } from '../engine/live-types.ts';
 import { writeEntries } from '../engine/live-write.ts';
-import { copyPage, PageError, pageSource, removePage } from '../engine/page-copy.ts';
+import { readHead, writeHead } from '../engine/head.ts';
+import { besidePage, copyPage, isBeside, maybeBeside, PageError, pageSource, removePage, runsOnServer } from '../engine/page-copy.ts';
+import { SourceDoc } from '../engine/source.ts';
 import { HttpError, ownerError } from './errors.ts';
-import { Limiter, waitMessage, type Limit } from './limit.ts';
+import { Limiter, waitMessage, Window, type Limit } from './limit.ts';
 import { discoverRoutes, type RouteProvider } from './modules.ts';
 import { readText, tryText } from './text.ts';
+import { markSvg } from '../admin/brand.ts';
 import type { Change, ChangeRequest, Env, NotSent, Role, SiteConfig, StateStore, Storage, User } from './types.ts';
 import { addRedirectLine, addVercelRedirect, forwardPage, updateSitemap, type SitemapOps } from './upkeep.ts';
 
@@ -38,6 +41,8 @@ export interface AppDeps {
   routes?: readonly RouteProvider[];
   components?: readonly EditableComponent[];
   fetch?: typeof fetch;
+  /** The editor runs on somebody's own computer, started by the plain command. Nothing here is live, and nothing may leave for the live site. */
+  local?: boolean;
 }
 
 /** Access to the files a framework site is built from (everything in the repository, not only pages). */
@@ -98,6 +103,18 @@ const MAX_BODY_BYTES = 60 * 1024 * 1024;
 /** Nobody has signed in yet, so all that is expected is a small form. */
 const MAX_OPEN_BODY_BYTES = 16 * 1024;
 const SETUP_TRIES: Limit = ['setup', 20];
+/** How often one address may ask, within a minute, before anybody has signed in. A whole office can share an address. */
+const BOOTS = 240;
+const SETUPS = 30;
+/** How long it is remembered that the site has an owner. */
+const OWNER_KNOWN = 30_000;
+/** What the live check waits for and reads at most. */
+const LIVE_WAIT = 10_000;
+const LIVE_BYTES = 2 * 1024 * 1024;
+/** How many times a page that moved is followed to its new address. */
+const LIVE_STEPS = 5;
+const SERVER_PAGE = 'This page runs code on the server, so only an owner can copy it. Start from another page, or ask an owner.';
+const NO_STRUCTURE = 'You do not have permission to move sections.';
 
 const TYPES: Record<string, string> = {
   html: 'text/html; charset=utf-8',
@@ -166,6 +183,8 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
   const isPage = matcher(cfg.pages);
   const isExcluded = matcher(cfg.exclude);
   const doFetch = deps.fetch || fetch;
+  const boots = new Window(BOOTS);
+  const setups = new Window(SETUPS);
 
   // ------------------------------------------------------------ helpers
 
@@ -268,12 +287,31 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
     return u;
   }
 
+  let ownerSeen = 0;
+  let asking: Promise<boolean> | undefined;
+
+  /** Whether the site has an owner yet. Remembered for a moment, so a stranger cannot make the server read the accounts over and over. */
+  async function hasOwner(): Promise<boolean> {
+    if (Date.now() - ownerSeen < OWNER_KNOWN) return true;
+    const mine = (asking ??= auth.users().then((list) => list.length > 0).finally(() => (asking = undefined)));
+    const yes = await mine;
+    if (yes) ownerSeen = Date.now();
+    return yes;
+  }
+
+  /** Called after every change to the accounts. */
+  function accountsChanged(): void {
+    ownerSeen = 0;
+    asking = undefined;
+  }
+
   function can(u: User, what: keyof SiteConfig['editor']): boolean {
     return u.role === 'owner' || cfg.editor[what];
   }
 
   function hook(event: string, data: Record<string, unknown>): void {
-    if (!cfg.webhook) return;
+    // On somebody's own computer nothing is live, so the live site's host is told nothing.
+    if (!cfg.webhook || deps.local) return;
     doFetch(cfg.webhook, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -290,7 +328,13 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
     return json({ commit: r.commit, ...more, ...(r.notSent ? { notSent: r.notSent } : {}) });
   }
 
-  /** Bring in changes made elsewhere. When that also sent a change an earlier publish could not, the host hears of it now. */
+  /** Bring in changes made elsewhere, for a page that is only opened. Never commits or pushes: a link on another site can make a signed-in person open one. */
+  async function refresh(): Promise<void> {
+    // A storage made by a site's own developer may have no refresh. Its sync may push, so it waits for a press.
+    await storage.refresh?.().catch(() => undefined);
+  }
+
+  /** Bring in changes made elsewhere and send what is waiting. When that sent a change an earlier publish could not, the host hears of it now. */
   async function sync(): Promise<void> {
     const r = await storage.sync().catch(() => undefined);
     if (r && r.caughtUp) hook('publish', { by: '', message: 'Saved changes sent', files: [], commit: r.commit ?? (await storage.head().catch(() => '')) });
@@ -346,19 +390,21 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
 
     // ---- before sign-in
     if (path === 'boot' && m === 'GET') {
-      const users = await auth.users();
+      if (!boots.take(ip(req))) throw new HttpError(429, waitMessage(1));
+      const owned = await hasOwner();
       const me = await auth.verify(readCookie(req));
       return json({
         siteName: cfg.siteName,
         brand: cfg.brand,
-        needsSetup: users.length === 0,
+        needsSetup: !owned,
         user: me ? publicUser(me) : null,
         editor: cfg.editor,
         parts: !!deps.source?.files,
         mode: deps.source ? 'source' : 'html',
         storage: storage.kind,
         version: deps.version,
-        liveUrl: cfg.liveUrl,
+        // On somebody's own computer every link opens the site there. The saved address is only for reading its sitemap and for addresses written into pages.
+        ...(deps.local ? { local: true, liveUrl: siteOrigin(req), publicUrl: cfg.liveUrl } : { liveUrl: cfg.liveUrl }),
         sitemap: cfg.sitemap,
         cleanUrls: cfg.cleanUrls,
         mediaDir: cfg.mediaDir,
@@ -367,8 +413,9 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
       });
     }
     if (path === 'setup' && m === 'POST') {
+      if (!setups.take(ip(req))) throw new HttpError(429, waitMessage(1));
       const b = await body<{ code: string; email: string; name: string; password: string }>(req, MAX_OPEN_BODY_BYTES);
-      if ((await auth.users()).length) throw new HttpError(409, 'This site already has an owner. Sign in instead.');
+      if (await hasOwner()) throw new HttpError(409, 'This site already has an owner. Sign in instead.');
       const wait = await limiter.wait([SETUP_TRIES]);
       if (wait) throw new HttpError(429, waitMessage(wait));
       if (!env.setupCode || !safeEqual(sha256(String(b.code || '').trim()), sha256(env.setupCode.trim()))) {
@@ -378,7 +425,7 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
       if (!validEmail(b.email || '')) throw new HttpError(400, 'Enter a real email address.');
       const pp = passwordProblem(b.password);
       if (pp) throw new HttpError(400, pp);
-      const u = await auth.createOwner(b.email.trim(), String(b.name || '').trim().slice(0, 80), b.password);
+      const u = await auth.createOwner(b.email.trim(), String(b.name || '').trim().slice(0, 80), b.password).finally(accountsChanged);
       return welcome(req, u, { user: publicUser(u) });
     }
     if (path === 'login' && m === 'POST') {
@@ -401,7 +448,7 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
       const b = await body<{ token: string; password: string; name?: string }>(req, MAX_OPEN_BODY_BYTES);
       const pp = passwordProblem(b.password);
       if (pp) throw new HttpError(400, pp);
-      const u = await auth.useLink(String(b.token || ''), b.password, b.name ? String(b.name).trim().slice(0, 80) : undefined);
+      const u = await auth.useLink(String(b.token || ''), b.password, b.name ? String(b.name).trim().slice(0, 80) : undefined).finally(accountsChanged);
       if (!u) throw new HttpError(404, 'This link has expired or was already used. Ask for a new one.');
       return welcome(req, u, { user: publicUser(u) });
     }
@@ -435,7 +482,7 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
       if (!validEmail(b.email || '')) throw new HttpError(400, 'Enter a real email address.');
       const role: Role = b.role === 'owner' ? 'owner' : 'editor';
       try {
-        const r = await auth.invite(b.email.trim(), String(b.name || '').trim().slice(0, 80), role);
+        const r = await auth.invite(b.email.trim(), String(b.name || '').trim().slice(0, 80), role).finally(accountsChanged);
         const link = linkFor(req, r.token);
         hook('invite', { email: r.user.email, role, link, by: me.email });
         return json({ user: publicUser(r.user), link });
@@ -456,27 +503,43 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
       }
       if (m === 'PATCH') {
         const b = await body<{ name?: string; role?: Role }>(req);
-        const err = await auth.updateUser(id, { name: b.name === undefined ? undefined : String(b.name).trim().slice(0, 80), role: b.role === 'owner' ? 'owner' : b.role === 'editor' ? 'editor' : undefined });
+        const err = await auth.updateUser(id, { name: b.name === undefined ? undefined : String(b.name).trim().slice(0, 80), role: b.role === 'owner' ? 'owner' : b.role === 'editor' ? 'editor' : undefined }).finally(accountsChanged);
         if (err) throw new HttpError(400, err);
         return json({ ok: true });
       }
       if (m === 'DELETE') {
         if (id === me.id) throw new HttpError(400, 'You cannot remove your own account.');
-        const err = await auth.removeUser(id);
+        const err = await auth.removeUser(id).finally(accountsChanged);
         if (err) throw new HttpError(400, err);
         return json({ ok: true });
       }
     }
 
     // ---- the site
-    if (path === 'site' && m === 'GET') {
+    if (path === 'sync' && m === 'POST') {
+      // On somebody's own computer nothing is committed until they publish or undo, so their unfinished work stays as it is.
+      if (deps.local) {
+        await refresh();
+        return json({ ok: true });
+      }
+      // Keeps what was changed in the folder as a commit of its own, so History is complete, and sends what is waiting.
+      await storage.snapshot?.();
       await sync();
+      return json({ ok: true });
+    }
+    if (path === 'site' && m === 'GET') {
+      await refresh();
       const [head, files] = await Promise.all([storage.head(), storage.list()]);
       const pages: Record<string, unknown>[] = [];
       const media: Record<string, unknown>[] = [];
       // A site built from code has no HTML files to edit: its pages are the addresses it serves.
       const pageFiles = deps.source ? [] : files.filter((f) => /\.html?$/i.test(f.path) && isPage(f.path) && listable(f.path));
-      const metas = await mapLimit(pageFiles, 8, (f) => metaFor(f.path, f.sha).catch(() => null));
+      const unreadable: string[] = [];
+      const metas = await mapLimit(pageFiles, 8, (f) => metaFor(f.path, f.sha).catch((e) => {
+        // Only a page in an older text format is named. One the storage could not hand over may be fine in a minute.
+        if (e instanceof HttpError && e.status === 422) unreadable.push(f.path);
+        return null;
+      }));
       const forwards: { from: string; to: string }[] = [];
       pageFiles.forEach((f, i) => {
         const meta = metas[i];
@@ -490,7 +553,7 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
       }
       const routes = deps.source ? await discoverRoutes(deps.source, deps.routes, base) : [];
       const layouts = [...components.values()].filter(component => component.fields[0].type === 'order');
-      return json({ head, pages, media, routes, forwards, ...(layouts.length ? { layouts } : {}), hasSitemap: files.some((f) => /(^|\/)sitemap\.xml$/.test(f.path)), notSent: storage.notSent?.() ?? false });
+      return json({ head, pages, unreadable: unreadable.sort(), media, routes, forwards, ...(layouts.length ? { layouts } : {}), hasSitemap: files.some((f) => /(^|\/)sitemap\.xml$/.test(f.path)), notSent: storage.notSent?.() ?? false });
     }
     if (path === 'file' && m === 'GET') {
       const p = url.searchParams.get('path') || '';
@@ -525,7 +588,7 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
       const skip = Math.max(0, Number(url.searchParams.get('skip') || 0));
       const p = url.searchParams.get('path') || undefined;
       if (p && !safeRelative(p)) throw new HttpError(400, "That file can't be opened here.");
-      await sync();
+      await refresh();
       const commits = await storage.history({ path: p, limit, skip });
       return json({ commits });
     }
@@ -534,13 +597,13 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
       if (!/^[0-9a-f]{7,40}$/.test(b.id || '')) throw new HttpError(400, "That saved version can't be found.");
       if (me.role !== 'owner') {
         // Editors may only undo changes that touched pages and media, never code.
-        const hist = await storage.history({ limit: 100 });
-        const c = hist.find((x) => x.id === b.id || x.id.startsWith(b.id));
-        if (!c || !c.files.length || c.files.some((f) => !classifyPath(cfg, f.path))) throw new HttpError(403, 'Only an owner can undo that change.');
+        // Git says what this very commit changed. An entry in the History list is made from text other people wrote.
+        const files = (await storage.filesOf?.(b.id)) ?? [];
+        if (!files.length || files.some((f) => !classifyPath(cfg, f.path))) throw new HttpError(403, 'Only an owner can undo that change.');
         // Undoing must not bring back a script or an embed an owner took out.
-        for (const f of c.files) {
+        for (const f of files) {
           if (classifyPath(cfg, f.path) !== 'page' || f.status === 'added') continue;
-          const [now, old] = await Promise.all([storage.read(f.path), storage.read(f.path, c.id + '^')]);
+          const [now, old] = await Promise.all([storage.read(f.path), storage.read(f.path, b.id + '^')]);
           if (old && addsRisk(now ? readText(now.bytes) : '', readText(old.bytes))) throw new HttpError(403, 'Only an owner can undo that change.');
         }
       }
@@ -584,7 +647,7 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
     // ---- framework source (live editing)
     if (deps.source) {
       if (path === 'source/index' && m === 'GET') {
-        await sync();
+        await refresh();
         const index = await deps.source.index();
         if (url.searchParams.get('scope') === '1') return json({ head: index.head, impact: index.impact });
         return json(components.size ? { ...index, components: [...components.values()] } : index);
@@ -662,7 +725,7 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
           const list = can(me, 'structure') ? blocksAt(site, p, Number(b.entry)) : [];
           return json({ blocks: list.filter((x) => deps.source!.canWrite(x.file) && !components.has(x.file)) });
         }
-        if (!can(me, 'structure')) throw new HttpError(403, 'You do not have permission to move sections.');
+        if (!can(me, 'structure')) throw new HttpError(403, NO_STRUCTURE);
         if (components.has(p) || !['copy', 'remove', 'up', 'down'].includes(b.op)) throw new HttpError(400, 'That change could not be read.');
         const f = await storage.read(p);
         const r = changeBlock(p, content, Number(b.start), Number(b.end), b.op);
@@ -673,10 +736,12 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
         if (!can(me, 'pages')) throw new HttpError(403, 'You do not have permission to add pages.');
         const title = String(b.title || '').trim().slice(0, 200);
         if (!title) throw new HttpError(400, 'Give the page a name.');
-        const page = copyPage(site, files, String(b.from || ''), String(b.to || ''), title);
+        const from = String(b.from || '');
+        const page = copyPage(site, await withBeside(me, site, files, from, changed), from, String(b.to || ''), title);
+        const beside = deps.source.canWrite(page.main) ? besidePage(page.main, page.files.map((f) => f.path)) : [];
         const out = [];
         for (const file of page.files) {
-          if (!deps.source.canWrite(file.path)) throw new HttpError(403, 'A page cannot be added at that address.');
+          if (!deps.source.canWrite(file.path) && !beside.includes(file.path)) throw new HttpError(403, 'A page cannot be added at that address.');
           const now = await storage.read(file.path);
           if (now && file.isNew) throw new HttpError(400, 'A page with that address already exists. Change the address.');
           out.push({ ...file, base: now ? readText(now.bytes) : '', sha: now ? now.sha : null });
@@ -686,9 +751,11 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
       if (me.role !== 'owner') throw new HttpError(403, 'Only an owner can delete a page.');
       const url = String(b.url || '');
       const changes: Change[] = [];
-      for (const c of removePage(site, files, url)) {
+      const gone = removePage(site, await withBeside(me, site, files, url), url);
+      const beside = deps.source.canWrite(gone[0].path) ? besidePage(gone[0].path, gone.map((c) => c.path)) : [];
+      for (const c of gone) {
         const now = await storage.read(c.path);
-        if (!now || !deps.source.canWrite(c.path)) throw new HttpError(404, 'That page does not exist.');
+        if (!now || !(deps.source.canWrite(c.path) || beside.includes(c.path))) throw new HttpError(404, 'That page does not exist.');
         changes.push({ ...c, baseSha: now.sha });
       }
       const r = await storage.commit({ message: `Delete the page ${url}`, author: { name: me.name || me.email, email: me.email }, changes });
@@ -703,8 +770,31 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
     }
   }
 
+  /**
+   * The files to copy or delete a page with: the ones that were read for their wording, and the ones SvelteKit runs beside
+   * this page, which are left out there. Both ways to add a page come through here, so this is also where an editor is
+   * turned away from a page that runs code on the server. `waiting` holds files that are not published yet.
+   */
+  async function withBeside(me: User, site: BlockSite, files: SourceFile[], url: string, waiting: Record<string, unknown> = {}): Promise<SourceFile[]> {
+    const page = pageSource(site, files, url);
+    if (!page) return files;
+    const all = [...(await storage.list()).map((f) => f.path), ...Object.keys(waiting)];
+    const beside = besidePage(page.file, all);
+    // An editor is turned away by any file that may hold code for the page, a wider net than the files that are copied.
+    if (me.role !== 'owner' && (besidePage(page.file, all, maybeBeside).length || runsOnServer(page.file, site.read(page.file) ?? ''))) throw new HttpError(403, SERVER_PAGE);
+    const out = [...files];
+    for (const path of beside) {
+      if (files.some((f) => f.path === path)) continue;
+      const held = waiting[path];
+      const saved = typeof held === 'string' ? null : await storage.read(path);
+      if (typeof held === 'string') out.push({ path, content: held });
+      else if (saved) out.push({ path, content: readText(saved.bytes) });
+    }
+    return out;
+  }
+
   /** What the code should look like once this publish's new pages and moved parts are in place. */
-  async function expected(b: PublishBody): Promise<{ text: Map<string, string>; added: Set<string> }> {
+  async function expected(me: User, b: PublishBody): Promise<{ text: Map<string, string>; added: Set<string> }> {
     const text = new Map<string, string>();
     const added = new Set<string>();
     const pages = Array.isArray(b.pages) ? b.pages.slice(0, 50) : [];
@@ -712,7 +802,9 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
     if (!deps.source?.files || (!pages.length && !steps.length)) return { text, added };
     for (const g of pages) {
       const files = await overlay(Object.fromEntries(text));
-      const page = copyPage(blockSite(files), files, String(g.from || ''), String(g.to || ''), String(g.title || 'New page').slice(0, 200), /^\d{4}-\d{2}-\d{2}$/.test(String(g.day)) ? g.day : undefined);
+      const site = blockSite(files);
+      const from = String(g.from || '');
+      const page = copyPage(site, await withBeside(me, site, files, from, Object.fromEntries(text)), from, String(g.to || ''), String(g.title || 'New page').slice(0, 200), /^\d{4}-\d{2}-\d{2}$/.test(String(g.day)) ? g.day : undefined);
       for (const f of page.files) {
         // Steps are counted from the copy as it was before it got its own name.
         text.set(f.path, f.path === page.main ? page.plain : f.content);
@@ -734,7 +826,8 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
     const seen = new Set<string>();
     const clean: Change[] = [];
     // A step that no longer fits means the code moved on. The base check below then asks for a merge.
-    const plan = await expected(b).catch((e) => {
+    const plan = await expected(me, b).catch((e) => {
+      if (e instanceof HttpError && e.status === 403) throw e;
       if (e instanceof PageError) throw new HttpError(400, e.message);
       return { text: new Map<string, string>(), added: new Set<string>() };
     });
@@ -745,6 +838,17 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
       seen.add(p);
       const sourceWrite = !!deps.source && deps.source.canWrite(p) && safeRelative(p) && !/\.html?$/i.test(p) && !isMediaPath(p);
       const kind = sourceWrite ? 'source' : classifyPath(cfg, p);
+      // A file that runs for a new page is only written together with that page.
+      if (plan.added.has(p) && isBeside(p.slice(p.lastIndexOf('/') + 1)) &&
+          !changes.some((o) => !o.delete && typeof o.content === 'string' && plan.added.has(String(o.path)) && besidePage(String(o.path), [p]).length)) {
+        throw new HttpError(400, 'The new page itself is missing from this publish. Throw away the new page and make the copy again.');
+      }
+      // The one way a file that runs on the server is written: an owner copies a page, and this is the copy, to the letter.
+      if (!kind && me.role === 'owner' && !c.delete && plan.added.has(p) && isBeside(p.slice(p.lastIndexOf('/') + 1))) {
+        if (c.content !== plan.text.get(p)) throw new HttpError(409, 'The page this one was copied from has changed since. Throw away the new page and make the copy again.');
+        clean.push({ path: p, content: c.content, baseSha: null });
+        continue;
+      }
       if (!kind) throw new HttpError(403, 'This file cannot be changed from the admin.');
       const base = c.baseSha === undefined ? undefined : c.baseSha === null ? null : String(c.baseSha);
       if (c.delete) {
@@ -759,7 +863,7 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
         if (c.content.length > MAX_PAGE_BYTES) throw new HttpError(413, 'This page is too large.');
         const component = components.get(p);
         if (component?.fields[0].type === 'order' && !can(me, 'structure')) {
-          throw new HttpError(403, 'You do not have permission to move sections.');
+          throw new HttpError(403, NO_STRUCTURE);
         }
         if (component && !componentValues(component, c.content)) {
           throw new HttpError(400, 'Check the fields in ' + component.label + ' before publishing.');
@@ -767,6 +871,7 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
         const existing = await storage.read(p);
         // Text is only written over text that can be read, whoever asks. A file in an older format stays as it is.
         if (existing) readText(existing.bytes);
+        if (!existing && kind === 'source' && me.role !== 'owner' && isBeside(p.slice(p.lastIndexOf('/') + 1))) throw new HttpError(403, SERVER_PAGE);
         if (!existing && kind === 'source' && !plan.added.has(p)) throw new HttpError(403, 'New code files cannot be created from the admin.');
         if (!existing && !can(me, 'pages')) throw new HttpError(403, 'You do not have permission to add pages.');
         if (kind === 'page' && me.role !== 'owner') {
@@ -780,13 +885,20 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
           if (addsRisk(before, c.content)) {
             throw new HttpError(403, `The change to ${named(c.content)} adds a script, an embed or a form. Only an owner can publish that.`);
           }
+          // An out of date page is turned away by the commit itself, which hands back the new version to combine with.
+          if (!existing || !base || base === existing.sha) {
+            if (!can(me, 'structure') && movesSections(before, c.content)) throw new HttpError(403, NO_STRUCTURE);
+            if (!can(me, 'seo') && (existing ? pageSettings(before) !== pageSettings(c.content) : !startsLike(before, c.content))) {
+              throw new HttpError(403, 'You do not have permission to change Google and sharing settings.');
+            }
+          }
         }
         if (kind === 'source' && me.role !== 'owner') {
           const before = existing ? readText(existing.bytes) : '';
           const planned = plan.text.get(p);
           const stale = !!existing && !!base && base !== existing.sha;
           const steps = b.steps?.[p]?.length;
-          if (steps && !can(me, 'structure')) throw new HttpError(403, 'You do not have permission to move sections.');
+          if (steps && !can(me, 'structure')) throw new HttpError(403, NO_STRUCTURE);
           // An out of date base is turned away by the commit itself, which hands back the new version to combine with.
           const problem = stale ? null : codeProblem(p, planned ?? before, c.content);
           if (problem) throw new HttpError(403, `The change to this page ${problem}. Only an owner can publish that.`);
@@ -800,7 +912,8 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
           const problem = svgProblem(Buffer.from(c.base64, 'base64'));
           if (problem) throw new HttpError(400, `${problem} It was not uploaded.`);
         }
-        clean.push({ path: p, base64: c.base64, baseSha: base });
+        // Without a version the file has to be a new one. Replacing a picture takes the version of the one that was seen.
+        clean.push({ path: p, base64: c.base64, baseSha: base ?? null });
       }
     }
     const also = deps.source ? [] : await upkeep(me, clean, Array.isArray(b.moved) ? b.moved : []);
@@ -895,14 +1008,30 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
   }
 
   /** Is the published version of a page what visitors get right now? */
-  async function liveCheck(req: Request, p: string): Promise<{ live: boolean; url: string }> {
-    const origin = cfg.liveUrl || siteOrigin(req);
+  async function liveCheck(req: Request, p: string): Promise<{ live: boolean; url: string; checked?: false }> {
+    // Only an address from the settings is ever asked. One named by the request could point anywhere inside the host's network.
+    const here = siteOrigin(req);
+    const origin = cfg.liveUrl || deps.allowedOrigins?.find((o) => o === here);
+    if (!origin || deps.local) return { live: false, checked: false, url: pageUrl(cfg, p) };
     const address = origin + pageUrl(cfg, p);
     const f = await storage.read(p);
     if (!f) return { live: false, url: address };
     try {
-      const res = await doFetch(`${address}${address.includes('?') ? '&' : '?'}sa=${Date.now()}`, { headers: { 'cache-control': 'no-cache', 'user-agent': 'site-admin live check' }, redirect: 'follow' });
-      const text = await res.text();
+      // A page that sends the visitor on is followed one step at a time, and only to an address from the settings as well.
+      const known = new Set([cfg.liveUrl && new URL(cfg.liveUrl).origin, ...(deps.allowedOrigins || [])]);
+      const signal = AbortSignal.timeout(LIVE_WAIT);
+      let next = `${address}${address.includes('?') ? '&' : '?'}sa=${Date.now()}`;
+      let res: Response;
+      for (let steps = 0; ; steps++) {
+        res = await doFetch(next, { headers: { 'cache-control': 'no-cache', 'user-agent': 'site-admin live check' }, redirect: 'manual', signal });
+        const to = [301, 302, 303, 307, 308].includes(res.status) && res.headers.get('location');
+        if (!to) break;
+        await res.body?.cancel().catch(() => undefined);
+        next = new URL(to, next).href;
+        if (steps === LIVE_STEPS || !known.has(new URL(next).origin)) return { live: false, checked: false, url: address };
+      }
+      const text = await readUpTo(res, LIVE_BYTES);
+      if (text === null) return { live: false, checked: false, url: address };
       const want = readText(f.bytes);
       return { live: res.ok && squash(text) === squash(want), url: address };
     } catch {
@@ -968,6 +1097,7 @@ export function shellHtml(cfg: SiteConfig, version: string, api = cfg.basePath +
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <title>Pagemancer</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,${encodeURIComponent(markSvg())}">
 <script>if(location.search==="?frame=1"){window.__SA_FRAME__=1;document.documentElement.innerHTML="";addEventListener("message",function h(e){if(e.source!==parent||e.origin!==location.origin||!e.data||e.data.sa!=="render")return;removeEventListener("message",h);try{history.replaceState(null,"",e.data.url)}catch(_){}document.open();document.write(e.data.html);document.close()});parent.postMessage({sa:"frame-ready"},location.origin)}</script>
 <script>window.__SA__=${JSON.stringify({ base, api, v: version })};</script>${early}
 <link rel="modulepreload" href="${base}/assets/app.js?v=${version}">
@@ -995,6 +1125,41 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promis
     }),
   );
   return out;
+}
+
+/** The text of an answer, or null when it is longer than that. The rest is never read. */
+async function readUpTo(res: Response, max: number): Promise<string | null> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = res.body?.getReader();
+  while (reader) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
+}
+
+/** True when a new page has the settings of the page it was copied from, apart from a name of its own and a description left empty. */
+function startsLike(from: string, page: string): boolean {
+  const bare = (html: string) => {
+    const doc = new SourceDoc(html);
+    const head = readHead(doc);
+    writeHead(doc, { title: 'New', ogTitle: '', description: '', ogDescription: '' });
+    return { head, rest: pageSettings(doc.text) };
+  };
+  try {
+    const [a, b] = [bare(from), bare(page)];
+    return a.rest === b.rest && (['ogTitle', 'description', 'ogDescription'] as const).every((k) => !b.head[k] || b.head[k] === a.head[k]);
+  } catch {
+    // A page with no head of its own has no settings to fill in, so the two have to say the same.
+    return pageSettings(from) === pageSettings(page);
+  }
 }
 
 /** Compare two copies of a page while ignoring whitespace a host may add or strip. */

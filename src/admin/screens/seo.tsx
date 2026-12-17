@@ -3,7 +3,7 @@ import { BASE, type PageInfo, type Site } from '../api.ts';
 import { findIssues, pageName, resolveRef } from '../lib.ts';
 import { fileUrl } from '../media-lib.tsx';
 import { PageSettingsModal, siteOrigin } from '../page-settings.tsx';
-import { loadSite, useStore } from '../store.ts';
+import { reloadSite, useStore } from '../store.ts';
 import { Btn, go } from '../ui.tsx';
 
 function summary(site: Site) {
@@ -61,7 +61,7 @@ export function SeoScreen() {
   if (!site || !stats || !pages) return <>{head}<div class="empty">
     {siteLoading ? <span class="spin" /> : <>
       <h2>Couldn’t load the pages</h2><p>Try loading your site again.</p>
-      <Btn onClick={() => loadSite()}>Try again</Btn>
+      <Btn onClick={() => reloadSite()}>Try again</Btn>
     </>}
   </div></>;
 

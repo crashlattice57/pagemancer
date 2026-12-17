@@ -3,6 +3,7 @@ import { validField, type BoundComponent, type ComponentField } from '../engine/
 import type { SourceEntry } from '../engine/live-types.ts';
 import { editedText } from './live-store.ts';
 import { Btn, Field } from './ui.tsx';
+import { words } from './wording.ts';
 
 const sent = new WeakMap<Element, string>();
 
@@ -55,7 +56,7 @@ export function ComponentPanel({ component, change, finish, close }: {
         <Btn size="sm" kind="primary" icon="check" onClick={close}>Done</Btn>
       </header>
       <div class="content">
-        <p class="small muted">Preview your changes here. Visitors see them after you publish.</p>
+        <p class="small muted">{words('panelPreview')}</p>
         {component.controls.map(({ field, entry }, i) => (
           <div class="col" key={field.key}>
             {field.group && field.group !== component.fields[i - 1]?.group ? <h3>{field.group}</h3> : null}
