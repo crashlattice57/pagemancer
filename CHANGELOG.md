@@ -47,7 +47,7 @@
 **The project**
 
 - [What works today](docs/status.md) lists how each framework and host was tested, which systems are supported, and the known limits.
-- Issue forms, a pull request template and a code of conduct on GitHub. The check can be run on macOS and Windows by hand before a release.
+- Issue forms, a pull request template and a code of conduct on GitHub. The check can be run on macOS and Windows by hand before a release. It passes on macOS. It does not pass on Windows yet, so use WSL there.
 
 ## 0.8.1
 

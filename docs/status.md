@@ -36,8 +36,8 @@ The [install guide](install.md) has the steps for each host.
 
 <!-- systems -->
 - Linux: supported. It runs on every change.
-- macOS: not verified yet.
-- Windows: not verified yet. Use WSL.
+- macOS: supported. The full check passed there for 0.8.2. It runs once before each release, not on every change.
+- Windows: not supported yet. Part of the check fails there. Use WSL.
 
 You also need Git and Node.js 20 or newer.
 

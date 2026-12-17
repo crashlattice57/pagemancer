@@ -19,7 +19,7 @@ npx https://pagemancer.com/get
 It works out what the site is built with, starts it, and opens the editor in your browser. Choose a password and click the words you want to change. Your site's files stay as they are until you press Publish, and nothing leaves your computer. Press Ctrl+C to stop the editor and the site together.
 
 <!-- systems -->
-Linux is supported. macOS and Windows have not been verified yet. On Windows, use WSL.
+Linux and macOS are supported. Windows is not supported yet. On Windows, use WSL.
 
 When a command can't go on, it stops with one sentence that says what is wrong and what to do next. `pagemancer help` lists the commands, and `pagemancer help serve` shows the options of one.
 
