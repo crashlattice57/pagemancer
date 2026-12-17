@@ -213,7 +213,9 @@ export function codeWords(before: string, after: string): { was: string; now: st
   if (a.length === b.length) {
     a.forEach((seg, i) => {
       if (seg === b[i]) return;
-      const w = changedWords(nice(seg), nice(b[i]));
+      // Words that end where a value in braces starts, such as a space written as {" "}, do not show the brace.
+      const bare = (t: string) => t.replace(/^\s*\}/, '').replace(/\{\s*$/, '');
+      const w = changedWords(nice(bare(seg)), nice(bare(b[i])));
       was.push(w.was);
       now.push(w.now);
     });

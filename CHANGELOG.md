@@ -1,5 +1,9 @@
 # Changes
 
+## 0.8.3
+
+- The review before publishing no longer shows a stray `{` after wording that is followed by a value in braces, as the first heading of a new Next.js or Astro site is.
+
 ## 0.8.2
 
 **This version fixes security problems found in a review of 0.8.1. Please update.**
