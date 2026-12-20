@@ -104,6 +104,7 @@
     "@phosphor-icons/core": "^2.1.1",
     "@types/node": "^26.6.12",
     "esbuild": "^0.28.2",
+    "marked": "^16.4.2",
     "parse5": "^8.1.1",
     "preact": "^11.3.0",
     "tsx": "^4.23.16",

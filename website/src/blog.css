@@ -1,0 +1,27 @@
+/* The docs typography, with a single reading column. */
+.blog .prose{max-width:720px;padding:clamp(32px,6vw,72px) 0 96px;overflow-wrap:anywhere}
+.blog .prose h1{margin-top:16px;font-size:clamp(2.5rem,6vw,4rem);line-height:1.04}
+.blog h2{line-height:1.12}
+.blog .dates{display:flex;flex-wrap:wrap;gap:2px 22px}
+.blog .dates,.posts time{color:var(--soft);font-size:15px}
+.blog .prose img{border-radius:14px;margin:24px auto}
+.blog .prose blockquote{margin:24px 0;padding:20px;background:#fff;border-radius:14px}
+.blog blockquote :last-child,.blog .posts p{margin-bottom:0}
+.blog pre code{line-height:1.65}
+.blog .posts article,.blog article nav{margin-top:36px;padding-top:32px;border-top:1px solid var(--line)}
+.blog .posts h2,.blog article nav h2{margin:0 0 12px}
+.blog .posts a{text-decoration:none;color:var(--ink)}
+.blog .posts a:hover h2{text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:5px}
+.blog .posts article{display:flow-root}
+.blog .posts img{float:right;width:26%;aspect-ratio:4/3;object-fit:cover;margin:0 0 16px 24px}
+@media(max-width:560px){.blog .posts img{float:none;width:100%;aspect-ratio:2/1;margin:0 0 20px}}
+.blog .posts p{margin-top:10px}
+@media(max-width:820px){.top nav a:not(.keep){display:none}}
+@media(max-width:480px){
+  .top .wrap,.top nav{gap:14px}
+  .top .logo{font-size:1.5rem;gap:6px}
+  .top .logo svg{width:30px;height:30px}
+  .top nav a{font-size:14px}
+  .blog .prose pre{padding:16px}
+}
+@media(max-width:370px){.top nav a:last-child{display:none}}

@@ -3,9 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { marked } from 'marked';
-const here = import.meta.dirname, out = path.join(here, 'out'), SITE = 'https://pagemancer.com', REPO = 'https://github.com/crashlattice57/pagemancer';
+import { buildBlog, readPosts, esc, SITE } from './blog.mjs';
+const here = import.meta.dirname, out = path.join(here, 'out'), REPO = 'https://github.com/crashlattice57/pagemancer';
 const read = p => fs.readFileSync(path.join(here, p), 'utf8');
-const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
 const mark = read('../src/admin/brand.ts').match(/return `([\s\S]*?)`;/)[1].replaceAll('${id}', 'pm').replaceAll("'", '"');
 const version = JSON.parse(read('../package.json')).version;
 
@@ -28,25 +28,57 @@ const FAQ = [
   ['Does it work on a phone?', 'Yes. The editor has a phone layout for changing words and pictures.'],
 ];
 
+const posts = readPosts(path.join(here, 'posts'));
+const blogLink = posts.length ? '<a class="keep" href="/blog/">Blog</a>' : '';
+const pages = ['/', '/docs/', ...DOCS.map(d => `/docs/${d[0]}/`)];
+const today = new Date().toISOString().slice(0, 10);
+const lastmod = new Map();
+const previous = new Map();
+// Rebuilding for a post needn't change the dates of identical pages.
+if (fs.existsSync(path.join(out, 'sitemap.xml'))) {
+  const sitemap = read('out/sitemap.xml');
+  for (const url of pages) {
+    const file = path.join(out, url, 'index.html');
+    const start = sitemap.indexOf(`<loc>${SITE + url}</loc><lastmod>`);
+    if (start < 0 || !fs.existsSync(file)) continue;
+    const date = sitemap.slice(start).match(/<lastmod>([0-9-]+)<\/lastmod>/)?.[1];
+    if (date) previous.set(url, { date, html: fs.readFileSync(file, 'utf8') });
+  }
+}
+
 fs.rmSync(out, { recursive: true, force: true }); fs.mkdirSync(out, { recursive: true });
 fs.cpSync(path.join(here, 'static'), path.join(out, 'static'), { recursive: true });
 if (fs.existsSync(path.join(here, 'public'))) fs.cpSync(path.join(here, 'public'), out, { recursive: true });
 const asset = (name, text) => { const f = name.replace('.', '.' + crypto.createHash('sha256').update(text).digest('hex').slice(0, 8) + '.'); fs.writeFileSync(path.join(out, 'static', f), text); return '/static/' + f; };
-const css = asset('style.css', read('src/style.css')), js = asset('edit.js', read('src/edit.js'));
+const css = asset('style.css', read('src/style.css') + (posts.length ? read('src/blog.css') : '')), js = asset('edit.js', read('src/edit.js'));
 fs.writeFileSync(path.join(out, 'favicon.svg'), mark);
 
-const page = ({ url, title, description, body, cls = '', ld, extra = '' }) => `<!doctype html>
+const feed = '<link rel="alternate" type="application/rss+xml" title="Pagemancer blog" href="/blog/feed.xml">';
+const imageTags = post => {
+  const image = esc(SITE + (post?.cover || '/static/og.png'));
+  const details = post?.cover ? `<meta property="og:image:alt" content="${esc(post.alt)}">` :
+    '<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">';
+  return `<meta property="og:image" content="${image}">${details}<meta name="twitter:card" content="summary_large_image">` +
+    (post ? `<meta name="twitter:title" content="${esc(post.title)}"><meta name="twitter:description" content="${esc(post.description)}"><meta name="twitter:image" content="${image}">${post.cover ? `<meta name="twitter:image:alt" content="${esc(post.alt)}">` : ''}` : '');
+};
+const page = ({ url, title, description, body, cls = '', ld, extra = '', post }) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)}</title><meta name="description" content="${esc(description)}"><link rel="canonical" href="${SITE + url}">
-<meta property="og:type" content="website"><meta property="og:site_name" content="Pagemancer"><meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(description)}"><meta property="og:url" content="${SITE + url}"><meta property="og:image" content="${SITE}/static/og.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image">
+<meta property="og:type" content="${post ? 'article' : 'website'}"><meta property="og:site_name" content="Pagemancer"><meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(description)}"><meta property="og:url" content="${SITE + url}">${imageTags(post)}${url.startsWith('/blog/') ? feed : ''}
 <meta name="theme-color" content="#110d3c"><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="preload" href="/static/fonts/grenze-gotisch.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="${css}">
 <script type="application/ld+json">${JSON.stringify(ld).replace(/</g, '\\u003c')}</script></head>
 <body class="${cls}"><a class="skip" href="#main">Skip to the page</a>
-<header class="top"><div class="wrap"><a class="logo" href="/">${mark.replace('<svg ', '<svg aria-hidden="true" ')}Pagemancer</a><nav aria-label="Main"><a href="/#how">How it works</a><a href="/#setup">Setup</a><a class="keep" href="/docs/">Docs</a><a class="keep" href="${REPO}">GitHub</a></nav></div></header>
+<header class="top"><div class="wrap"><a class="logo" href="/">${mark.replace('<svg ', '<svg aria-hidden="true" ')}Pagemancer</a><nav aria-label="Main"><a href="/#how">How it works</a><a href="/#setup">Setup</a><a class="keep" href="/docs/">Docs</a>${blogLink}<a class="keep" href="${REPO}">GitHub</a></nav></div></header>
 <main id="main">${body}</main>
-<footer><div class="wrap foot"><p>Pagemancer is made by <a href="https://mooreiq.ai/">Moore IQ</a>, which builds custom software and automation for businesses. MIT licensed.</p><nav aria-label="Footer"><a href="/docs/">Docs</a><a href="/docs/setup/">Setup</a><a href="/docs/install/">Install</a><a href="/docs/status/">What works today</a><a href="/docs/modules/">Extend it</a><a href="${REPO}">GitHub</a></nav></div></footer>
+<footer><div class="wrap foot"><p>Pagemancer is made by <a href="https://mooreiq.ai/">Moore IQ</a>, which builds custom software and automation for businesses. MIT licensed.</p><nav aria-label="Footer"><a href="/docs/">Docs</a><a href="/docs/setup/">Setup</a><a href="/docs/install/">Install</a><a href="/docs/status/">What works today</a><a href="/docs/modules/">Extend it</a>${blogLink}<a href="${REPO}">GitHub</a></nav></div></footer>
 ${extra}</body></html>`;
-const save = (url, html) => { const f = path.join(out, url, 'index.html'); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, html); };
+const save = (url, html) => {
+  const f = path.join(out, url, 'index.html');
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, html);
+  const old = previous.get(url);
+  lastmod.set(url, old?.html === html ? old.date : today);
+};
 const maker = { '@type': 'Organization', name: 'Moore IQ', url: 'https://mooreiq.ai/' };
 
 const homeText = 'A free, open source editor for Next.js, Astro, SvelteKit, Vite and HTML sites. Clients change words and pictures on the page, and every publish is a Git commit.';
@@ -59,9 +91,12 @@ const side = cur => `<nav class="side" aria-label="Docs"><a href="/docs/"${cur ?
 const status = `<p class="status">These docs cover version ${version}. <a href="${REPO}">See the code on GitHub</a>.</p>`;
 const slug = s => s.toLowerCase().replace(/<[^>]+>|`/g, '').replace(/&[a-z0-9#]+;/g, '').replace(/[^\w\- ]/g, '').trim().replace(/ /g, '-');
 const known = new Set(DOCS.map(d => d[0]));
-marked.use({ renderer: {
+const renderer = {
   heading({ tokens, depth }) { const t = this.parser.parseInline(tokens); return `<h${depth} id="${slug(t)}">${t}</h${depth}>\n`; },
   table(t) { const c = (x, k) => `<${k}>${this.parser.parseInline(x.tokens)}</${k}>`; return `<div class="table" tabindex="0"><table><thead><tr>${t.header.map(x => c(x, 'th')).join('')}</tr></thead><tbody>${t.rows.map(r => `<tr>${r.map(x => c(x, 'td')).join('')}</tr>`).join('')}</tbody></table></div>`; },
+};
+marked.use({ renderer: {
+  ...renderer,
   link({ href, tokens }) {
     const text = this.parser.parseInline(tokens), m = href.match(/^([\w-]+)\.md(#.*)?$/);
     if (m && known.has(m[1])) return `<a href="/docs/${m[1]}/${m[2] || ''}">${text}</a>`;
@@ -77,7 +112,13 @@ save('/docs/', page({ url: '/docs/', title: 'Pagemancer docs | Setup, hosting an
   ld: { '@context': 'https://schema.org', '@type': 'CollectionPage', name: 'Pagemancer docs', url: SITE + '/docs/' } }));
 fs.writeFileSync(path.join(out, '404.html'), page({ url: '/404.html', title: 'Page not found | Pagemancer', description: 'This page is not here.', cls: 'docs', body: `<div class="wrap prose" style="padding:90px 0 200px"><h1>This page vanished</h1><p>Try the <a href="/">home page</a> or the <a href="/docs/">docs</a>.</p></div>`, ld: {} }).replace('<link rel="canonical" href="' + SITE + '/404.html">', '<meta name="robots" content="noindex">'));
 
-const day = new Date().toISOString().slice(0, 10);
-fs.writeFileSync(path.join(out, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${['/', '/docs/', ...DOCS.map(d => `/docs/${d[0]}/`)].map(u => `<url><loc>${SITE + u}</loc><lastmod>${day}</lastmod></url>`).join('\n')}\n</urlset>\n`);
+if (posts.length) {
+  pages.push('/blog/', ...posts.map(p => p.url));
+  const routes = new Set([...pages, '/blog/feed.xml', '/robots.txt', '/sitemap.xml']);
+  buildBlog({ posts, out, page, save, renderer, routes });
+  lastmod.set('/blog/', posts.map(p => p.lastmod).sort().at(-1));
+  for (const post of posts) lastmod.set(post.url, post.lastmod);
+}
+fs.writeFileSync(path.join(out, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${pages.map(u => `<url><loc>${SITE + u}</loc><lastmod>${lastmod.get(u)}</lastmod></url>`).join('\n')}\n</urlset>\n`);
 fs.writeFileSync(path.join(out, 'robots.txt'), `User-agent: *\nAllow: /\n\nSitemap: ${SITE}/sitemap.xml\n`);
-console.log('built', DOCS.length + 2, 'pages');
+console.log('built', pages.length, 'pages');

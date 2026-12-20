@@ -1,0 +1,169 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import test, { type TestContext } from 'node:test';
+
+// A sibling of website/ shares its real docs and brand, but never reads or writes the site's posts or out/.
+function website(t: TestContext) {
+  const dir = mkdtempSync(join(process.cwd(), '.website-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const name of ['build.mjs', 'blog.mjs', 'src', 'public', 'static']) {
+    cpSync(join('website', name), join(dir, name), { recursive: true });
+  }
+  mkdirSync(join(dir, 'posts'));
+  const build = (failure?: RegExp) => {
+    const run = spawnSync(process.execPath, ['build.mjs'], { cwd: dir, encoding: 'utf8', timeout: 30_000 });
+    if (failure) {
+      assert.notEqual(run.status, 0);
+      assert.match(run.stderr, failure);
+    } else assert.equal(run.status, 0, run.stderr);
+  };
+  const out = join(dir, 'out');
+  const post = (slug: string, source: string) => writeFileSync(join(dir, 'posts', slug + '.md'), source);
+  const read = (name: string) => readFileSync(join(out, name), 'utf8');
+  return { dir, out, build, post, read };
+}
+
+const first = `---
+title: "Parks: maps & trails"
+description: Read the map & find a trail.
+date: 2026-01-04
+updated: 2026-02-03
+cover: /static/art/book.webp
+cover_alt: An open book
+primary_keyword: private phrase
+---
+# Maps
+
+- [Setup](/docs/setup/?from=guide#setup)
+- [Nearby](../nearby/)
+- [Park maps](https://www.nps.gov/)
+
+| Park | State |
+| --- | --- |
+| Arches | Utah |
+
+\`\`\`js
+console.log("<a href='/not-a-link'>")
+\`\`\`
+
+![The sky](/static/art/sky.webp)
+
+## FAQ
+### Where is **Arches**?
+In [Utah](https://www.nps.gov/arch/).
+
+### What should I bring?
+A map.
+
+## Further reading
+More maps.
+`;
+const second = `---
+title: Nearby parks
+description: Directions to the parks.
+date: 2026-01-15
+---
+[Maps](https://pagemancer.com/blog/maps/)
+`;
+
+test('website: a post builds from Markdown, links to its neighbor and appears in the index, sitemap and feed', t => {
+  const { build, read, post } = website(t);
+  post('maps', first);
+  post('nearby', second);
+  build();
+  const index = read('blog/index.html'), maps = read('blog/maps/index.html'), nearby = read('blog/nearby/index.html');
+  for (const html of [index, maps, nearby, read('index.html'), read('docs/setup/index.html')]) {
+    assert.match(html, /<header[^]*?href="\/blog\/">Blog<\/a>[^]*?<\/header>/);
+    assert.match(html, /<footer>[^]*?href="\/blog\/">Blog<\/a>/);
+    assert.doesNotMatch(html, /private phrase/);
+  }
+  for (const [path, html] of [['', index], ['maps/', maps], ['nearby/', nearby]]) {
+    assert.equal(html.match(/<h1\b/g)?.length, 1);
+    assert.ok(html.includes(`rel="canonical" href="https://pagemancer.com/blog/${path}"`));
+    assert.match(html, /<head>[^]*?type="application\/rss\+xml"[^>]+href="\/blog\/feed.xml"[^]*?<\/head>/);
+  }
+  assert.ok(index.indexOf('Nearby parks') >= 0 && index.indexOf('Nearby parks') < index.indexOf('Parks: maps'));
+  for (const html of [index, maps]) {
+    assert.match(html, /<img src="\/static\/art\/book.webp" alt="An open book">/);
+    assert.match(html, /<time datetime="2026-01-04">January 4, 2026/);
+    assert.match(html, /Read the map &amp; find a trail/);
+  }
+  assert.match(maps, /<title>Parks: maps &amp; trails \| Pagemancer<\/title>/);
+  assert.match(maps, /<meta name="description" content="Read the map &amp; find a trail."/);
+  assert.match(maps, /Updated <time datetime="2026-02-03">/);
+  assert.match(maps, /<div class="table" tabindex="0"><table>/);
+  assert.match(maps, /<pre><code class="language-js">console.log\(&quot;&lt;a/);
+  assert.match(maps, /<img src="\/static\/art\/sky.webp" alt="The sky"/);
+  assert.match(maps, /<li><a href="\/docs\/setup\/\?from=guide#setup">Setup/);
+  assert.match(maps, /More posts[^]*?href="\/blog\/nearby\/"/);
+  assert.match(nearby, /More posts[^]*?href="\/blog\/maps\/"/);
+  for (const tag of ['og:image', 'twitter:image']) assert.ok(maps.includes(`"${tag}" content="https://pagemancer.com/static/art/book.webp"`));
+  const [article, faq] = JSON.parse(maps.match(/<script type="application\/ld\+json">(.+?)<\/script>/)![1])['@graph'];
+  assert.equal(article['@type'], 'Article');
+  assert.equal(article.headline, 'Parks: maps & trails');
+  assert.equal(article.publisher.name, 'Pagemancer');
+  assert.equal(article.datePublished, '2026-01-04');
+  assert.equal(article.dateModified, '2026-02-03');
+  assert.equal(faq['@type'], 'FAQPage');
+  assert.equal(faq.mainEntity[0].name, 'Where is Arches?');
+  assert.deepEqual(faq.mainEntity.map((q: any) => q.acceptedAnswer.text), ['In Utah.', 'A map.']);
+  assert.doesNotMatch(nearby, /FAQPage|Updated <time/);
+  const sitemap = read('sitemap.xml'), feed = read('blog/feed.xml');
+  assert.equal(sitemap.match(/<url>/g)?.length, 13);
+  for (const [path, date] of [['', '2026-02-03'], ['maps/', '2026-02-03'], ['nearby/', '2026-01-15']]) {
+    assert.ok(sitemap.includes(`<loc>https://pagemancer.com/blog/${path}</loc><lastmod>${date}</lastmod>`));
+  }
+  assert.equal(feed.match(/<item>/g)?.length, 2);
+  assert.match(feed, /<title>Nearby parks<\/title>[^]*?<title>Parks: maps &amp; trails<\/title>/);
+  assert.match(feed, /<guid>https:\/\/pagemancer.com\/blog\/maps\/<\/guid>/);
+  assert.match(feed, /<pubDate>Sun, 04 Jan 2026 00:00:00 GMT<\/pubDate>/);
+  assert.doesNotMatch(feed, /private phrase/);
+});
+
+test('website: zero posts leaves the home page, docs overview and eight guides alone, even after removing a post', t => {
+  const { dir, out, build, read, post } = website(t);
+  const paths = ['/', '/docs/', ...['setup', 'install', 'status', 'settings', 'discovery', 'shared-content', 'modules', 'for-coding-agents'].map(s => '/docs/' + s + '/')];
+  const check = () => {
+    assert.equal(existsSync(join(out, 'blog')), false);
+    const sitemap = read('sitemap.xml');
+    assert.deepEqual([...sitemap.matchAll(/<loc>https:\/\/pagemancer\.com([^<]+)<\/loc>/g)].map(m => m[1]), paths);
+    return paths.map(path => {
+      const html = read(path + 'index.html');
+      assert.ok(html.includes(`rel="canonical" href="https://pagemancer.com${path}"`));
+      assert.doesNotMatch(html, /href="\/blog\/|>Blog<|application\/rss/);
+      return html;
+    });
+  };
+  build();
+  const before = check();
+  const dated = read('sitemap.xml').replace(/<lastmod>[^<]+/g, '<lastmod>2026-01-01');
+  writeFileSync(join(out, 'sitemap.xml'), dated);
+  build();
+  assert.equal(read('sitemap.xml'), dated);
+  post('nearby', second.replace('/blog/maps/', '/docs/'));
+  build();
+  assert.doesNotMatch(read('blog/nearby/index.html'), /More posts/);
+  rmSync(join(dir, 'posts/nearby.md'));
+  build();
+  assert.deepEqual(check(), before);
+});
+
+test('website: a bad post stops the build with its filename and the reason', t => {
+  const { post, build } = website(t);
+  for (const key of ['title', 'description', 'date']) {
+    post('maps', first.replace(new RegExp('^' + key + ':.*$', 'm'), ''));
+    build(new RegExp('maps.md: missing ' + key));
+  }
+  post('maps', first.replace('2026-01-04', '2026-02-30'));
+  build(/maps.md: invalid date/);
+  post('maps', first.replace('book.webp', 'missing.webp'));
+  build(/maps.md: missing cover file .*missing.webp/);
+  post('maps', first);
+  build(/maps.md: broken internal link \.\.\/nearby\//);
+  post('nearby', second.replace('/blog/maps/', '/docs/missing/'));
+  build(/nearby.md: broken internal link https:\/\/pagemancer.com\/docs\/missing\//);
+  post('nearby', second.replace('title:', 'slug: maps\ntitle:'));
+  build(/nearby.md: duplicate slug with maps.md/);
+});
