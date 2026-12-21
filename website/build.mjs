@@ -95,7 +95,7 @@ const save = (url, html) => {
   const old = previous.get(url);
   lastmod.set(url, old?.html === html ? old.date : today);
 };
-const maker = { '@type': 'Organization', name: 'Moore IQ', url: 'https://mooreiq.ai/' };
+const maker = { '@type': 'Organization', name: 'Pagemancer', url: SITE + '/' };
 
 const homeText = 'A free, open source editor for Next.js, Astro, SvelteKit, Vite and HTML sites. Clients change words and pictures on the page, and every publish is a Git commit.';
 save('/', page({ url: '/', title: 'Pagemancer | Let clients edit the site you coded', description: homeText,
