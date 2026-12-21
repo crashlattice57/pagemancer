@@ -1,0 +1,32 @@
+<h1>Privacy</h1>
+<p class="status">What pagemancer.com collects, where it goes and how to turn it off. Last updated 21 December 2026.</p>
+
+<h2 id="counting">How we count visits</h2>
+<p>We use Umami, an open source visit counter that runs on our own server. It counts which pages are visited and what brought people here, and notes each visitor’s country and what kind of device and browser they use. It also measures how fast pages load and catches errors a page hits in your browser, so we can fix slow or broken pages.</p>
+<p>Umami sets no cookies and never learns your name or email address. We don’t sell what it collects or share it with ad networks.</p>
+
+<h2 id="recordings">Clicks, scrolling and recordings</h2>
+<p>Umami also records how a visit goes: where people click, how far they scroll, and a replay of the page as they used it. We use these to find the parts of the site that confuse people.</p>
+<p>Anything you type is hidden before it leaves your browser. That covers the email box and the words you change when you try the editor on the home page. Recordings stay on our own server too.</p>
+
+<h2 id="email">The email sign-up</h2>
+<p>If you ask to hear when hosted Pagemancer opens, we keep your email address on our own server. We first send one email to check it’s really you, and your address only goes on the list when you press the button in it. Every email from us has a link that takes you off the list.</p>
+
+<h2 id="choices">Turning it off</h2>
+<p id="stats-state" role="status">Visit counting is on in this browser.</p>
+<p><button id="stats-toggle" class="btn gold" type="button">Turn off visit counting</button></p>
+<p>This turns off Umami in this browser, recordings included. The choice is saved in your browser’s storage, so clearing that storage turns counting back on. Umami also stays off on its own when your browser sends Do Not Track or Global Privacy Control.</p>
+
+<h2 id="rest">Everything else</h2>
+<p>Our web server keeps the usual request logs (the address a request came from, the time and the page asked for) to keep the site running. Links to GitHub take you to GitHub, which has its own privacy policy.</p>
+<p>Pagemancer itself, the editor you install on your own site, has no visit counter in it. Nothing on this page happens on sites that use it.</p>
+<p>If what this site collects changes, this page changes with it and the date at the top moves.</p>
+
+<script>
+(function(){var k="umami.disabled",s=document.getElementById("stats-state"),b=document.getElementById("stats-toggle"),ls;try{ls=localStorage}catch(e){}
+var sig=navigator.doNotTrack==="1"||navigator.globalPrivacyControl===true;
+function show(){var off=ls&&ls.getItem(k)==="1";
+s.textContent=sig?"Visit counting is off in this browser, because it sends Do Not Track or Global Privacy Control.":off?"Visit counting is off in this browser.":"Visit counting is on in this browser.";
+b.textContent=off?"Turn visit counting back on":"Turn off visit counting";b.hidden=sig||!ls}
+b.onclick=function(){if(ls.getItem(k)==="1")ls.removeItem(k);else ls.setItem(k,"1");show()};show()})();
+</script>

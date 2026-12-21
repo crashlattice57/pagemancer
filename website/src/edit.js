@@ -25,7 +25,7 @@ function toggle(v) {
   on = v; document.body.classList.toggle('editing', on); bar.hidden = !on;
   for (const el of els) {
     if (isPic(el)) { on ? (el.tabIndex = 0, el.setAttribute('role', 'button')) : (el.removeAttribute('tabindex'), el.removeAttribute('role')); continue; }
-    if (on) { el.contentEditable = 'plaintext-only'; if (el.contentEditable !== 'plaintext-only') el.contentEditable = 'true'; el.spellcheck = false; }
+    if (on) { el.classList.add('rr-mask'); el.contentEditable = 'plaintext-only'; if (el.contentEditable !== 'plaintext-only') el.contentEditable = 'true'; el.spellcheck = false; }
     else el.removeAttribute('contenteditable');
   }
   $$('[data-edit-toggle] span').forEach(s => s.textContent = on ? 'Stop editing' : 'Try it on this page');

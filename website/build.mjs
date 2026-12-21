@@ -31,7 +31,7 @@ const FAQ = [
 
 const posts = readPosts(path.join(here, 'posts'));
 const blogLink = posts.length ? '<a class="keep" href="/blog/">Blog</a>' : '';
-const pages = ['/', '/docs/', ...DOCS.map(d => `/docs/${d[0]}/`)];
+const pages = ['/', '/docs/', ...DOCS.map(d => `/docs/${d[0]}/`), '/privacy/'];
 const today = new Date().toISOString().slice(0, 10);
 const lastmod = new Map();
 const previous = new Map();
@@ -62,18 +62,31 @@ const imageTags = post => {
   return `<meta property="og:image" content="${image}">${details}<meta name="twitter:card" content="summary_large_image">` +
     (post ? `<meta name="twitter:title" content="${esc(post.title)}"><meta name="twitter:description" content="${esc(post.description)}"><meta name="twitter:image" content="${image}">${post.cover ? `<meta name="twitter:image:alt" content="${esc(post.alt)}">` : ''}` : '');
 };
+// Visit counting (Umami, through /stats on this domain). ?analytics_test=1 or ?me=1 sends this browser's visits to the
+// Test traffic website from then on (?analytics_test=0 undoes it), as does any host that is not pagemancer.com.
+// Recordings and click maps load after the counter, never with Do Not Track, Global Privacy Control or the opt-out.
+const STATS = `(function(){var id="9eb34788-a805-40d7-9909-1d00167a4b33",test="fac732b9-762d-4931-9236-792ca331c753",q=new URLSearchParams(location.search),k="pagemancer.analytics_test",ls={};
+try{ls=localStorage}catch(e){}
+if(q.get("analytics_test")==="1"||q.get("me")==="1")try{ls.setItem(k,"1")}catch(e){}
+if(q.get("analytics_test")==="0")try{ls.removeItem(k)}catch(e){}
+var isTest=q.get("analytics_test")==="1"||q.get("me")==="1"||(ls.getItem&&ls.getItem(k)==="1")||!/^(www\\.)?pagemancer\\.com$/.test(location.hostname);
+if(isTest)id=test;
+var off=navigator.doNotTrack==="1"||navigator.globalPrivacyControl===true||(ls.getItem&&ls.getItem("umami.disabled")==="1");
+if(off)return;
+var s=document.createElement("script");s.defer=true;s.src="/stats/script.js";s.dataset.websiteId=id;s.dataset.doNotTrack="true";s.dataset.performance="true";s.dataset.errors="true";
+s.onload=function(){var r=document.createElement("script");r.defer=true;r.src="/stats/recorder.js";r.dataset.websiteId=id;document.head.appendChild(r)};
+document.head.appendChild(s)})()`;
 const page = ({ url, title, description, body, cls = '', ld, extra = '', post }) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)}</title><meta name="description" content="${esc(description)}"><link rel="canonical" href="${SITE + url}">
 <meta property="og:type" content="${post ? 'article' : 'website'}"><meta property="og:site_name" content="Pagemancer"><meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(description)}"><meta property="og:url" content="${SITE + url}">${imageTags(post)}${url.startsWith('/blog/') ? feed : ''}
 <meta name="theme-color" content="#110d3c"><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="preload" href="/static/fonts/grenze-gotisch.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="${css}">
-<script defer src="/stats/script.js" data-website-id="9eb34788-a805-40d7-9909-1d00167a4b33" data-do-not-track="true" data-performance="true" data-errors="true"></script>
-<script>if(navigator.doNotTrack!=="1"&&!navigator.globalPrivacyControl){var m=document.createElement("script");m.defer=true;m.src="/stats/recorder.js";m.dataset.websiteId="9eb34788-a805-40d7-9909-1d00167a4b33";document.head.appendChild(m)}</script>
+<script>${STATS}</script>
 <script type="application/ld+json">${JSON.stringify(ld).replace(/</g, '\\u003c')}</script></head>
 <body class="${cls}"><a class="skip" href="#main">Skip to the page</a>
 <header class="top"><div class="wrap"><a class="logo" href="/">${mark.replace('<svg ', '<svg aria-hidden="true" ')}Pagemancer</a><nav aria-label="Main"><a href="/#how">How it works</a><a href="/#setup">Setup</a><a href="/#hosted">Hosted</a><a class="keep" href="/docs/">Docs</a>${blogLink}<a class="keep" href="${REPO}">GitHub</a></nav></div></header>
 <main id="main">${body}</main>
-<footer><div class="wrap foot"><p>Pagemancer is available under the MIT license.</p><nav aria-label="Footer"><a href="/docs/">Docs</a><a href="/docs/setup/">Setup</a><a href="/docs/install/">Install</a><a href="/docs/status/">What works today</a><a href="/docs/modules/">Extend it</a>${blogLink}<a href="${REPO}">GitHub</a></nav></div></footer>
+<footer><div class="wrap foot"><p>Pagemancer is available under the MIT license.</p><nav aria-label="Footer"><a href="/docs/">Docs</a><a href="/docs/setup/">Setup</a><a href="/docs/install/">Install</a><a href="/docs/status/">What works today</a><a href="/docs/modules/">Extend it</a>${blogLink}<a href="${REPO}">GitHub</a><a href="/privacy/">Privacy</a></nav></div></footer>
 ${extra}</body></html>`;
 const save = (url, html) => {
   const f = path.join(out, url, 'index.html');
@@ -113,6 +126,9 @@ for (const [s, t, d] of DOCS) save(`/docs/${s}/`, page({ url: `/docs/${s}/`, tit
 save('/docs/', page({ url: '/docs/', title: 'Pagemancer docs | Setup, hosting and settings', description: 'Guides for installing, configuring and extending Pagemancer on a website built with code.', cls: 'docs',
   body: `<div class="wrap doc-grid">${side('')}<article class="prose"><h1>Docs</h1>${status}<ul class="doc-list">${DOCS.map(([s, t, d]) => `<li><a href="/docs/${s}/">${t}</a><span>${d}</span></li>`).join('')}</ul></article></div>`,
   ld: { '@context': 'https://schema.org', '@type': 'CollectionPage', name: 'Pagemancer docs', url: SITE + '/docs/' } }));
+save('/privacy/', page({ url: '/privacy/', title: 'Privacy | Pagemancer', description: 'What pagemancer.com collects, where it goes and how to turn it off.', cls: 'docs',
+  body: `<div class="wrap prose solo">${read('src/privacy.html')}</div>`,
+  ld: { '@context': 'https://schema.org', '@type': 'WebPage', name: 'Privacy', url: SITE + '/privacy/' } }));
 fs.writeFileSync(path.join(out, '404.html'), page({ url: '/404.html', title: 'Page not found | Pagemancer', description: 'This page is not here.', cls: 'docs', body: `<div class="wrap prose" style="padding:90px 0 200px"><h1>This page vanished</h1><p>Try the <a href="/">home page</a> or the <a href="/docs/">docs</a>.</p></div>`, ld: {} }).replace('<link rel="canonical" href="' + SITE + '/404.html">', '<meta name="robots" content="noindex">'));
 
 if (posts.length) {
