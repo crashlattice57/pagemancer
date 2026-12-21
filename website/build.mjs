@@ -67,7 +67,8 @@ const page = ({ url, title, description, body, cls = '', ld, extra = '', post })
 <title>${esc(title)}</title><meta name="description" content="${esc(description)}"><link rel="canonical" href="${SITE + url}">
 <meta property="og:type" content="${post ? 'article' : 'website'}"><meta property="og:site_name" content="Pagemancer"><meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(description)}"><meta property="og:url" content="${SITE + url}">${imageTags(post)}${url.startsWith('/blog/') ? feed : ''}
 <meta name="theme-color" content="#110d3c"><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="preload" href="/static/fonts/grenze-gotisch.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="${css}">
-<script defer src="/stats/script.js" data-website-id="9eb34788-a805-40d7-9909-1d00167a4b33" data-do-not-track="true"></script>
+<script defer src="/stats/script.js" data-website-id="9eb34788-a805-40d7-9909-1d00167a4b33" data-do-not-track="true" data-performance="true" data-errors="true"></script>
+<script>if(navigator.doNotTrack!=="1"&&!navigator.globalPrivacyControl){var m=document.createElement("script");m.defer=true;m.src="/stats/recorder.js";m.dataset.websiteId="9eb34788-a805-40d7-9909-1d00167a4b33";document.head.appendChild(m)}</script>
 <script type="application/ld+json">${JSON.stringify(ld).replace(/</g, '\\u003c')}</script></head>
 <body class="${cls}"><a class="skip" href="#main">Skip to the page</a>
 <header class="top"><div class="wrap"><a class="logo" href="/">${mark.replace('<svg ', '<svg aria-hidden="true" ')}Pagemancer</a><nav aria-label="Main"><a href="/#how">How it works</a><a href="/#setup">Setup</a><a href="/#hosted">Hosted</a><a class="keep" href="/docs/">Docs</a>${blogLink}<a class="keep" href="${REPO}">GitHub</a></nav></div></header>
