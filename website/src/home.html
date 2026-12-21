@@ -128,6 +128,36 @@ Your browser is opening.</code></pre>
   </div>
 </section>
 
+<section class="hosted" id="hosted">
+  <div class="wrap hosted-grid">
+    <div>
+      <h2 data-e>Skip the setup. We’ll run it for you.</h2>
+      <p data-e>Hosted Pagemancer is on the way. Connect your GitHub repository, merge one pull request, and your client has an editor at yoursite.com/pagemancer.</p>
+      <p data-e>There’s no function to deploy, no token to create and no server to keep running. The open source version stays free.</p>
+      <form class="join" data-site="pagemancer" data-source="home-hosted" action="https://list.pagemancer.com/join/subscribe" method="post">
+        <label for="join-email">Get one email when it opens</label>
+        <div class="join-row">
+          <input id="join-email" type="email" name="email" required autocomplete="email" placeholder="you@example.com">
+          <button class="btn gold" type="submit">Tell me when it opens</button>
+        </div>
+        <input type="text" name="company" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px">
+        <input type="hidden" name="site" value="pagemancer"><input type="hidden" name="source" value="home-hosted">
+        <p class="join-msg" role="status" aria-live="polite">You’ll get one email, on the day it opens.</p>
+      </form>
+    </div>
+    <ol class="hosted-steps">
+      <li><b>Connect your repository</b><span>Pick the repo on GitHub. We only get access to that one.</span></li>
+      <li><b>Merge one pull request</b><span>It adds three small files. Nothing else in your code changes.</span></li>
+      <li><b>Hand it to your client</b><span>They sign in on your site, and every publish is a commit in your repo.</span></li>
+    </ol>
+  </div>
+</section>
+<script>
+(function(){var t0=Date.now();document.querySelectorAll('form.join').forEach(function(f){f.addEventListener('submit',function(e){e.preventDefault();var b=f.querySelector('button'),m=f.querySelector('.join-msg');b.disabled=true;m.textContent='Sending...';
+fetch(f.action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({site:f.dataset.site,source:f.dataset.source,email:f.email.value,company:f.company.value,ts:Date.now()-t0})})
+.then(function(r){return r.json()}).then(function(d){m.textContent=d.message;if(d.ok){f.email.value=''}else{b.disabled=false}}).catch(function(){m.textContent='That didn’t go through. Try again in a minute.';b.disabled=false})})})})();
+</script>
+
 <section class="faq">
   <div class="wrap faq-grid">
     <h2 data-e>Questions people ask</h2>

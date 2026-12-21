@@ -21,6 +21,7 @@ const DOCS = [
 ];
 const FAQ = [
   ['How do I install it?', 'Run the command in the setup guide from your site’s folder. It starts your site and opens the editor. Version ' + version + ' is out now on GitHub.'],
+  ['Is there a hosted version?', 'It’s on the way. You’ll connect a GitHub repository, merge one pull request, and we run the editor for you. Leave your email in the hosted section of the home page and you’ll get one message when it opens. The open source version stays free.'],
   ['Is it free?', 'Yes. The code is under the MIT license, so you can use it, change it and put it on client sites.'],
   ['Does my content move into a database?', 'No. The words and pictures stay in your site’s own files, and each publish is a Git commit. If you remove Pagemancer, the site and its content stay as they are.'],
   ['Does the person editing need a GitHub account?', 'No. They sign in at /pagemancer on your site with an email and password. You invite them with a link.'],
@@ -69,7 +70,7 @@ const page = ({ url, title, description, body, cls = '', ld, extra = '', post })
 <script defer src="/stats/script.js" data-website-id="9eb34788-a805-40d7-9909-1d00167a4b33" data-do-not-track="true"></script>
 <script type="application/ld+json">${JSON.stringify(ld).replace(/</g, '\\u003c')}</script></head>
 <body class="${cls}"><a class="skip" href="#main">Skip to the page</a>
-<header class="top"><div class="wrap"><a class="logo" href="/">${mark.replace('<svg ', '<svg aria-hidden="true" ')}Pagemancer</a><nav aria-label="Main"><a href="/#how">How it works</a><a href="/#setup">Setup</a><a class="keep" href="/docs/">Docs</a>${blogLink}<a class="keep" href="${REPO}">GitHub</a></nav></div></header>
+<header class="top"><div class="wrap"><a class="logo" href="/">${mark.replace('<svg ', '<svg aria-hidden="true" ')}Pagemancer</a><nav aria-label="Main"><a href="/#how">How it works</a><a href="/#setup">Setup</a><a href="/#hosted">Hosted</a><a class="keep" href="/docs/">Docs</a>${blogLink}<a class="keep" href="${REPO}">GitHub</a></nav></div></header>
 <main id="main">${body}</main>
 <footer><div class="wrap foot"><p>Pagemancer is available under the MIT license.</p><nav aria-label="Footer"><a href="/docs/">Docs</a><a href="/docs/setup/">Setup</a><a href="/docs/install/">Install</a><a href="/docs/status/">What works today</a><a href="/docs/modules/">Extend it</a>${blogLink}<a href="${REPO}">GitHub</a></nav></div></footer>
 ${extra}</body></html>`;
