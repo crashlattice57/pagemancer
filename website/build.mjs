@@ -86,7 +86,7 @@ const page = ({ url, title, description, body, cls = '', ld, extra = '', post })
 <body class="${cls}"><a class="skip" href="#main">Skip to the page</a>
 <header class="top"><div class="wrap"><a class="logo" href="/">${mark.replace('<svg ', '<svg aria-hidden="true" ')}Pagemancer</a><nav aria-label="Main"><a href="/#how">How it works</a><a href="/#setup">Setup</a><a href="/#hosted">Hosted</a><a class="keep" href="/docs/">Docs</a>${blogLink}<a class="keep" href="${REPO}">GitHub</a></nav></div></header>
 <main id="main">${body}</main>
-<footer><div class="wrap foot"><p>Pagemancer is available under the MIT license.</p><nav aria-label="Footer"><a href="/docs/">Docs</a><a href="/docs/setup/">Setup</a><a href="/docs/install/">Install</a><a href="/docs/status/">What works today</a><a href="/docs/modules/">Extend it</a>${blogLink}<a href="${REPO}">GitHub</a><a href="/privacy/">Privacy</a><a href="https://mooreiq.ai/" style="display:inline-flex;align-items:center;gap:7px;white-space:nowrap"><img src="/moore-iq-mark-light.png" alt="" width="24" height="22" loading="lazy" style="opacity:.75">Moore IQ</a></nav></div></footer>
+<footer><div class="wrap foot"><p>Pagemancer is available under the MIT license.</p><nav aria-label="Footer"><a href="/docs/">Docs</a><a href="/docs/setup/">Setup</a><a href="/docs/install/">Install</a><a href="/docs/status/">What works today</a><a href="/docs/modules/">Extend it</a>${blogLink}<a href="${REPO}">GitHub</a><a href="/privacy/">Privacy</a></nav></div><div class="wrap powered">Powered by <a href="https://mooreiq.ai/"><img src="/moore-iq-mark-light.png" alt="" width="24" height="22" loading="lazy">Moore IQ</a></div></footer>
 ${extra}</body></html>`;
 const save = (url, html) => {
   const f = path.join(out, url, 'index.html');
