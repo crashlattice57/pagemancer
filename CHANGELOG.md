@@ -1,5 +1,10 @@
 # Changes
 
+## 0.8.6
+
+- Clicking the text of a blog post edits that post, also when other posts say the same thing. Before, the editor asked "Which one is this?" and listed every post with those words, as it did for each paragraph of Astro's blog starter. It works for Markdown and MDX posts on Astro, Next.js and SvelteKit. The question stays when the words are twice in one post and nothing around them tells the two apart, or when a menu or footer says the same.
+- The text of a post now says **This page only**, and publishing it no longer asks you to confirm a shared change. A title or description still does, because the list of posts shows it too. So does the text of posts that another Astro page shows in full.
+
 ## 0.8.5
 
 - `npx https://pagemancer.com/get` now runs the newest release every time. Before, npm kept the first copy you ever ran and went on using it, so someone who tried an older version never got a newer one. Nothing to clear on your side: run the same command again.

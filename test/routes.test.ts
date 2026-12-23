@@ -39,5 +39,7 @@ test('routes: posts an Astro template makes from a content folder', () => {
   assert.deepEqual(posts(['src/pages/[...slug].astro', ...blog]), []);
   assert.deepEqual(posts(['src/pages/blog/[year]/[slug].astro', ...blog]), []);
   assert.deepEqual(posts(['app/blog/[slug]/page.tsx', ...blog]), []);
-  assert.ok(collectionRoutes(['src/pages/blog/[slug].astro', ...blog]).every((r) => r.file === ''));
+  // Each one says which file holds the post.
+  assert.deepEqual(collectionRoutes(['src/pages/blog/[...slug].astro', ...blog]).map((r) => r.file),
+    ['src/content/blog/2026/winter/index.md', 'src/content/blog/first-post.md', 'src/content/blog/using-mdx.mdx']);
 });

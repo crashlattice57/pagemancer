@@ -5,6 +5,7 @@ import { needsSharedNotice, scopeFor, shownScope, type PagesKnown } from '../../
 import { get } from '../api.ts';
 import { componentValues, type EditableComponent } from '../../engine/components.ts';
 import { ScopeNotice } from '../shared-content.tsx';
+import { frontmatter } from '../../engine/live-normalize.ts';
 import type { Conflict } from '../../engine/merge.ts';
 import { applySome, changedWords, changesBetween, plainText } from '../../engine/merge.ts';
 import { afterCommit, notSavedSaid, describe, incompleteSaid, leftOut, publish, rebase, saveForPublish, UNCHECKED, waitUntilLive, type PendingConflict } from '../publish.ts';
@@ -70,6 +71,13 @@ function allOffIn(d: Draft | undefined, off: Record<string, boolean>): boolean {
   return n > 0 && Array.from({ length: n }, (_, i) => off[`${d.path}#${i}`]).every(Boolean);
 }
 
+/** Whether what goes out leaves the settings at the top of a post alone, such as its title. */
+function bodyOnly(d: Draft, off: Record<string, boolean>): boolean {
+  const keep = changesBetween(d.baseContent, d.content).map((_, i) => !off[`${d.path}#${i}`]);
+  const next = keep.every(Boolean) ? d.content : applySome(d.baseContent, d.content, keep);
+  return frontmatter(d.baseContent)?.[1] === frontmatter(next)?.[1];
+}
+
 function clip(s: string, n = 260): string {
   return s.length > n ? s.slice(0, n).trimEnd() + '…' : s;
 }
@@ -79,6 +87,7 @@ export function PublishDialog({ onClose }: { onClose: () => void }) {
   const staged = useStore((s) => s.staged);
   const site = useStore((s) => s.site);
   const findingPages = useStore((s) => s.findingPages);
+  const opened = useStore((s) => s.opened);
   const boot = useStore((s) => s.boot)!;
   const unsaved = useStore((s) => s.live);
   const [tossing, setTossing] = useState<{ paths: string[]; page: boolean; unsavedOnly?: boolean } | null>(null);
@@ -144,6 +153,8 @@ export function PublishDialog({ onClose }: { onClose: () => void }) {
   /** Words that could not be put back after a code change. They are shown here too, and do not hold up the rest. */
   const lost = useStore((s) => s.lost.length);
   const checking = checkSource && !impact;
+  const addresses = useMemo(() => [...(site?.routes || []), ...opened], [site, opened]);
+  const scopeOf = (d: Draft, o: Record<string, boolean>) => scopeFor(d.path, impact || undefined, addresses, bodyOnly(d, o));
   const review = useMemo(() => {
     const scopes = new Map<string, ReturnType<typeof scopeFor>>();
     const replacing = new Set<string>();
@@ -151,14 +162,14 @@ export function PublishDialog({ onClose }: { onClose: () => void }) {
     // A page that was made here and is not published yet is a page too.
     const known: PagesKnown = { finding: findingPages, count: (site?.routes?.length ?? 0) + list.filter((x) => x.d.page).length };
     if (boot.mode === 'source') {
-      for (const { d } of list) if (d.baseSha !== null) scopes.set(d.path, scopeFor(d.path, impact || undefined, site?.routes || []));
+      for (const { d } of list) if (d.baseSha !== null) scopes.set(d.path, scopeOf(d, off));
       for (const [path, f] of Object.entries(staged)) {
         // A picture that has to be picked again is not published, so there is nothing to confirm for it.
         if (!pickAgain(f) && (!site || site.media.some(m => m.path === path))) replacing.add(path);
       }
     }
     return { scopes, replacing, known };
-  }, [boot.mode, list, staged, site, impact, findingPages]);
+  }, [boot.mode, list, staged, site, addresses, impact, findingPages, off]);
   const [consent, setConsent] = useState<{ review: typeof review; off: typeof off } | null>(null);
   const needsConsent = !!review.replacing.size || [...review.scopes].some(([path, scope]) => needsSharedNotice(scope, review.known) && !allOff(path));
   const confirmed = consent?.review === review && consent.off === off;
@@ -189,7 +200,7 @@ export function PublishDialog({ onClose }: { onClose: () => void }) {
     setRemoved('');
     /** Files whose change reaches more than one page: what the tick below the list covers. */
     const shared = (ds: Record<string, Draft>, o: Record<string, boolean>) =>
-      boot.mode !== 'source' ? [] : Object.values(ds).filter((d) => !onlyLists(d) && d.baseSha !== null && !allOffIn(d, o) && needsSharedNotice(scopeFor(d.path, impact || undefined, site?.routes || []), review.known)).map((d) => d.path);
+      boot.mode !== 'source' ? [] : Object.values(ds).filter((d) => !onlyLists(d) && d.baseSha !== null && !allOffIn(d, o) && needsSharedNotice(scopeOf(d, o), review.known)).map((d) => d.path);
     // The list is checked first, then wording typed a moment ago is saved. That save changes the
     // list by itself, which is no reason to stop: what goes out is worked out from the list as it is now.
     const step = await saveForPublish({ drafts, staged, site }, off, shared);

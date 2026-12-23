@@ -36,6 +36,8 @@ export interface SourceEntry {
   hint?: string;
   /** The value belongs to a script, an embed, a form address or similar, which only an owner may change. */
   outside?: boolean;
+  /** A value in the settings block at the top of a Markdown file, which lists of posts show too. */
+  header?: boolean;
   /** Opening offset shared by attributes of one literal image tag. */
   imageStart?: number;
 }

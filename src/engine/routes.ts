@@ -95,7 +95,7 @@ export function collectionRoutes(files: string[]): Route[] {
       const id = /^((?:[a-z0-9][a-z0-9_-]*\/)*[a-z0-9][a-z0-9_-]*)\.(?:md|mdx)$/.exec(file.slice(folder.length))?.[1].replace(/(^|\/)index$/, '');
       if (!id || (!rest && id.includes('/'))) continue;
       const url = `/${above}${name}/${id}`;
-      if (!out.has(url)) out.set(url, { url, file: '' });
+      if (!out.has(url)) out.set(url, { url, file });
     }
   }
   return [...out.values()].sort((a, b) => a.url.localeCompare(b.url));

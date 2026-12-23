@@ -14,13 +14,14 @@ import { post, syncing, syncOnPress } from '../api.ts';
 import type { SourceEntry } from '../../engine/live-types.ts';
 import type { ImpactMap } from '../../engine/impact.ts';
 import { otherFiles, otherPages, scopeFor, shownScope } from '../../engine/impact-scope.ts';
+import { ownPost } from '../../engine/posts.ts';
 import { ScopeNotice } from '../shared-content.tsx';
 import { pageTitle, publicAddress, resolveAsset, seoAllowed, whereLabel } from '../lib.ts';
 import { say } from '../errors.ts';
 import { aliasFor, editedText, editsIn, flushEdits, forgetPositions, hasStale, holdWording, isLocked, oneAtATime, putStaleBack, restoreDraft, setEdit, setLiveHandlers, settleShape, stuckTrouble, syncDrafts } from '../live-store.ts';
 import { LostNotice } from '../lost-words.tsx';
 import { MediaPicker, stageOver } from '../media-lib.tsx';
-import { flushDrafts, getState, loadSite, toast, unsavedWork, unstageFile, useStore, type Draft, type NewPage } from '../store.ts';
+import { flushDrafts, getState, loadSite, setState, toast, unsavedWork, unstageFile, useStore, type Draft, type NewPage } from '../store.ts';
 import { Btn, Field, NotKept, Trouble, go } from '../ui.tsx';
 import { words } from '../wording.ts';
 
@@ -37,6 +38,7 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
   const boot = useStore((s) => s.boot)!;
   const site = useStore((s) => s.site);
   const findingPages = useStore((s) => s.findingPages);
+  const opened = useStore((s) => s.opened);
   const drafts = useStore((s) => s.drafts);
   const staged = useStore((s) => s.staged);
   // Counts wording that has not reached its draft yet, so a first change that could not be saved still leads to Publish.
@@ -101,6 +103,10 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
   curRef.current = cur;
   const routesRef = useRef(routes);
   routesRef.current = routes;
+  /** Every address known to be a page, with the posts that were opened by address. */
+  const addresses = useMemo(() => [...routes, ...opened], [site?.routes, opened]);
+  const addressesRef = useRef(addresses);
+  addressesRef.current = addresses;
 
   const keyOf = (e: SourceEntry) => `${e.file}\n${e.start}`;
   const entryAt = (i: number | null | undefined) => (i === null || i === undefined ? null : entries.current[i] || null);
@@ -233,6 +239,7 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
         const path = curRef.current.split(/[?#]/)[0].replace(/\/+$/, '') || '/';
         return routesRef.current.filter((r) => r.url === path && r.file).map((r) => r.file);
       },
+      ownPost: () => ownPost(impact.current, addressesRef.current, curRef.current.split(/[?#]/)[0].replace(/\/+$/, '') || '/', standing.current?.path),
       pictureFor: (src) => {
         const p = resolveAsset(src, mediaRef.current);
         const st = p ? getState().staged[p] : undefined;
@@ -368,6 +375,13 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
   useEffect(() => {
     if (indexed) live.current?.scan();
   }, [site?.routes]);
+
+  // A post no list of pages names is a page all the same. The review has to know that too.
+  useEffect(() => {
+    const url = cur.split(/[?#]/)[0].replace(/\/+$/, '') || '/';
+    if (!indexed || standing.current || addresses.some((r) => r.url === url) || !ownPost(impact.current, addresses, url)) return;
+    setState({ opened: [...getState().opened, { url, file: '' }] });
+  }, [indexed, cur, addresses]);
 
   // A publish or a code change moves text around in the files, so read the positions again.
   const head = site?.head;
@@ -677,10 +691,11 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
     return (e: SourceEntry) => {
       if (standing.current?.path === e.file) return { kind: 'page' as const, pages: [standing.current.to], generated: false };
       // On a site with one page, and no more being looked for, there is no other page a change could reach.
-      if (!byFile.has(e.file)) byFile.set(e.file, shownScope(scopeFor(e.file, graph, routes), pagesKnown));
-      return byFile.get(e.file)!;
+      const key = e.header ? e.file + '\nheader' : e.file;
+      if (!byFile.has(key)) byFile.set(key, shownScope(scopeFor(e.file, graph, addresses, !e.header), pagesKnown));
+      return byFile.get(key)!;
     };
-  }, [impact.current, routes, pagesKnown.finding, pagesKnown.count]);
+  }, [impact.current, addresses, pagesKnown.finding, pagesKnown.count]);
   const where = (e: SourceEntry | null) => (e ? whereLabel(e.hint, e.file) : '');
   const sameOrigin = (a: HTMLAnchorElement) => {
     try {

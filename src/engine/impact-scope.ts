@@ -1,4 +1,5 @@
 import type { ImpactMap } from './impact.ts';
+import { postPages } from './posts.ts';
 import type { Route } from './routes.ts';
 
 export type Impact = {
@@ -44,8 +45,10 @@ export function pagePath(url: string) {
 export function otherFiles(graph: ImpactMap | undefined, routes: Route[], current: string): Set<string> {
   const exclude = new Set<string>();
   const url = pagePath(current);
-  const pageFiles = new Map(routes.filter((r) => r.file).map((r) => [r.file, pagePath(r.url)]));
-  const here = routes.find((r) => r.file && pagePath(r.url) === url)?.file;
+  // A post is drawn by a template, so its file says nothing about what else is on the page.
+  const pages = routes.filter((r) => r.file && graph?.[r.file]?.post === undefined);
+  const pageFiles = new Map(pages.map((r) => [r.file, pagePath(r.url)]));
+  const here = pages.find((r) => pagePath(r.url) === url)?.file;
   // Nothing is known about what this page is made of, so nothing can be ruled out either.
   if (!here || !Object.values(graph || {}).some((item) => item.usedBy?.includes(here))) return exclude;
   for (const file of Object.keys(graph || {})) {
@@ -89,8 +92,18 @@ function matches(pattern: string, url: string): boolean {
   return want.length === have.length;
 }
 
-/** A static page owns its own words. One known use of a component doesn't prove it's private. */
-export function scopeFor(file: string, graph: ImpactMap | undefined, routes: Route[]): Impact {
+/**
+ * A static page owns its own words. One known use of a component doesn't prove it's private.
+ * `body` says the change is in the text of a post and not in the settings above it, such as the
+ * title, which lists of posts show too.
+ */
+export function scopeFor(file: string, graph: ImpactMap | undefined, routes: Route[], body = false): Impact {
+  const post = graph?.[file];
+  if (post?.post !== undefined) {
+    const pages = (postPages(graph, routes).of.get(file) || []).map(pagePath).sort();
+    const kind = pages.length > 1 ? 'shared' : pages.length === 1 && body && !post.listed ? 'page' : 'unknown';
+    return { kind, pages: kind === 'unknown' ? [] : pages, generated: false };
+  }
   const seen = new Set([file]);
   const pages = new Set<string>();
   let generated = false;

@@ -44,7 +44,7 @@ While a merge, rebase, revert or cherry-pick that you started is unfinished in t
 
 On HTML sites it reads the page files directly.
 
-On sites built from components it reads the source folders, finds every piece of text a person would read (markup text, strings in data, JSON, YAML, Markdown, front matter, attributes such as `alt`, `title` and `placeholder`), and matches what is on the rendered page back to the place it came from. When the same words appear in more than one place it asks the owner which one they mean.
+On sites built from components it reads the source folders, finds every piece of text a person would read (markup text, strings in data, JSON, YAML, Markdown, front matter, attributes such as `alt`, `title` and `placeholder`), and matches what is on the rendered page back to the place it came from. When the same words appear in more than one place it asks the owner which one they mean. On the page of a Markdown post, that post's own file comes before other posts that say the same.
 
 Text it cannot trace to one place is shown as not editable, with a way for the owner to ask for the change.
 

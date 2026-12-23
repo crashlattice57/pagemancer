@@ -1,5 +1,6 @@
 import { normalize } from './live-normalize.ts';
 import type { MatchResult, PageText, SourceEntry } from './live-types.ts';
+import type { OwnPost } from './posts.ts';
 
 interface Anchor {
   position: number;
@@ -62,7 +63,7 @@ function nearAnchors(ids: number[], entries: SourceEntry[], position: number, re
   return best;
 }
 
-export function matchPage(nodes: PageText[], entries: SourceEntry[], opts?: { preferFiles?: string[]; excludeFiles?: Set<string> }): MatchResult[] {
+export function matchPage(nodes: PageText[], entries: SourceEntry[], opts?: { preferFiles?: string[]; excludeFiles?: Set<string>; own?: OwnPost | null }): MatchResult[] {
   const byText = new Map<string, number[]>();
   entries.forEach(({ norm, file }, index) => {
     if (opts?.excludeFiles?.has(file)) return;
@@ -70,7 +71,13 @@ export function matchPage(nodes: PageText[], entries: SourceEntry[], opts?: { pr
     if (ids) ids.push(index);
     else byText.set(norm, [index]);
   });
-  const choices = nodes.map(node => candidatesFor(node, byText.get(normalize(node.text)) ?? [], entries));
+  const own = opts?.own;
+  const choices = nodes.map(node => {
+    const ids = candidatesFor(node, byText.get(normalize(node.text)) ?? [], entries);
+    // Posts often repeat each other. On a post's page, its own file holds the words, not another post's.
+    return own && ids.length > 1 && ids.some(id => entries[id].file === own.file)
+      ? ids.filter(id => !own.others.has(entries[id].file)) : ids;
+  });
   const taken = new Set<number>();
   const after: (Anchor | undefined)[] = [];
   const repeats: number[] = [];

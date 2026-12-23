@@ -2,11 +2,13 @@
 
 When you click words, a picture or a link, check the message next to the field. A site can reuse the same navigation, footer or list of services on many pages. Publishing one change updates every place that reads that value.
 
-- **This page only** means the editor traced the value to a standalone page. Repeated uses on that page change together.
+- **This page only** means the editor traced the value to a standalone page, or to the text of a post written in Markdown. Repeated uses on that page change together.
 - **Shared content** or **Shared template** means several pages may use the same value. Expand the list to see the page names and addresses. A page may show a section only under certain conditions, so the list shows where to check.
 - **Other pages may use this too** means the editor couldn’t establish the full list. This can happen even if it found one page.
 
-If the same words appear in several places, choose the one you want to edit. For example, a link in a shared menu and a link on the home page can both say “Plan your visit.” Choose the home page link to leave the menu alone. If the site has just one shared value and you want a different version on one page, use **Ask for a change**.
+The title, description and other front matter of a post count as shared, because lists of posts show them too. On an Astro site, so does the text of posts that another page shows in full. A Markdown file with no page of its own also keeps the warning.
+
+If the same words appear in several places, choose the one you want to edit. For example, a link in a shared menu and a link on the home page can both say “Plan your visit.” Choose the home page link to leave the menu alone. Words that several posts repeat are not a question on a post's own page: the change goes to that post. If the site has just one shared value and you want a different version on one page, use **Ask for a change**.
 
 ## Before publishing
 

@@ -1,10 +1,10 @@
 import { parse, parseExpression, type ParserPlugin } from '@babel/parser';
 import { VISITOR_KEYS, type Node } from '@babel/types';
 import { parseFragment } from 'parse5';
-import { normalize } from './live-normalize.ts';
+import { frontmatter, normalize } from './live-normalize.ts';
 import type { SourceEntry, SourceFile } from './live-types.ts';
 
-export { normalize };
+export { frontmatter, normalize };
 
 type Entry = Omit<SourceEntry, 'file' | 'norm'>;
 type Emit = ((entry: Entry) => void) & { imports?: string[] };
@@ -317,11 +317,6 @@ export function afterTag(content: string, start: number, emit?: Emit, code = fal
   return Math.min(i + 1, content.length);
 }
 
-export function frontmatter(content: string) {
-  if (!/^\uFEFF?---[ \t]*\r?\n/.test(content)) return null;
-  return /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)^---[ \t]*\r?$/m.exec(content);
-}
-
 function scanMarkup(content: string, astro: boolean, emit: Emit, code = astro) {
   const header = astro ? frontmatter(content) : null;
   let i = header?.index === 0 ? header[0].length : 0;
@@ -503,11 +498,12 @@ function scanMarkdown(content: string, mdx: boolean, emit: Emit) {
   let fence = '';
   let skipTo = 0;
   const yaml = { block: -1, key: '', parent: '' };
+  const field: Emit = entry => emit({ ...entry, header: true });
   for (const match of content.matchAll(/[^\n]+/g)) {
     const line = match[0].replace(/\r$/, '');
     let offset = match.index;
     if (offset < headerEnd) {
-      if (!/^---/.test(line) && !yamlExtra(line, offset, yaml, emit)) yamlField(line, offset, emit);
+      if (!/^---/.test(line) && !yamlExtra(line, offset, yaml, field)) yamlField(line, offset, field);
       continue;
     }
     // Markdoc tags on their own line are layout, not wording.

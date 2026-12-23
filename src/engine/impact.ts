@@ -3,10 +3,20 @@
  * per component. Never import, evaluate or resolve anything outside the supplied index.
  */
 import { buildIndex } from './live-index.ts';
+import { frontmatter } from './live-normalize.ts';
 import type { SourceFile } from './live-types.ts';
+import { MARKDOWN, postName } from './posts.ts';
 import { routesFromFiles } from './routes.ts';
 
-export type ImpactMap = Record<string, { route?: string; layout?: boolean; usedBy?: string[] }>;
+export type ImpactMap = Record<string, {
+  route?: string;
+  layout?: boolean;
+  usedBy?: string[];
+  /** A content file that no other file imports: the last part of the address it is shown at. */
+  post?: string;
+  /** Another page of the site shows the whole post too. */
+  listed?: boolean;
+}>;
 
 function routeFor(file: string) {
   // Let the existing framework parser handle route groups, indexes and private folders.
@@ -85,5 +95,25 @@ export function buildImpact(files: SourceFile[], links?: Map<string, string[]>):
     }
     for (const dep of deps) ((graph[dep] ||= {}).usedBy ||= []).push(path);
   }
+  for (const { path, content } of files) {
+    if (!MARKDOWN.test(path) || graph[path] || /(?:^|\/)_[^/]*$/.test(path)) continue;
+    const post = postName(path, frontmatter(content)?.[1]);
+    if (post) graph[path] = { post };
+  }
+  markListed(files, graph);
   return graph;
+}
+
+/** Astro: a page with a fixed address that draws whole entries of a collection, as a one-page blog does. */
+function markListed(files: SourceFile[], graph: ImpactMap) {
+  for (const { path, content } of files) {
+    if (MARKDOWN.test(path) || !content.includes('astro:content') || !/\brender\s*\(|(?<!\bdocument)\.(?:body|rendered)\b/.test(content)) continue;
+    const seen = new Set([path]);
+    for (const file of seen) for (const user of graph[file]?.usedBy || []) seen.add(user);
+    if (![...seen].some(file => file.endsWith('.astro') && graph[file]?.route && !/[+*:]/.test(graph[file].route!))) continue;
+    const names = [...content.matchAll(/\bget(?:Live)?(?:Collection|Entry|Entries)\(\s*["'`]([^"'`]+)["'`]/g)].map(m => `src/content/${m[1]}/`);
+    for (const [file, item] of Object.entries(graph)) {
+      if (item.post && (names.length ? names.some(n => file.startsWith(n)) : true)) item.listed = true;
+    }
+  }
 }

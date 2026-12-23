@@ -3,6 +3,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { BASE, get, syncOnPress, type Boot, type Site } from './api.ts';
 import type { PartStep } from './editor/parts.ts';
 import { mergeRoutes } from '../engine/discovery.ts';
+import type { Route } from '../engine/routes.ts';
 import { sitemapRoutes } from './sitemap.ts';
 
 export interface StagedFile {
@@ -89,6 +90,8 @@ export interface State {
   site: Site | null;
   siteLoading: boolean;
   findingPages: boolean;
+  /** Addresses of posts that were opened here and are in no list of pages. */
+  opened: Route[];
   drafts: Record<string, Draft>;
   staged: Record<string, StagedFile>;
   /** Goes up when someone throws unpublished work away, so an open page can go back to what is live. */
@@ -100,7 +103,7 @@ export interface State {
   lost: LostWords[];
 }
 
-let state: State = { boot: null, site: null, siteLoading: false, findingPages: false, drafts: {}, staged: {}, discards: 0, toasts: [], notKept: false, live: { unsaved: [], waiting: [], stuck: {} }, lost: [] };
+let state: State = { boot: null, site: null, siteLoading: false, findingPages: false, opened: [], drafts: {}, staged: {}, discards: 0, toasts: [], notKept: false, live: { unsaved: [], waiting: [], stuck: {} }, lost: [] };
 const listeners = new Set<() => void>();
 let siteRequest = 0;
 let discovery: AbortController | undefined;
@@ -113,7 +116,7 @@ export function setState(patch: Partial<State>): void {
   if ('boot' in patch && state.boot?.user?.id !== patch.boot?.user?.id) {
     siteRequest++;
     discovery?.abort();
-    patch = { ...patch, site: null, siteLoading: false, findingPages: false };
+    patch = { ...patch, site: null, siteLoading: false, findingPages: false, opened: [] };
   }
   state = { ...state, ...patch };
   listeners.forEach((l) => l());
