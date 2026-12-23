@@ -8,7 +8,7 @@ cover: "/static/nextjs-cms.webp"
 cover_alt: "A hand selects a landscape photo in a page layout on a tablet, beside printed layout sheets and a pencil on an oak desk."
 ---
 
-Next.js has no built-in CMS, so you add one, and the right one depends on where your content belongs. Use Payload or Sanity when content belongs in a database or an API, TinaCMS, Keystatic, Decap or Pages CMS when it belongs in Markdown or JSON files with a schema, and Pagemancer when the words are already in your components and a client needs to change them.
+Next.js has no built-in CMS, so you add one, and the right one depends on where your content belongs. Payload and Sanity fit content that belongs in a database or behind an API. TinaCMS, Keystatic, Decap and Pages CMS fit Markdown or JSON files with a schema. Pagemancer fits a site whose words are already in its components, when a client needs to change them.
 
 This guide is for developers and small studios choosing a CMS for a Next.js site that someone else will edit. We make Pagemancer, so we say below where another tool is the better pick.
 
