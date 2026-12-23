@@ -150,6 +150,25 @@ test('website: zero posts leaves the home page, docs overview, eight guides and 
   assert.deepEqual(check(), before);
 });
 
+test('website: llms.txt lists every docs page and post, and the search key file holds only its key', t => {
+  const { build, read, post } = website(t);
+  const key = '7d13e67f92c34cf8ab73b07593812929';
+  build();
+  assert.doesNotMatch(read('llms.txt'), /## Blog|\{\{|undefined/);
+  post('maps', first);
+  post('nearby', second);
+  build();
+  const text = read('llms.txt'), sitemap = read('sitemap.xml');
+  assert.match(text, /^# Pagemancer\n\n> [^\n]+npx https:\/\/pagemancer\.com\/get[^\n]+\n\n/);
+  assert.doesNotMatch(text, /\{\{|undefined/);
+  assert.ok(text.includes(`The current version is ${JSON.parse(readFileSync('package.json', 'utf8')).version}.`));
+  const listed = [...text.matchAll(/^- \[[^\]]+\]\((https:\/\/pagemancer\.com[^)]+)\): \S/gm)].map(m => m[1]);
+  const wanted = [...sitemap.matchAll(/<loc>([^<]+\/(?:docs|blog)\/[^<]*)<\/loc>/g)].map(m => m[1]).filter(url => !url.endsWith('/blog/'));
+  assert.deepEqual(listed, wanted);
+  assert.doesNotMatch(sitemap, /llms\.txt/);
+  assert.equal(read(key + '.txt').trim(), key);
+});
+
 test('website: links to the setup guide and the repository are counted with the page and part they sit in', t => {
   const { build, read, post } = website(t);
   post('maps', first.replace('[Nearby](../nearby/)', '[Setup](https://pagemancer.com/docs/setup/) and [issues](https://github.com/crashlattice57/pagemancer/issues)'));

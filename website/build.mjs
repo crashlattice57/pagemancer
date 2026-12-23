@@ -134,7 +134,8 @@ marked.use({ renderer: {
 for (const [s, t, d] of DOCS) save(`/docs/${s}/`, page({ url: `/docs/${s}/`, title: `${t} | Pagemancer docs`, description: d, cls: 'docs',
   body: `<div class="wrap doc-grid">${side(s)}<article class="prose">${status}${marked.parse(read(`../docs/${s}.md`))}</article></div>`,
   ld: { '@context': 'https://schema.org', '@type': 'TechArticle', headline: t, description: d, url: `${SITE}/docs/${s}/`, author: maker } }));
-save('/docs/', page({ url: '/docs/', title: 'Pagemancer docs | Setup, hosting and settings', description: 'Guides for installing, configuring and extending Pagemancer on a website built with code.', cls: 'docs',
+const docsText = 'Guides for installing, configuring and extending Pagemancer on a website built with code.';
+save('/docs/', page({ url: '/docs/', title: 'Pagemancer docs | Setup, hosting and settings', description: docsText, cls: 'docs',
   body: `<div class="wrap doc-grid">${side('')}<article class="prose"><h1>Docs</h1>${status}<ul class="doc-list">${DOCS.map(([s, t, d]) => `<li><a href="/docs/${s}/">${t}</a><span>${d}</span></li>`).join('')}</ul></article></div>`,
   ld: { '@context': 'https://schema.org', '@type': 'CollectionPage', name: 'Pagemancer docs', url: SITE + '/docs/' } }));
 save('/privacy/', page({ url: '/privacy/', title: 'Privacy | Pagemancer', description: 'What pagemancer.com collects, where it goes and how to turn it off.', cls: 'docs',
@@ -151,4 +152,12 @@ if (posts.length) {
 }
 fs.writeFileSync(path.join(out, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${pages.map(u => `<url><loc>${SITE + u}</loc><lastmod>${lastmod.get(u)}</lastmod></url>`).join('\n')}\n</urlset>\n`);
 fs.writeFileSync(path.join(out, 'robots.txt'), `User-agent: *\nAllow: /\n\nSitemap: ${SITE}/sitemap.xml\n`);
+// The guide for AI assistants (llmstxt.org). The lists use each page's own title and description, so new docs and posts join by themselves.
+const lines = list => list.map(([url, title, text]) => `- [${title}](${SITE + url}): ${text}`).join('\n');
+const fill = {
+  version, repo: REPO,
+  docs: lines([['/docs/', 'Docs overview', docsText], ...DOCS.map(([s, t, d]) => [`/docs/${s}/`, t, d])]),
+  blog: posts.length ? `## Blog\n\n${lines(posts.map(p => [p.url, p.title, p.description]))}\n\n` : '',
+};
+fs.writeFileSync(path.join(out, 'llms.txt'), read('src/llms.txt').replace(/\{\{(\w+)\}\}/g, (_, key) => fill[key]));
 console.log('built', pages.length, 'pages');

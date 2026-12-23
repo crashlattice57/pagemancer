@@ -1,0 +1,19 @@
+# Pagemancer
+
+> Pagemancer is a free, open source (MIT) click-to-edit editor and CMS that you host yourself. It lets clients change the words and pictures on a website a developer coded, and every publish is a Git commit in the site's own files. It works today with plain HTML, Next.js, Astro, SvelteKit, Vite with React and Vite with Vue. To try it, run `npx https://pagemancer.com/get` in the site's folder.
+
+- The command starts your site and opens the editor on your computer. Your files stay as they are until you press Publish. To put the editor on the live site, run `npx https://pagemancer.com/get setup`. It lists every file it would add and asks before writing.
+- You need Git and Node.js 20 or newer. Linux and macOS are supported. On Windows, use WSL.
+- The person editing signs in at /pagemancer on the site with an email and password. They don't need a GitHub account.
+- It can't edit sentences that code assembles from several values, or content that comes from a database or another service.
+- The current version is {{version}}.
+- A hosted version is on the way and not open yet. You can leave your email in the [hosted section of the home page](https://pagemancer.com/#hosted) and get one message when it opens. The open source version stays free.
+
+## Docs
+
+{{docs}}
+
+{{blog}}## Source
+
+- [GitHub repository]({{repo}}): The code, under the MIT license.
+- [Releases]({{repo}}/releases): Every version, with the package to install and what changed.
