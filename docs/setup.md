@@ -8,17 +8,17 @@ You need Git and Node.js 20 or newer. On an older Node.js every command stops wi
 npx https://pagemancer.com/get
 ```
 
-That address always downloads the newest release from GitHub. The command finds out what the site is built with, starts its dev server if it isn't running, and opens the editor. The setup code is already filled in, so you only choose a password. Each publish becomes a Git commit in this folder. Press Ctrl+C to stop the editor and the site together, also while the site is still starting. A dev server that does not stop when asked is ended after three seconds.
+Every run uses the newest release on GitHub, also when you have run an older one before. npm may ask to download it first. The command finds out what the site is built with, starts its dev server if it isn't running, and opens the editor. The setup code is already filled in, so you only choose a password. Each publish becomes a Git commit in this folder. Press Ctrl+C to stop the editor and the site together, also while the site is still starting. A dev server that does not stop when asked is ended after three seconds.
 
 - Add a folder to open another site, such as `../shop`.
 - `--proxy http://localhost:3000` uses a site that is already running at that address.
 - `--port 4800` picks the port. `--no-open` keeps the browser closed and prints the link. `--host 0.0.0.0` lets other devices on your network open the editor.
 - What you type is checked before the site is started, so a mistake in `--port` or `--proxy` is reported at once.
-- `pagemancer help` lists every command. `pagemancer help serve` or `pagemancer serve --help` shows the options of one. `pagemancer version` prints the release and the build, such as `0.8.1 (2b802a48bf)`.
+- `pagemancer help` lists every command. `pagemancer help serve` or `pagemancer serve --help` shows the options of one. `pagemancer version` prints the release and the build, such as `0.8.1 (2b802a48bf)`. In a terminal it also asks GitHub if a newer release is out, and prints the command that gets it.
 
 The link holds the code for making the first account. Don't share it.
 
-If the command stops, it says why in one sentence:
+If the command stops, it or npm says why:
 
 | It says | What to do |
 | --- | --- |
@@ -27,6 +27,7 @@ If the command stops, it says why in one sentence:
 | `No website found in this folder.` | Run it in the folder that holds `package.json` or the HTML pages |
 | `This folder holds several projects. Run this inside the one with your website, for example: apps/web` | You are at the top of a workspace. Change into one of the folders it names |
 | `The site's own packages are not installed yet.` | Run the install command it names. In a workspace, packages installed in a folder above count |
+| `Refusing to fetch "https://pagemancer.com/get"` | npm 12 blocks installs from a web address until you allow them. Run `npx --allow-remote=all https://pagemancer.com/get`. Add the same option to `npm install` below |
 | `bun is not installed.` | Install the package manager the project asks for, or start the site yourself and add `--proxy` |
 | `Port 4800 is in use. Choose another with --port.` | Pick a free port |
 | `Unknown option --prot. Did you mean --port?` | Fix the option. Every command refuses options it does not have |
@@ -45,9 +46,11 @@ npx https://pagemancer.com/get setup
 To keep Pagemancer as a dependency, install it once and use the short command from then on. Until it is installed, use the full address above, because `npx pagemancer` would look for a package with that name on npm.
 
 ```sh
-npm install https://github.com/crashlattice57/pagemancer/releases/download/v0.8.4/pagemancer-0.8.4.tgz
+npm install https://github.com/crashlattice57/pagemancer/releases/download/v0.8.5/pagemancer-0.8.5.tgz
 npx pagemancer setup
 ```
+
+An installed copy stays at the version you installed. Run `npx pagemancer version` to see if a newer one is out.
 
 The commands below are written as `pagemancer`.
 

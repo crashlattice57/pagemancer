@@ -111,7 +111,7 @@ test('website: a post builds from Markdown, links to its neighbor and appears in
   assert.deepEqual(faq.mainEntity.map((q: any) => q.acceptedAnswer.text), ['In Utah.', 'A map.']);
   assert.doesNotMatch(nearby, /FAQPage|Updated <time/);
   const sitemap = read('sitemap.xml'), feed = read('blog/feed.xml');
-  assert.equal(sitemap.match(/<url>/g)?.length, 13);
+  assert.equal(sitemap.match(/<url>/g)?.length, 14);
   for (const [path, date] of [['', '2026-02-03'], ['maps/', '2026-02-03'], ['nearby/', '2026-01-15']]) {
     assert.ok(sitemap.includes(`<loc>https://pagemancer.com/blog/${path}</loc><lastmod>${date}</lastmod>`));
   }
@@ -122,9 +122,9 @@ test('website: a post builds from Markdown, links to its neighbor and appears in
   assert.doesNotMatch(feed, /private phrase/);
 });
 
-test('website: zero posts leaves the home page, docs overview and eight guides alone, even after removing a post', t => {
+test('website: zero posts leaves the home page, docs overview, eight guides and privacy page alone, even after removing a post', t => {
   const { dir, out, build, read, post } = website(t);
-  const paths = ['/', '/docs/', ...['setup', 'install', 'status', 'settings', 'discovery', 'shared-content', 'modules', 'for-coding-agents'].map(s => '/docs/' + s + '/')];
+  const paths = ['/', '/docs/', ...['setup', 'install', 'status', 'settings', 'discovery', 'shared-content', 'modules', 'for-coding-agents'].map(s => '/docs/' + s + '/'), '/privacy/'];
   const check = () => {
     assert.equal(existsSync(join(out, 'blog')), false);
     const sitemap = read('sitemap.xml');

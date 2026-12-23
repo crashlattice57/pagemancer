@@ -1,6 +1,6 @@
 {
   "name": "pagemancer",
-  "version": "0.8.4",
+  "version": "0.8.5",
   "description": "Visual editing for code-built websites. Review changes, publish to Git and undo a single edit from /pagemancer.",
   "license": "MIT",
   "author": "Moore IQ (https://mooreiq.ai)",
@@ -93,6 +93,7 @@
     "icons": "node scripts/icons.mjs",
     "prepack": "npm run build",
     "test:package": "node scripts/check-package.mjs",
+    "pack:release": "node scripts/pack-release.mjs",
     "release:check": "npm run check && npm run test:package"
   },
   "engines": {

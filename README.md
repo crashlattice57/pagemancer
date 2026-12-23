@@ -18,6 +18,8 @@ npx https://pagemancer.com/get
 
 It works out what the site is built with, starts it, and opens the editor in your browser. Choose a password and click the words you want to change. Your site's files stay as they are until you press Publish, and nothing leaves your computer. Press Ctrl+C to stop the editor and the site together.
 
+If npm answers "Refusing to fetch", you have npm 12, which blocks installs from a web address. Run `npx --allow-remote=all https://pagemancer.com/get` instead.
+
 <!-- systems -->
 Linux and macOS are supported. Windows is not supported yet. On Windows, use WSL.
 

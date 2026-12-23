@@ -4,7 +4,8 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, resolve, sep } from 'node:path';
+import { newerRelease } from '../src/cli/newer.ts';
 import { nodeTooOld, NODE_FLOOR, packagesInstalled, workspaceSites } from '../src/cli/site.ts';
 
 // The command line as a person runs it. PAGEMANCER_CLI points these tests at another copy of it, built or source.
@@ -70,6 +71,18 @@ test('version shows the release number and the build', () => {
   assert.equal(r.status, 0);
   assert.match(r.out.trim(), /^\d+\.\d+\.\d+ \([0-9a-f]{10}\)$/);
   assert.ok(r.out.startsWith(version + ' ('), r.out);
+});
+
+test('version names a newer release and the command that gets it', async () => {
+  const github = (tag: string) => (async () => new Response(null, { status: 302, headers: { location: 'https://github.com/crashlattice57/pagemancer/releases/tag/v' + tag } })) as typeof fetch;
+  const npx = ['', 'home', '.npm', '_npx', '1a', 'node_modules', '.bin', 'pagemancer-0-8-5'].join(sep);
+  const site = ['', 'site', 'node_modules', '.bin', 'pagemancer'].join(sep);
+  assert.equal(await newerRelease('0.8.5', npx, github('0.8.10')), 'Version 0.8.10 is out. Get it with: npx https://pagemancer.com/get');
+  assert.equal(await newerRelease('0.8.5', site, github('0.9.0')),
+    'Version 0.9.0 is out. Get it with: npm install https://github.com/crashlattice57/pagemancer/releases/download/v0.9.0/pagemancer-0.9.0.tgz');
+  assert.equal(await newerRelease('0.8.5', site, github('0.8.5')), '');
+  assert.equal(await newerRelease('0.10.0', site, github('0.9.9')), '');
+  assert.equal(await newerRelease('0.8.5', site, async () => { throw new Error('offline'); }), '');
 });
 
 test('Node.js that is too old is named, and the floor matches the package', () => {

@@ -1,5 +1,11 @@
 # Changes
 
+## 0.8.5
+
+- `npx https://pagemancer.com/get` now runs the newest release every time. Before, npm kept the first copy you ever ran and went on using it, so someone who tried an older version never got a newer one. Nothing to clear on your side: run the same command again.
+- In a terminal, `pagemancer version` also says when a newer release is out and prints the command that gets it. It is the only command that asks, and it sends nothing about your site.
+- The setup guide says what to do when npm 12 answers "Refusing to fetch".
+
 ## 0.8.4
 
 - On an Astro site, **Pages** now lists the posts a template makes from a content folder, such as the five posts of Astro's blog starter. Before, they could only be opened by typing their address, because a site running on your computer has no sitemap to read them from. From the list a post can be edited, copied into a new post or deleted like any other page.

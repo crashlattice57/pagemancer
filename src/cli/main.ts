@@ -13,6 +13,7 @@ import { ASSETS, VERSION } from '../server/assets.gen.ts';
 import { detect } from './detect.ts';
 import { DEFAULT_ADMIN_PATH, settingsFor } from './setup.ts';
 import { answers, listensOn, networkWarning, runStart } from './start.ts';
+import { newerRelease } from './newer.ts';
 import { runWizard } from './wizard.ts';
 import { verifyDeployment } from './verify.ts';
 import { checkOptions, listenProblem, nodeTooOld, noSiteMessage, portFrom, proxyFrom, readSettings, readSettingsFile, siteFolder } from './site.ts';
@@ -61,7 +62,7 @@ const HELP: Record<string, string> = {
       --url https://example.com       The site's address`,
   code: `  pagemancer code [folder]                  Show the one-time code for making the first account`,
   help: `  pagemancer help [command]                 Show every command, or the options of one`,
-  version: `  pagemancer version                        Show which version this is`,
+  version: `  pagemancer version                        Show which version this is, and if a newer one is out`,
 };
 
 const COMMANDS = new Set(Object.keys(HELP));
@@ -142,6 +143,9 @@ async function main(): Promise<void> {
   }
   if (cmd === 'version' || cmd === '--version') {
     console.log(`${pkg.version} (${VERSION})`);
+    // A script that reads the version gets that one line and makes no request.
+    const newer = process.stdout.isTTY ? await newerRelease(pkg.version) : '';
+    if (newer) console.log(newer);
     return;
   }
   if (!COMMANDS.has(cmd)) throw new Error(`"${cmd}" is not a command or a folder here. Run pagemancer help to see the commands.`);
