@@ -147,15 +147,15 @@ Your browser is opening.</code></pre>
     </div>
     <ol class="hosted-steps">
       <li><b>Connect your repository</b><span>Pick the repo on GitHub. We only get access to that one.</span></li>
-      <li><b>Merge one pull request</b><span>It adds three small files. Nothing else in your code changes.</span></li>
+      <li><b>Merge one pull request</b><span>It adds three small files, or four on a Next.js site. Nothing else in your code changes.</span></li>
       <li><b>Hand it to your client</b><span>They sign in on your site, and every publish is a commit in your repo.</span></li>
     </ol>
   </div>
 </section>
 <script>
-(function(){var t0=Date.now();document.querySelectorAll('form.join').forEach(function(f){f.addEventListener('submit',function(e){e.preventDefault();var b=f.querySelector('button'),m=f.querySelector('.join-msg');b.disabled=true;m.textContent='Sending...';
+(function(){var t0=Date.now();document.querySelectorAll('form.join').forEach(function(f){f.addEventListener('submit',function(e){e.preventDefault();var b=f.querySelector('button'),m=f.querySelector('.join-msg'),count=function(n){try{window.umami&&umami.track(n,{from:f.dataset.source})}catch(e){}};b.disabled=true;m.textContent='Sending...';
 fetch(f.action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({site:f.dataset.site,source:f.dataset.source,email:f.email.value,company:f.company.value,ts:Date.now()-t0})})
-.then(function(r){return r.json()}).then(function(d){m.textContent=d.message;if(d.ok){f.email.value=''}else{b.disabled=false}}).catch(function(){m.textContent='That didn’t go through. Try again in a minute.';b.disabled=false})})})})();
+.then(function(r){return r.json()}).then(function(d){m.textContent=d.message;if(d.ok){f.email.value='';count('hosted-signup')}else{b.disabled=false;count('hosted-signup-error')}}).catch(function(){m.textContent='That didn’t go through. Try again in a minute.';b.disabled=false;count('hosted-signup-error')})})})})();
 </script>
 
 <section class="faq">

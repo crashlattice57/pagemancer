@@ -4,7 +4,7 @@ const tabs = $$('[role=tab]');
 const pick = (t, focus) => { for (const x of tabs) { const on = x === t; x.setAttribute('aria-selected', on); x.tabIndex = on ? 0 : -1; $('#' + x.getAttribute('aria-controls')).hidden = !on; } if (focus) t.focus(); };
 tabs.forEach((t, i) => { t.onclick = () => pick(t); t.onkeydown = e => { const d = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (d) { e.preventDefault(); pick(tabs[(i + d + tabs.length) % tabs.length], true); } }; });
 
-/* Edit this page. Nothing is sent anywhere: the changes live in this tab. */
+/* Edit this page. The changes live in this tab. Umami counts the first edit and each publish, never the words. */
 const bar = $('#bar'), dlg = $('#review'), pics = $('#pictures'), rows = $('#rows'), say = $('#say');
 const els = $$('[data-e],[data-pic]');
 const isPic = el => el.hasAttribute('data-pic');
@@ -13,6 +13,8 @@ const write = (el, v) => isPic(el) ? el.setAttribute('src', v) : (el.textContent
 const live = new Map(els.map(el => [el, read(el)]));
 let history = [], on = false, target = null;
 const changed = () => els.filter(el => read(el) !== live.get(el));
+const count = (name, el) => { const s = el.closest('section'); try { window.umami?.track(name, { from: '/#' + (s.id || s.classList[0]) }); } catch {} };
+let edited = false;
 const line = (el, v) => isPic(el) ? `<img src="${v}">` : `<${el.tagName.toLowerCase()}>${v}</${el.tagName.toLowerCase()}>`;
 
 function refresh(msg) {
@@ -52,7 +54,11 @@ if (!matchMedia('(prefers-reduced-motion: reduce)').matches) (async () => {
     state.className = 'live'; state.textContent = 'Published'; git.classList.remove('wait');
   }
 })();
-document.addEventListener('input', e => { if (on && e.target.matches?.('[data-e]')) refresh(); });
+document.addEventListener('input', e => {
+  if (!on || !e.target.matches?.('[data-e]')) return;
+  refresh();
+  if (!edited) { edited = true; count('demo-edit', e.target); }
+});
 document.addEventListener('focusout', e => { const el = e.target; if (on && el.matches?.('[data-e]') && !read(el)) { write(el, live.get(el)); refresh('Text can’t be empty, so the old words are back'); } });
 document.addEventListener('keydown', e => {
   if (!on) return;
@@ -77,6 +83,6 @@ function review() {
 $('#publish').onclick = () => { review(); dlg.showModal(); };
 $('#confirm').onclick = () => {
   const set = changed().map(el => { const was = live.get(el); live.set(el, read(el)); return [el, was]; });
-  if (set.length) history.push(set); dlg.close(); refresh('Published, in this tab only');
+  if (set.length) { history.push(set); count('demo-publish', set[0][0]); } dlg.close(); refresh('Published, in this tab only');
 };
 $('#undo').onclick = () => { const set = history.pop(); for (const [el, was] of set) { write(el, was); live.set(el, was); } set[0][0].scrollIntoView({ block: 'center' }); refresh('Last publish undone'); };

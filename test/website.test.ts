@@ -96,7 +96,7 @@ test('website: a post builds from Markdown, links to its neighbor and appears in
   assert.match(maps, /<div class="table" tabindex="0"><table>/);
   assert.match(maps, /<pre><code class="language-js">console.log\(&quot;&lt;a/);
   assert.match(maps, /<img src="\/static\/art\/sky.webp" alt="The sky"/);
-  assert.match(maps, /<li><a href="\/docs\/setup\/\?from=guide#setup">Setup/);
+  assert.match(maps, /<li><a href="\/docs\/setup\/\?from=guide#setup" data-umami-event="setup-click" data-umami-event-from="\/blog\/maps\/">Setup/);
   assert.match(maps, /More posts[^]*?href="\/blog\/nearby\/"/);
   assert.match(nearby, /More posts[^]*?href="\/blog\/maps\/"/);
   for (const tag of ['og:image', 'twitter:image']) assert.ok(maps.includes(`"${tag}" content="https://pagemancer.com/static/art/book.webp"`));
@@ -148,6 +148,20 @@ test('website: zero posts leaves the home page, docs overview, eight guides and 
   rmSync(join(dir, 'posts/nearby.md'));
   build();
   assert.deepEqual(check(), before);
+});
+
+test('website: links to the setup guide and the repository are counted with the page and part they sit in', t => {
+  const { build, read, post } = website(t);
+  post('maps', first.replace('[Nearby](../nearby/)', '[Setup](https://pagemancer.com/docs/setup/) and [issues](https://github.com/crashlattice57/pagemancer/issues)'));
+  build();
+  const counted = (html: string) => [...html.matchAll(/<a [^>]*data-umami-event="([^"]+)" data-umami-event-from="([^"]+)"/g)].map(m => m[1] + ' ' + m[2]);
+  assert.deepEqual(counted(read('index.html')), ['github-click /#menu', 'setup-click /#hero', 'github-click /#hero', 'setup-click /#setup', 'setup-click /#footer', 'github-click /#footer']);
+  assert.deepEqual(counted(read('blog/maps/index.html')), ['github-click /blog/maps/#menu', 'setup-click /blog/maps/', 'setup-click /blog/maps/', 'github-click /blog/maps/', 'setup-click /blog/maps/#footer', 'github-click /blog/maps/#footer']);
+  assert.ok(counted(read('docs/install/index.html')).includes('setup-click /docs/install/#side'));
+  assert.doesNotMatch(read('docs/setup/index.html'), /setup-click/);
+  for (const path of ['index.html', 'blog/maps/index.html', 'docs/status/index.html', 'docs/index.html']) {
+    for (const [link] of read(path).matchAll(/<a [^>]*href="(?:(?:https:\/\/pagemancer\.com)?\/docs\/setup\/|https:\/\/github\.com\/crashlattice57\/pagemancer)[^>]*>/g)) assert.match(link, /data-umami-event=/);
+  }
 });
 
 test('website: a bad post stops the build with its filename and the reason', t => {

@@ -76,7 +76,18 @@ if(off)return;
 var s=document.createElement("script");s.defer=true;s.src="/stats/script.js";s.dataset.websiteId=id;s.dataset.doNotTrack="true";s.dataset.performance="true";s.dataset.errors="true";
 s.onload=function(){var r=document.createElement("script");r.defer=true;r.src="/stats/recorder.js";r.dataset.websiteId=id;document.head.appendChild(r)};
 document.head.appendChild(s)})()`;
-const page = ({ url, title, description, body, cls = '', ld, extra = '', post }) => `<!doctype html>
+// Umami events on every link to the setup guide and the repository. "from" is the page, plus the part of it the link sits in.
+const countLinks = (html, url) => {
+  let place = '';
+  return html.replace(/<(section|header|footer|nav class="side")(?=[\s>])([^>]*)>|<\/(section|header|footer|nav)>|<a ([^>]*?)href="([^"]*)"/g, (tag, part, attrs, end, before, href) => {
+    if (part) { place = part === 'section' ? attrs.match(/\bid="([\w-]+)/)?.[1] || attrs.match(/\bclass="([\w-]+)/)?.[1] || '' : { header: 'menu', footer: 'footer' }[part] || 'side'; return tag; }
+    if (end) { if (end !== 'nav' || place === 'side') place = ''; return tag; }
+    const event = /^(https:\/\/(www\.)?pagemancer\.com)?\/docs\/setup\/?([?#]|$)/.test(href) ? url !== '/docs/setup/' && 'setup-click' :
+      /^https:\/\/github\.com\/crashlattice57\/pagemancer([/?#]|$)/.test(href) && 'github-click';
+    return event ? `<a ${before}href="${href}" data-umami-event="${event}" data-umami-event-from="${url}${place && '#' + place}"` : tag;
+  });
+};
+const page = ({ url, title, description, body, cls = '', ld, extra = '', post }) => countLinks(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)}</title><meta name="description" content="${esc(description)}"><link rel="canonical" href="${SITE + url}">
 <meta property="og:type" content="${post ? 'article' : 'website'}"><meta property="og:site_name" content="Pagemancer"><meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(description)}"><meta property="og:url" content="${SITE + url}">${imageTags(post)}${url.startsWith('/blog/') ? feed : ''}
@@ -87,7 +98,7 @@ const page = ({ url, title, description, body, cls = '', ld, extra = '', post })
 <header class="top"><div class="wrap"><a class="logo" href="/">${mark.replace('<svg ', '<svg aria-hidden="true" ')}Pagemancer</a><nav aria-label="Main"><a href="/#how">How it works</a><a href="/#setup">Setup</a><a href="/#hosted">Hosted</a><a class="keep" href="/docs/">Docs</a>${blogLink}<a class="keep" href="${REPO}">GitHub</a></nav></div></header>
 <main id="main">${body}</main>
 <footer><div class="wrap foot"><p>Pagemancer is available under the MIT license.</p><nav aria-label="Footer"><a href="/docs/">Docs</a><a href="/docs/setup/">Setup</a><a href="/docs/install/">Install</a><a href="/docs/status/">What works today</a><a href="/docs/modules/">Extend it</a>${blogLink}<a href="${REPO}">GitHub</a><a href="/privacy/">Privacy</a></nav></div><p class="powered"><a href="https://mooreiq.ai/"><img src="/moore-iq-mark-light.png" alt="" width="24" height="22" loading="lazy">Powered by Moore IQ</a></p></footer>
-${extra}</body></html>`;
+${extra}</body></html>`, url);
 const save = (url, html) => {
   const f = path.join(out, url, 'index.html');
   fs.mkdirSync(path.dirname(f), { recursive: true });
