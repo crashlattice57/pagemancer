@@ -1,5 +1,5 @@
 import type { ImpactMap } from './impact.ts';
-import { postPages } from './posts.ts';
+import { postPages, type KnownRoute } from './posts.ts';
 import type { Route } from './routes.ts';
 
 export type Impact = {
@@ -97,7 +97,7 @@ function matches(pattern: string, url: string): boolean {
  * `body` says the change is in the text of a post and not in the settings above it, such as the
  * title, which lists of posts show too.
  */
-export function scopeFor(file: string, graph: ImpactMap | undefined, routes: Route[], body = false): Impact {
+export function scopeFor(file: string, graph: ImpactMap | undefined, routes: KnownRoute[], body = false): Impact {
   const post = graph?.[file];
   if (post?.post !== undefined) {
     const pages = (postPages(graph, routes).of.get(file) || []).map(pagePath).sort();

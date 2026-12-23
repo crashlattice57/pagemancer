@@ -1,5 +1,10 @@
 # Changes
 
+## 0.8.7
+
+- A page that says the same as the text of a post edits its own words without asking. In 0.8.6 this worked on the posts themselves, and the About page of Astro's blog starter still asked "Which one is this?"
+- The text of a post that you click on another page no longer says **This page only**. It says other pages may use it, and the review asks you to confirm.
+
 ## 0.8.6
 
 - Clicking the text of a blog post edits that post, also when other posts say the same thing. Before, the editor asked "Which one is this?" and listed every post with those words, as it did for each paragraph of Astro's blog starter. It works for Markdown and MDX posts on Astro, Next.js and SvelteKit. The question stays when the words are twice in one post and nothing around them tells the two apart, or when a menu or footer says the same.

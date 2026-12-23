@@ -3,7 +3,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { BASE, get, syncOnPress, type Boot, type Site } from './api.ts';
 import type { PartStep } from './editor/parts.ts';
 import { mergeRoutes } from '../engine/discovery.ts';
-import type { Route } from '../engine/routes.ts';
+import type { KnownRoute } from '../engine/posts.ts';
 import { sitemapRoutes } from './sitemap.ts';
 
 export interface StagedFile {
@@ -90,8 +90,8 @@ export interface State {
   site: Site | null;
   siteLoading: boolean;
   findingPages: boolean;
-  /** Addresses of posts that were opened here and are in no list of pages. */
-  opened: Route[];
+  /** What opening pages here has shown: posts that are in no list of pages, and pages that show the text of a post. */
+  opened: KnownRoute[];
   drafts: Record<string, Draft>;
   staged: Record<string, StagedFile>;
   /** Goes up when someone throws unpublished work away, so an open page can go back to what is live. */

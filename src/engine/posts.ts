@@ -28,11 +28,14 @@ export function postName(file: string, header = ''): string {
   return name(segments(slug || stem).pop() ?? '');
 }
 
+/** `shows` says the words of the post in `file` were seen on this page, which is not the post's own. */
+export type KnownRoute = Route & { shows?: boolean };
+
 type PostPages = { of: Map<string, string[]>; at: (url: string) => string | null };
-const known = new WeakMap<ImpactMap, { routes: readonly Route[]; pages: PostPages }>();
+const known = new WeakMap<ImpactMap, { routes: readonly KnownRoute[]; pages: PostPages }>();
 
 /** The addresses each post is shown at. An address that two posts fit equally well belongs to neither. */
-export function postPages(graph: ImpactMap | undefined, routes: readonly Route[]): PostPages {
+export function postPages(graph: ImpactMap | undefined, routes: readonly KnownRoute[]): PostPages {
   if (!graph) return { of: new Map(), at: () => null };
   const was = known.get(graph);
   if (was?.routes === routes) return was.pages;
@@ -57,16 +60,19 @@ export function postPages(graph: ImpactMap | undefined, routes: readonly Route[]
   };
 
   const best = new Map<string, { fit: number; urls: string[] }>();
-  for (const { url, file } of routes) {
+  for (const { url, file, shows } of routes) {
+    if (shows) continue;
     const hit = locate(url, file);
     if (!hit) continue;
     const now = best.get(hit.file);
     if (!now || hit.fit > now.fit) best.set(hit.file, { fit: hit.fit, urls: [url] });
     else if (hit.fit === now.fit && !now.urls.includes(url)) now.urls.push(url);
   }
-  const files = new Map(routes.map(r => [r.url, r.file]));
+  const files = new Map(routes.filter(r => !r.shows).map(r => [r.url, r.file]));
+  const of = new Map([...best].map(([file, { urls }]) => [file, urls]));
+  for (const { url, file, shows } of routes) if (shows && of.has(file)) of.set(file, [...new Set([...of.get(file)!, url])]);
   const pages: PostPages = {
-    of: new Map([...best].map(([file, { urls }]) => [file, urls])),
+    of,
     at(url) {
       const hit = locate(url, files.get(url) || '');
       // /tags/spring is not the post when /blog/spring is.
@@ -77,20 +83,25 @@ export function postPages(graph: ImpactMap | undefined, routes: readonly Route[]
   return pages;
 }
 
-export interface OwnPost {
-  file: string;
-  /** Posts with a page of their own. The same words in one of them are not the words on this page. */
+export interface PagePosts {
+  /** The post shown at this address. */
+  own: string | null;
+  /** Posts with a page of their own. The same words in one of them are not the words on this post's page. */
   others: Set<string>;
+  /** The ones among them whose text is on no other page. Their titles can still be on this one. */
+  apart: Set<string>;
 }
 
-/** The post shown at an address, or the one named by `file` when it is not published yet. */
-export function ownPost(graph: ImpactMap | undefined, routes: readonly Route[], url: string, file?: string): OwnPost | null {
+/** What is known about the posts when a page is read. `file` names a post that is not published yet. */
+export function postsFor(graph: ImpactMap | undefined, routes: readonly KnownRoute[], url: string, file?: string): PagePosts {
   const pages = postPages(graph, routes);
-  const own = file ?? pages.at(url);
-  if (!own || !MARKDOWN.test(own)) return null;
+  const at = file ?? pages.at(url);
+  const own = at && MARKDOWN.test(at) ? at : null;
   const home = (path: string) => /^src\/content\/[^/]+\//.exec(path)?.[0] ?? folder(path.replace(/\/index\.[^/.]+$/i, ''));
+  // A file beside a post is a post, also when its address is not known yet.
   const others = new Set(pages.of.keys());
-  for (const [path, { post }] of Object.entries(graph || {})) if (post && home(path) === home(own)) others.add(path);
-  others.delete(own);
-  return { file: own, others };
+  const homes = new Set([...others, ...(own ? [own] : [])].map(home));
+  for (const [path, { post }] of Object.entries(graph || {})) if (post && homes.has(home(path))) others.add(path);
+  if (own) others.delete(own);
+  return { own, others, apart: new Set([...others].filter(path => (pages.of.get(path)?.length ?? 1) === 1 && !graph?.[path]?.listed)) };
 }

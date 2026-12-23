@@ -14,7 +14,7 @@ import { post, syncing, syncOnPress } from '../api.ts';
 import type { SourceEntry } from '../../engine/live-types.ts';
 import type { ImpactMap } from '../../engine/impact.ts';
 import { otherFiles, otherPages, scopeFor, shownScope } from '../../engine/impact-scope.ts';
-import { ownPost } from '../../engine/posts.ts';
+import { postPages, postsFor, type KnownRoute } from '../../engine/posts.ts';
 import { ScopeNotice } from '../shared-content.tsx';
 import { pageTitle, publicAddress, resolveAsset, seoAllowed, whereLabel } from '../lib.ts';
 import { say } from '../errors.ts';
@@ -104,9 +104,10 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
   const routesRef = useRef(routes);
   routesRef.current = routes;
   /** Every address known to be a page, with the posts that were opened by address. */
-  const addresses = useMemo(() => [...routes, ...opened], [site?.routes, opened]);
+  const addresses = useMemo((): KnownRoute[] => [...routes, ...opened], [site?.routes, opened]);
   const addressesRef = useRef(addresses);
   addressesRef.current = addresses;
+  const pathOf = (u: string) => u.split(/[?#]/)[0].replace(/\/+$/, '') || '/';
 
   const keyOf = (e: SourceEntry) => `${e.file}\n${e.start}`;
   const entryAt = (i: number | null | undefined) => (i === null || i === undefined ? null : entries.current[i] || null);
@@ -239,7 +240,7 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
         const path = curRef.current.split(/[?#]/)[0].replace(/\/+$/, '') || '/';
         return routesRef.current.filter((r) => r.url === path && r.file).map((r) => r.file);
       },
-      ownPost: () => ownPost(impact.current, addressesRef.current, curRef.current.split(/[?#]/)[0].replace(/\/+$/, '') || '/', standing.current?.path),
+      posts: () => postsFor(impact.current, addressesRef.current, pathOf(curRef.current), standing.current?.path),
       pictureFor: (src) => {
         const p = resolveAsset(src, mediaRef.current);
         const st = p ? getState().staged[p] : undefined;
@@ -277,6 +278,11 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
         setPick(p);
         setDialog('');
         const e = p && p.piece ? entryAt(p.piece.entry) : null;
+        if (e && !e.header && !standing.current) {
+          const url = pathOf(curRef.current);
+          const homes = postPages(impact.current, addressesRef.current).of.get(e.file);
+          if (homes && !homes.includes(url)) setState({ opened: [...getState().opened, { url, file: e.file, shows: true }] });
+        }
         if (e && p!.kind === 'text') {
           session.current = { key: keyOf(e), start: editedText(e) ?? e.text };
           setValue(trimmed(editedText(e) ?? e.text));
@@ -378,8 +384,8 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
 
   // A post no list of pages names is a page all the same. The review has to know that too.
   useEffect(() => {
-    const url = cur.split(/[?#]/)[0].replace(/\/+$/, '') || '/';
-    if (!indexed || standing.current || addresses.some((r) => r.url === url) || !ownPost(impact.current, addresses, url)) return;
+    const url = pathOf(cur);
+    if (!indexed || standing.current || addresses.some((r) => r.url === url && !r.shows) || !postsFor(impact.current, addresses, url).own) return;
     setState({ opened: [...getState().opened, { url, file: '' }] });
   }, [indexed, cur, addresses]);
 
@@ -693,9 +699,11 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
       // On a site with one page, and no more being looked for, there is no other page a change could reach.
       const key = e.header ? e.file + '\nheader' : e.file;
       if (!byFile.has(key)) byFile.set(key, shownScope(scopeFor(e.file, graph, addresses, !e.header), pagesKnown));
-      return byFile.get(key)!;
+      const found = byFile.get(key)!;
+      // The text of a post, seen on a page that is not the post's own: it is on both.
+      return found.kind === 'page' && graph?.[e.file]?.post !== undefined && !found.pages.includes(pathOf(cur)) ? { ...found, kind: 'unknown' as const } : found;
     };
-  }, [impact.current, addresses, pagesKnown.finding, pagesKnown.count]);
+  }, [impact.current, cur, addresses, pagesKnown.finding, pagesKnown.count]);
   const where = (e: SourceEntry | null) => (e ? whereLabel(e.hint, e.file) : '');
   const sameOrigin = (a: HTMLAnchorElement) => {
     try {

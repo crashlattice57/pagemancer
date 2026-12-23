@@ -4,7 +4,7 @@
  * in the site's code it came from, and an edit is written back to that spot.
  */
 import { matchPage } from '../../engine/live-match.ts';
-import type { OwnPost } from '../../engine/posts.ts';
+import type { PagePosts } from '../../engine/posts.ts';
 import type { PageText, SourceEntry } from '../../engine/live-types.ts';
 import { locate, perform, type PartStep, type Pin, type Pins } from './parts.ts';
 
@@ -51,7 +51,7 @@ export interface LiveHost {
   /** Static pages that cannot own the selected text on the current page. */
   excludeFiles?(): Set<string>;
   /** The post being shown, and the other posts whose identical words belong to their own pages. */
-  ownPost?(): OwnPost | null;
+  posts?(): PagePosts;
   /** Where to load a picture from when its file has an unpublished replacement. */
   pictureFor(src: string): string | undefined;
   onPick(p: Picked | null): void;
@@ -516,7 +516,7 @@ export class LiveEditor {
       if (f.meta === 'description') return { text, kind: 'attr', attr: 'description' };
       return f.attr ? { text, kind: 'attr', attr: f.attr } : { text, kind: 'text' };
     });
-    const opts = { preferFiles: this.host.preferFiles(), excludeFiles: this.host.excludeFiles?.(), own: this.host.ownPost?.() };
+    const opts = { preferFiles: this.host.preferFiles(), excludeFiles: this.host.excludeFiles?.(), posts: this.host.posts?.() };
     let res = matchPage(texts, entries, opts);
     const aliased = new Set<number>();
     // Pieces followed through a part change say which entry they are. Their words do not have to match.

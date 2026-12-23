@@ -6,7 +6,7 @@ import { buildIndex } from '../src/engine/live-index.ts';
 import { matchPage } from '../src/engine/live-match.ts';
 import type { PageText } from '../src/engine/live-types.ts';
 import { writeEntry } from '../src/engine/live-write.ts';
-import { ownPost } from '../src/engine/posts.ts';
+import { postPages, postsFor } from '../src/engine/posts.ts';
 import { collectionRoutes, routesFromFiles, type Route } from '../src/engine/routes.ts';
 
 const BODY = ['Lorem ipsum dolor sit amet.', 'Morbi tristique senectus et netus.', 'Thanks for reading.'];
@@ -33,7 +33,7 @@ function site(source: Record<string, string>, more: Route[] = []) {
   const open = (url: string, ...texts: string[]) => {
     const excludeFiles = new Set([...otherPages(graph, url), ...otherFiles(graph, routes, url)]);
     const nodes: PageText[] = texts.map(text => ({ kind: 'text', text }));
-    return matchPage(nodes, entries, { excludeFiles, preferFiles: routes.filter(r => r.url === url && r.file).map(r => r.file), own: ownPost(graph, routes, url) });
+    return matchPage(nodes, entries, { excludeFiles, preferFiles: routes.filter(r => r.url === url && r.file).map(r => r.file), posts: postsFor(graph, routes, url) });
   };
   const scope = (file: string, body: boolean) => scopeFor(file, graph, routes, body);
   return { source, entries, graph, routes, open, scope };
@@ -108,7 +108,7 @@ test('Next.js and SvelteKit posts are found by the end of their address', () => 
     'content/blog/Late Season.md': post('Late season'),
     'content/blog/old-name.md': "---\ntitle: Moved\nslug: new-name\n---\n\n" + BODY[1],
   }, [{ url: '/blog/spring', file: '' }, { url: '/tags/summer', file: '' }, { url: '/blog/summer', file: '' }, { url: '/news/spring', file: '' }]);
-  const own = (url: string) => ownPost(s.graph, s.routes, url)?.file;
+  const own = (url: string) => postsFor(s.graph, s.routes, url).own ?? undefined;
   assert.equal(own('/blog/spring'), 'content/blog/spring.md');
   assert.equal(own('/news/spring'), 'content/news/spring.md');
   assert.equal(own('/spring'), undefined, 'two files fit equally well');
@@ -126,6 +126,27 @@ test('Next.js and SvelteKit posts are found by the end of their address', () => 
 
 test('a post that is not published yet owns its words too', () => {
   const s = site(astro);
-  const own = ownPost(s.graph, s.routes, '/blog/fourth-post', 'src/content/blog/fourth-post.md');
-  assert.equal(own?.others.has('src/content/blog/first-post.md'), true);
+  const own = postsFor(s.graph, s.routes, '/blog/fourth-post', 'src/content/blog/fourth-post.md');
+  assert.equal(own.others.has('src/content/blog/first-post.md'), true);
+});
+
+test('a page that repeats the text of posts edits its own words', () => {
+  const about = `---\nimport Header from '../components/Header.astro';\n---\n<Header /><p>${BODY[1]}</p><p>First post</p>`;
+  const s = site({ ...astro, 'src/pages/about.astro': about, 'src/content/blog/My Trip.md': post('My trip') });
+  const [text, title] = s.open('/about', BODY[1], 'First post');
+  assert.equal(s.entries[text.entry!].file, 'src/pages/about.astro');
+  assert.deepEqual(title.candidates.map(i => s.entries[i].file), ['src/content/blog/first-post.md', 'src/pages/about.astro'], 'a page can show the title of a post');
+});
+
+test('the text of a post seen on another page is on both', () => {
+  const s = site(astro, [{ url: '/', file: 'src/content/blog/first-post.md', shows: true } as Route]);
+  assert.deepEqual(s.scope('src/content/blog/first-post.md', true), { kind: 'shared', pages: ['/', '/blog/first-post'], generated: false });
+  assert.equal(postPages(s.graph, s.routes).at('/'), null);
+  assert.equal(s.scope('src/content/blog/second-post.md', true).kind, 'page');
+});
+
+test('a post whose description is its first paragraph is left to what is around the words', () => {
+  const s = site({ ...astro, 'src/content/blog/first-post.md': "---\ntitle: 'First post'\ndescription: 'Pack light.'\n---\n\nPack light.\n\nStart early.\n" });
+  const [found] = s.open('/latest', 'Pack light.', 'Start early.');
+  assert.equal(s.entries[found.entry!].header, undefined, 'a page that shows the text shows the paragraph');
 });

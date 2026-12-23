@@ -6,7 +6,7 @@ When you click words, a picture or a link, check the message next to the field. 
 - **Shared content** or **Shared template** means several pages may use the same value. Expand the list to see the page names and addresses. A page may show a section only under certain conditions, so the list shows where to check.
 - **Other pages may use this too** means the editor couldn’t establish the full list. This can happen even if it found one page.
 
-The title, description and other front matter of a post count as shared, because lists of posts show them too. On an Astro site, so does the text of posts that another page shows in full. A Markdown file with no page of its own also keeps the warning.
+The title, description and other front matter of a post count as shared, because lists of posts show them too. On an Astro site, so does the text of posts that another page shows in full. When you click the text of a post on any other page, the editor counts that page too. A Markdown file with no page of its own also keeps the warning.
 
 If the same words appear in several places, choose the one you want to edit. For example, a link in a shared menu and a link on the home page can both say “Plan your visit.” Choose the home page link to leave the menu alone. Words that several posts repeat are not a question on a post's own page: the change goes to that post. If the site has just one shared value and you want a different version on one page, use **Ask for a change**.
 
