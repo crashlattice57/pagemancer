@@ -1,5 +1,9 @@
 # Changes
 
+## 0.8.8
+
+- Opening a post straight from a link or a bookmark, or reloading the editor on it, now edits that post's text without asking, the same as opening it from **Pages**. In 0.8.6 and 0.8.7 the editor still asked "Which one is this?" there.
+
 ## 0.8.7
 
 - A page that says the same as the text of a post edits its own words without asking. In 0.8.6 this worked on the posts themselves, and the About page of Astro's blog starter still asked "Which one is this?"

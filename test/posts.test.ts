@@ -150,3 +150,18 @@ test('a post whose description is its first paragraph is left to what is around 
   const [found] = s.open('/latest', 'Pack light.', 'Start early.');
   assert.equal(s.entries[found.entry!].header, undefined, 'a page that shows the text shows the paragraph');
 });
+
+test('a post opened before the list of pages has arrived is the same post after it has', () => {
+  const s = site(astro);
+  const url = '/blog/second-post';
+  const own = 'src/content/blog/second-post.md';
+  // The editor starts on the post itself, so its address is noted first, without a file.
+  const noted = [{ url, file: '' }];
+  for (const routes of [[{ url: '/', file: '' }], [{ url: '/', file: '' }, ...noted], [...s.routes, ...noted], [...noted, ...s.routes]]) {
+    const posts = postsFor(s.graph, routes, url);
+    assert.equal(posts.own, own);
+    const [found] = matchPage([{ kind: 'text', text: BODY[1] }], s.entries, { excludeFiles: new Set(), posts });
+    assert.equal(s.entries[found.entry!]?.file, own);
+    if (routes.length > 1) assert.deepEqual(scopeFor(own, s.graph, routes, true), { kind: 'page', pages: [url], generated: false });
+  }
+});

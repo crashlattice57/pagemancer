@@ -68,7 +68,9 @@ export function postPages(graph: ImpactMap | undefined, routes: readonly KnownRo
     if (!now || hit.fit > now.fit) best.set(hit.file, { fit: hit.fit, urls: [url] });
     else if (hit.fit === now.fit && !now.urls.includes(url)) now.urls.push(url);
   }
-  const files = new Map(routes.filter(r => !r.shows).map(r => [r.url, r.file]));
+  // An address can be known twice: opened before the list of pages arrived, then listed with its file.
+  const files = new Map<string, string>();
+  for (const { url, file, shows } of routes) if (!shows && !files.get(url)) files.set(url, file);
   const of = new Map([...best].map(([file, { urls }]) => [file, urls]));
   for (const { url, file, shows } of routes) if (shows && of.has(file)) of.set(file, [...new Set([...of.get(file)!, url])]);
   const pages: PostPages = {
