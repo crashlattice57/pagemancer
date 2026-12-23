@@ -89,5 +89,6 @@ dialog h3{font:700 2rem/1 var(--display);padding:28px 28px 6px}dialog>p{padding:
 @media(max-width:760px){.hero-grid{padding-top:98px}h1{font-size:clamp(2.7rem,12.6vw,3.4rem)}.lead{margin-top:16px;font-size:1.05rem;line-height:1.48}.cta{margin-top:20px;gap:10px}.hero .cta .btn{flex:1 1 auto;padding:16px 14px;font-size:16px}.fine{margin-top:12px;font-size:15px}.demo{padding-top:44px}.hat{width:36%;top:-22px}.win-bar span{display:none}.sel strong{font-size:min(1.6rem,6.5vw)}.win-page{padding:16px 18px 0}.win-page>img{height:120px}.git{margin:-34px 0 0;width:100%}.git code{font-size:12px}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 .prose td code{overflow-wrap:normal;white-space:nowrap}
+.docs:not(.blog) .prose td code{white-space:normal;-webkit-box-decoration-break:clone;box-decoration-break:clone}
 .powered{margin:0;padding:14px 16px 18px;text-align:center;font-size:12px;line-height:22px}.powered a{display:inline-flex;align-items:center;gap:7px;white-space:nowrap;color:inherit;text-decoration:none;font-weight:400}.powered a:hover,.powered a:focus-visible{text-decoration:underline}.powered img{opacity:.6}body.editing footer{padding-bottom:84px}
 @media print{footer img{display:none}}
