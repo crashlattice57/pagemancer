@@ -1,5 +1,13 @@
 # Changes
 
+## 0.8.10
+
+- On an Eleventy site, **Pages** now lists every page. Eleventy's own blog starter showed only its home page. It now shows all 13: the home page, About, the archive, the posts, the tags page and each tag.
+- The folders come from Eleventy's own settings, so a site with its pages in `src`, `content` or at the top of the project works without extra setup. Addresses set with `permalink` are followed too.
+- On an Eleventy site, a new page can start from any Markdown page in the list. A tag page is never mistaken for a post with the same name when someone deletes it.
+
+Version 0.8.9 was skipped.
+
 ## 0.8.8
 
 - Opening a post straight from a link or a bookmark, or reloading the editor on it, now edits that post's text without asking, the same as opening it from **Pages**. In 0.8.6 and 0.8.7 the editor still asked "Which one is this?" there.

@@ -58,6 +58,8 @@ export interface SourceReader {
   routes(): Promise<{ url: string; file: string }[]>;
   /** Every file the index reads, with its content. Without it, parts and pages cannot be copied, moved or removed. */
   files?(recent?: boolean): Promise<SourceFile[]>;
+  /** Address -> file, when the site's own settings say which file makes each page. Read together with `files`. */
+  pages?(): ReadonlyMap<string, string> | undefined;
 }
 
 /** One change to a part of a page, with the wording changed before it. Replayed here to check an editor's publish. */
@@ -715,7 +717,7 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
     const files = await overlay(changed, recent);
     const same = lastSite && lastSite.files.length === files.length && files.every((f, i) => f.path === lastSite!.files[i].path && f.content === lastSite!.files[i].content);
     if (!same) lastSite = { files, site: blockSite(files) };
-    const site = { ...lastSite!.site, prefer: Array.isArray(b.prefer) ? b.prefer.map(String) : undefined };
+    const site = { ...lastSite!.site, pages: deps.source.pages?.(), prefer: Array.isArray(b.prefer) ? b.prefer.map(String) : undefined };
     try {
       if (what === 'entries' || what === 'block' || what === 'blocks') {
         const content = site.read(p);
@@ -802,7 +804,7 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
     if (!deps.source?.files || (!pages.length && !steps.length)) return { text, added };
     for (const g of pages) {
       const files = await overlay(Object.fromEntries(text));
-      const site = blockSite(files);
+      const site = { ...blockSite(files), pages: deps.source.pages?.() };
       const from = String(g.from || '');
       const page = copyPage(site, await withBeside(me, site, files, from, Object.fromEntries(text)), from, String(g.to || ''), String(g.title || 'New page').slice(0, 200), /^\d{4}-\d{2}-\d{2}$/.test(String(g.day)) ? g.day : undefined);
       for (const f of page.files) {

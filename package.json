@@ -1,6 +1,6 @@
 {
   "name": "pagemancer",
-  "version": "0.8.8",
+  "version": "0.8.10",
   "description": "Visual editing for code-built websites. Review changes, publish to Git and undo a single edit from /pagemancer.",
   "license": "MIT",
   "author": "Moore IQ (https://mooreiq.ai)",

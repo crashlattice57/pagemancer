@@ -12,8 +12,13 @@ What Pagemancer has been run on, how each part was tested, and what it can't do 
 | SvelteKit | The same as Next.js |
 | Vite with React | The same as Next.js |
 | Vite with Vue | The same as Next.js, including text passed to a child component and lists written in the page |
+| Eleventy | Text in Markdown files and titles in YAML front matter. Markdown pages can be copied to a new address and deleted. Words written in Nunjucks or Liquid templates can't be changed yet |
 
-Each of these has been edited and published on a [sample site](https://github.com/crashlattice57/pagemancer/blob/main/fixtures/README.md). Nuxt, Remix, Gatsby and Eleventy use the same way of finding text. Automated tests cover them, and a full site has not been tried yet.
+Each of these has been edited and published on a [sample site](https://github.com/crashlattice57/pagemancer/blob/main/fixtures/README.md).
+
+Eleventy was tested on December 24, 2026, with Eleventy 3.1.8 and a fresh copy of its own starter, [eleventy-base-blog](https://github.com/11ty/eleventy-base-blog). **Pages** listed all 13 pages: the home page, About, the archive, five posts, the tags page and four tag pages. Editing a paragraph of a post opened from that list published one commit that changed one line of `content/blog/secondpost.md`.
+
+Nuxt, Remix and Gatsby use the same way of finding text. Automated tests cover them, and a full site has not been tried yet.
 
 ## Where it runs
 

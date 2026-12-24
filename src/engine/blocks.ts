@@ -307,6 +307,8 @@ export interface BlockSite {
   usedBy(file: string): string[];
   /** Files that make the page being edited, most specific first. */
   prefer?: string[];
+  /** Address -> file, for a site whose own settings say which file makes each page. */
+  pages?: ReadonlyMap<string, string>;
 }
 
 /** The parts of the page around one entry, smallest first. */

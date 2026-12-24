@@ -5,8 +5,8 @@
 import { buildIndex } from './live-index.ts';
 import { frontmatter } from './live-normalize.ts';
 import type { SourceFile } from './live-types.ts';
-import { MARKDOWN, postName } from './posts.ts';
-import { routesFromFiles } from './routes.ts';
+import { lastPart, MARKDOWN, postName } from './posts.ts';
+import { routesFromFiles, type Route } from './routes.ts';
 
 export type ImpactMap = Record<string, {
   route?: string;
@@ -61,8 +61,11 @@ export function pathIndex(files: string[]): Map<string, Set<string>> {
   return paths;
 }
 
-/** Pass the links collected by buildIndex to reuse its parser pass. */
-export function buildImpact(files: SourceFile[], links?: Map<string, string[]>): ImpactMap {
+/**
+ * Pass the links collected by buildIndex to reuse its parser pass. `made` is for a site whose folders do not
+ * follow the usual names, such as Eleventy: the page each file makes, as its own settings say it.
+ */
+export function buildImpact(files: SourceFile[], links?: Map<string, string[]>, made?: { routes: Route[]; listed: boolean }): ImpactMap {
   if (!links) {
     links = new Map();
     buildIndex(files, links);
@@ -70,7 +73,7 @@ export function buildImpact(files: SourceFile[], links?: Map<string, string[]>):
   const graph: ImpactMap = Object.create(null);
   const paths = pathIndex(files.map(f => f.path));
   const layouts = new Map<string, string[]>();
-  for (const { path } of files) {
+  for (const { path } of made ? [] : files) {
     const stem = path.replace(/\.[^/.]+$/, '');
     if (/^(?:src\/)?(?:app\/(?:.*\/)?(?:layout|template)|routes\/(?:.*\/)?\+layout|pages\/_(app|document))$/.test(stem)) {
       const dir = stem.slice(0, stem.lastIndexOf('/'));
@@ -97,10 +100,12 @@ export function buildImpact(files: SourceFile[], links?: Map<string, string[]>):
   }
   for (const { path, content } of files) {
     if (!MARKDOWN.test(path) || graph[path] || /(?:^|\/)_[^/]*$/.test(path)) continue;
-    const post = postName(path, frontmatter(content)?.[1]);
-    if (post) graph[path] = { post };
+    // The home page has no last part. Its file still holds its own words.
+    const own = made?.routes.find((r) => r.file === path);
+    const post = own ? lastPart(own.url) : postName(path, frontmatter(content)?.[1]);
+    if (post || own) graph[path] = { post, ...(made?.listed ? { listed: true } : {}) };
   }
-  markListed(files, graph);
+  if (!made) markListed(files, graph);
   return graph;
 }
 

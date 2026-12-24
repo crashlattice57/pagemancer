@@ -36,7 +36,7 @@ export interface CopiedPage {
   day: string;
 }
 
-interface Found extends PageSource { router?: { file: string; node: [number, number]; path: [number, number]; text: string; name: string; uses: [number, number][] } }
+interface Found extends PageSource { named?: boolean; router?: { file: string; node: [number, number]; path: [number, number]; text: string; name: string; uses: [number, number][] } }
 
 const CODE = /\.[cm]?[jt]sx?$/i;
 const POST = /\.(?:mdx?|mdoc|markdown)$/i;
@@ -176,20 +176,38 @@ export function routerPages(site: BlockSite, files: SourceFile[]): Map<string, s
 
 function find(site: BlockSite, files: SourceFile[], address: string): Found | null {
   const url = trimUrl(address);
-  const route = routesFromFiles(files.map(f => f.path)).find(r => r.url === url);
+  const above = url.slice(0, url.lastIndexOf('/') + 1);
+  const own = site.pages?.get(url);
+  if (own) return POST.test(own) && files.some(f => f.path === own) ? { kind: 'post', file: own, prefix: above, named: true } : null;
+  const route = site.pages ? undefined : routesFromFiles(files.map(f => f.path)).find(r => r.url === url);
   if (route && route.file !== 'index.html') return { kind: POST.test(route.file) ? 'post' : 'route', file: route.file, prefix: '/' };
   const listed = readRouters(site, files).get(url);
   if (listed?.length === 1) return listed[0];
   const slug = url.split('/').pop()!;
   if (!slug) return null;
-  const posts = files.filter(f => POST.test(f.path) && (f.path.replace(/\.[^.]+$/, '').replace(/\/index$/, '').split('/').pop() === slug
+  // A file known to make another page is not this one, however alike the two addresses end.
+  const taken = new Set(site.pages?.values());
+  const posts = files.filter(f => POST.test(f.path) && !taken.has(f.path) && (f.path.replace(/\.[^.]+$/, '').replace(/\/index$/, '').split('/').pop() === slug
     || new RegExp(`^slug:\\s*["']?/?(?:[\\w-]+/)*${slug.replace(/[^\w-]/g, '\\$&')}["']?\\s*$`, 'm').test(frontmatter(f.content)?.[1] || '')));
-  return posts.length === 1 ? { kind: 'post', file: posts[0].path, prefix: url.slice(0, url.lastIndexOf('/') + 1) } : null;
+  return posts.length === 1 ? { kind: 'post', file: posts[0].path, prefix: above, named: !!site.pages } : null;
 }
 
 export function pageSource(site: BlockSite, files: SourceFile[], url: string): PageSource | null {
   const f = find(site, files, url);
   return f && { kind: f.kind, file: f.file, prefix: f.prefix };
+}
+
+/** The file for a post beside the one it starts from, named the way that one is. */
+function newPostFile(file: string, from: string, slug: string, today: string): string {
+  const dir = dirOf(file);
+  const name = file.slice(dir.length);
+  const stem = name.slice(0, name.lastIndexOf('.'));
+  const ext = name.slice(stem.length);
+  const last = from.split('/').pop();
+  // blog/first/index.md and blog/first/first.md both keep a post in a folder of its own.
+  if ((stem === 'index' || stem === last) && last && dir.endsWith(`/${last}/`)) return `${dir.slice(0, -last.length - 1)}${slug}/${stem === 'index' ? stem : slug}${ext}`;
+  // 2026-01-31-first.md is shown at /first.
+  return dir + (stem !== last && /^\d{4}-\d{2}-\d{2}-/.test(stem) ? today + '-' : '') + slug + ext;
 }
 
 /** The file a new address gets, following the way the copied page's own file is named. */
@@ -316,10 +334,12 @@ export function copyPage(site: BlockSite, files: SourceFile[], from: string, to:
     out.main = path;
     out.plain = ownAddress(content);
     out.files.push({ path: r.file, content: next, isNew: false });
-  } else if (src.kind === 'post' && src.prefix !== '/') {
+  } else if (src.kind === 'post' && (src.named || src.prefix !== '/')) {
+    // A header written as code can name the address in any way, and two pages cannot share one.
+    if (src.named && !frontmatter(content) && /^\uFEFF?---[a-z]+[ \t]*\r?\n(?:(?!---).*\r?\n)*?.*\bpermalink\b/i.test(content)) throw new PageError('This page is set up in a way that cannot be copied here. Choose another one, or ask for a change.');
     if (!url.startsWith(src.prefix) || url.slice(src.prefix.length).includes('/')) throw new PageError(`The address has to start with ${src.prefix}.`);
     const slug = url.slice(src.prefix.length);
-    out.main = /\/index\.[^/]+$/.test(src.file)
+    out.main = src.named ? newPostFile(src.file, oldUrl, slug, today) : /\/index\.[^/]+$/.test(src.file)
       ? `${src.file.split('/').slice(0, -2).join('/')}/${slug}/${src.file.split('/').pop()}`
       : `${dirOf(src.file)}${slug}${src.file.slice(src.file.lastIndexOf('.'))}`;
     out.plain = moveImports(content, src.file, out.main);
@@ -340,6 +360,9 @@ export function copyPage(site: BlockSite, files: SourceFile[], from: string, to:
       const slug = url.split('/').pop()!;
       const fresh = head[0]
         .replace(/^((?:date|pubDate|publishDate|publishedAt|published):\s*)(["']?)\d{4}-\d{2}-\d{2}[^"'\n\r]*\2/gm, (_, k: string, q: string) => `${k}${q}${today}${q}`)
+        // An address the post gives itself. Two pages with the same one would stop the site from building.
+        .replace(/^(permalink:[ \t]*)(["']?)([^"'\n\r{]*?)\2[ \t]*$/m, (all, k: string, q: string, at: string) => (src.named && trimUrl(at.replace(/^(?!\/)/, '/').replace(/\/index\.html$/, '/')) === oldUrl
+          ? k + q + url + (/\/index\.html$/.exec(at)?.[0] ?? (at.endsWith('/') ? '/' : '')) + q : all))
         .replace(/^(slug:\s*["']?)(\/?(?:[\w-]+\/)*)[\w-]+(["']?)/m, (_, a: string, p: string, q: string) => a + p + slug + q)
         .replace(/^(?:updated|updatedAt|updatedDate|lastmod):.*\r?\n/gm, '');
       out.plain = fresh + out.plain.slice(head[0].length);
