@@ -1,5 +1,10 @@
 # Changes
 
+## 0.8.9
+
+- Pagemancer is on npm. `npx pagemancer` starts the editor and `npm i pagemancer` adds it to a project. `npx https://pagemancer.com/get` works as before.
+- Started from npm, the commands it prints for the next step use `npx pagemancer`.
+
 ## 0.8.8
 
 - Opening a post straight from a link or a bookmark, or reloading the editor on it, now edits that post's text without asking, the same as opening it from **Pages**. In 0.8.6 and 0.8.7 the editor still asked "Which one is this?" there.

@@ -1,7 +1,7 @@
 {
   "name": "pagemancer",
-  "version": "0.8.8",
-  "description": "Visual editing for code-built websites. Review changes, publish to Git and undo a single edit from /pagemancer.",
+  "version": "0.8.9",
+  "description": "Click-to-edit CMS for websites built with code. Change words and pictures on the real page of an Astro, Next.js, Vite or HTML site, and publish to Git.",
   "license": "MIT",
   "author": "Moore IQ (https://mooreiq.ai)",
   "homepage": "https://pagemancer.com",
@@ -113,11 +113,15 @@
   },
   "types": "./dist/types/index.d.ts",
   "keywords": [
+    "withastro",
+    "astro-component",
     "cms",
-    "visual-editor",
     "git",
-    "nextjs",
+    "editor",
+    "visual-editor",
+    "static-site",
     "astro",
+    "nextjs",
     "vite"
   ]
 }

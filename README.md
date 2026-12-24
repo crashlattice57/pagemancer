@@ -1,8 +1,12 @@
 # Pagemancer
 
-Edit a website built with code at `/pagemancer` on its own domain.
+Pagemancer lets you click the words and pictures on a website built with code and change them. Review the edit, publish, and it is saved to the site's own files in Git. It works with Astro, Next.js, Vite and plain HTML.
 
-Open a page, click the words or picture you want to change, review the edit and publish. Pagemancer saves the change to the site's own files in Git. Developers and editors work from the same history.
+Start it in your site's folder:
+
+```sh
+npx pagemancer
+```
 
 [Website](https://pagemancer.com) · [Docs](https://pagemancer.com/docs/) · [Try editing a page](https://pagemancer.com), no sign-up needed
 
@@ -13,12 +17,12 @@ Open a page, click the words or picture you want to change, review the edit and 
 You need Git and Node.js 20 or newer. In your site's folder:
 
 ```sh
-npx https://pagemancer.com/get
+npx pagemancer
 ```
 
 It works out what the site is built with, starts it, and opens the editor in your browser. Choose a password and click the words you want to change. Your site's files stay as they are until you press Publish, and nothing leaves your computer. Press Ctrl+C to stop the editor and the site together.
 
-If npm answers "Refusing to fetch", you have npm 12, which blocks installs from a web address. Run `npx --allow-remote=all https://pagemancer.com/get` instead.
+npx can go on using a copy it already has. `npx pagemancer@latest` gets the newest release, and so does `npx https://pagemancer.com/get`, which downloads it from GitHub.
 
 <!-- systems -->
 Linux and macOS are supported. Windows is not supported yet. On Windows, use WSL.
@@ -28,7 +32,7 @@ When a command can't go on, it stops with one sentence that says what is wrong a
 ## Put it on your live site
 
 ```sh
-npx https://pagemancer.com/get setup
+npx pagemancer setup
 ```
 
 Setup finds your framework and host, lists every file it would add, and asks before writing. Next.js gets one route. HTML, Vite, Astro, Gatsby and Eleventy sites on Vercel, Netlify and Cloudflare Pages get a small function. Setup then shows the settings to copy into your host, with a link that fills in GitHub's token form.
@@ -42,7 +46,7 @@ Paste this into Claude Code, Codex or Cursor:
 ```text
 Set up Pagemancer on this website so the owner can edit it at /pagemancer.
 1. Read https://github.com/crashlattice57/pagemancer/blob/main/docs/setup.md
-2. Run: npx https://pagemancer.com/get doctor --json
+2. Run: npx pagemancer@latest doctor --json
 3. Tell me what it found and which host it will use. Fix anything listed under blockers.
 4. Run the same command with "setup --yes" in place of "doctor --json". Show me the files it made.
    Exit status 1 means something has to be fixed first. Status 2 means nothing was written because --yes was missing.

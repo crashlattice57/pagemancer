@@ -8,7 +8,7 @@ You need Git and Node.js 20 or newer. On an older Node.js every command stops wi
 npx https://pagemancer.com/get
 ```
 
-Every run uses the newest release on GitHub, also when you have run an older one before. npm may ask to download it first. The command finds out what the site is built with, starts its dev server if it isn't running, and opens the editor. The setup code is already filled in, so you only choose a password. Each publish becomes a Git commit in this folder. Press Ctrl+C to stop the editor and the site together, also while the site is still starting. A dev server that does not stop when asked is ended after three seconds.
+The same release is on npm, so `npx pagemancer@latest` does the same. Every run uses the newest release on GitHub, also when you have run an older one before. npm may ask to download it first. The command finds out what the site is built with, starts its dev server if it isn't running, and opens the editor. The setup code is already filled in, so you only choose a password. Each publish becomes a Git commit in this folder. Press Ctrl+C to stop the editor and the site together, also while the site is still starting. A dev server that does not stop when asked is ended after three seconds.
 
 - Add a folder to open another site, such as `../shop`.
 - `--proxy http://localhost:3000` uses a site that is already running at that address.
@@ -27,7 +27,7 @@ If the command stops, it or npm says why:
 | `No website found in this folder.` | Run it in the folder that holds `package.json` or the HTML pages |
 | `This folder holds several projects. Run this inside the one with your website, for example: apps/web` | You are at the top of a workspace. Change into one of the folders it names |
 | `The site's own packages are not installed yet.` | Run the install command it names. In a workspace, packages installed in a folder above count |
-| `Refusing to fetch "https://pagemancer.com/get"` | npm 12 blocks installs from a web address until you allow them. Run `npx --allow-remote=all https://pagemancer.com/get`. Add the same option to `npm install` below |
+| `Refusing to fetch "https://pagemancer.com/get"` | npm 12 blocks installs from a web address until you allow them. Run `npx pagemancer@latest`, or `npx --allow-remote=all https://pagemancer.com/get` |
 | `bun is not installed.` | Install the package manager the project asks for, or start the site yourself and add `--proxy` |
 | `Port 4800 is in use. Choose another with --port.` | Pick a free port |
 | `Unknown option --prot. Did you mean --port?` | Fix the option. Every command refuses options it does not have |
@@ -43,14 +43,14 @@ For a failure the command has no sentence for, it prints "That did not work:" an
 npx https://pagemancer.com/get setup
 ```
 
-To keep Pagemancer as a dependency, install it once and use the short command from then on. Until it is installed, use the full address above, because `npx pagemancer` would look for a package with that name on npm.
+To keep Pagemancer as a dependency, install it once and use the short command from then on.
 
 ```sh
-npm install https://github.com/crashlattice57/pagemancer/releases/download/v0.8.8/pagemancer-0.8.8.tgz
+npm i pagemancer
 npx pagemancer setup
 ```
 
-An installed copy stays at the version you installed. Run `npx pagemancer version` to see if a newer one is out.
+An installed copy stays at the version you installed. Run `npx pagemancer version` to see if a newer one is out, and `npm i pagemancer@latest` to get it.
 
 The commands below are written as `pagemancer`.
 

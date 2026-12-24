@@ -6,6 +6,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { newerRelease } from '../src/cli/newer.ts';
+import { self } from '../src/cli/self.ts';
 import { nodeTooOld, NODE_FLOOR, packagesInstalled, workspaceSites } from '../src/cli/site.ts';
 
 // The command line as a person runs it. PAGEMANCER_CLI points these tests at another copy of it, built or source.
@@ -83,6 +84,14 @@ test('version names a newer release and the command that gets it', async () => {
   assert.equal(await newerRelease('0.8.5', site, github('0.8.5')), '');
   assert.equal(await newerRelease('0.10.0', site, github('0.9.9')), '');
   assert.equal(await newerRelease('0.8.5', site, async () => { throw new Error('offline'); }), '');
+});
+
+test('the next command to run matches how this one was started', () => {
+  const run = (...path: string[]) => self(['', ...path].join(sep));
+  assert.equal(run('home', '.npm', '_npx', '1a', 'node_modules', '.bin', 'pagemancer'), 'npx pagemancer');
+  assert.equal(run('home', '.npm', '_npx', '1a', 'node_modules', '.bin', 'pagemancer-0-8-9'), 'npx https://pagemancer.com/get');
+  assert.equal(run('site', 'node_modules', '.bin', 'pagemancer'), 'npx pagemancer');
+  assert.equal(run('usr', 'local', 'bin', 'pagemancer'), 'pagemancer');
 });
 
 test('Node.js that is too old is named, and the floor matches the package', () => {
