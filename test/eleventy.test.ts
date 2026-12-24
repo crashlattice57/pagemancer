@@ -10,6 +10,7 @@ import { buildImpact } from '../src/engine/impact.ts';
 import { scopeFor } from '../src/engine/impact-scope.ts';
 import { copyPage, pageSource, removePage } from '../src/engine/page-copy.ts';
 import { postsFor } from '../src/engine/posts.ts';
+import { templateWords, type Around } from '../src/engine/template-words.ts';
 import { builtPagesOf } from '../src/server/built-pages.ts';
 import { discoverRoutes } from '../src/server/modules.ts';
 import { createSourceReader } from '../src/server/source.ts';
@@ -215,5 +216,124 @@ test('eleventy: a site with its pages at the top of the project is read there', 
     assert.deepEqual(detect(dir).sourceDirs, ['_includes', 'index.njk', 'about.md', 'blog']);
   } finally {
     rmSync(dir, { recursive: true });
+  }
+});
+
+test('eleventy: a page is named by its own title, or by the heading in its file', () => {
+  const names = (files: Record<string, string>) => Object.fromEntries(eleventyPages(sources(files), eleventyFolders('')).routes.map((r) => [r.url, r.title]));
+  assert.deepEqual(
+    Object.fromEntries(eleventyPages(sources(BLOG).filter((f) => eleventyReads(f.path)), eleventyFolders(CONFIG, PKG)).routes.map((r) => [r.url, r.title])),
+    { '/': undefined, '/about': 'About', '/blog': 'Archive', '/blog/firstpost': 'First walk', '/blog/fourthpost': 'Fourth walk', '/blog/secondpost': 'Second walk', '/tags': 'Tags' },
+  );
+  assert.deepEqual(names({
+    'index.njk': '---\ntitle: Welcome\n---\n<h1>Latest 3 posts</h1>',
+    'a.md': "---\ntitle: 'It''s open'\n---\n# Not this",
+    'b.md': '---\ntitle: "Say \\"hi\\""\n---\n',
+    'c.liquid': '---\ntitle: Prices # for now\n---\n<h1>{{ title }}</h1>',
+    'd.html': '<!-- <h1>Old</h1> --><html><head><title>Rock &amp; Roll</title></head><body><p>x</p></body></html>',
+    'e.njk': '<h1 class="big">Our <em>team</em></h1>',
+    'f.md': '```\n# a comment\n```\n\n## Small\n\n# The [**long**](/x) walk #\n',
+    'g.njk': '---\ntitle: "{{ site.name }}"\n---\n<h1>Tagged {{ tag }}</h1>',
+    'h.njk': '---json\n{"title":"From JSON"}\n---\n',
+    'i.md': '---\ntitle:\n---\nNo heading',
+  }), { '/': 'Welcome', '/a': "It's open", '/b': 'Say "hi"', '/c': 'Prices', '/d': 'Rock & Roll', '/e': 'Our team', '/f': 'The long walk', '/g': undefined, '/h': 'From JSON', '/i': undefined });
+});
+
+test('eleventy: the finished pages name what no file names', async () => {
+  const dir = onDisk({ ...BLOG, 'content/blog.njk': '<h1>{{ heading }}</h1>' });
+  try {
+    const reader = createSourceReader(createLocalStorage({ dir }), detect(dir).sourceDirs);
+    const provider = builtPagesOf(dir);
+    const page = (title: string, h1: string) => `<html><head><title>${title}</title></head><body><script>"<h1>no</h1>"</script>${h1 ? `<h1>${h1}</h1>` : ''}</body></html>`;
+    const now = Date.now() / 1000;
+    put(dir, {
+      '_site/index.html': page('Trail notes', 'Latest'), '_site/blog/index.html': page('Trail notes', 'Archive'), '_site/blog/firstpost/index.html': page('Another name', 'Another name'),
+      '_site/tags/second-tag/index.html': page('Tagged &#39;second tag&#39;', ''), '_site/tags/other/index.html': page('Trail notes', 'Latest'),
+    }, now);
+    const names = async () => Object.fromEntries((await discoverRoutes(reader, [provider])).map((r) => [r.url, r.title]));
+    assert.deepEqual(await names(), {
+      '/': undefined, '/about': 'About', '/blog': 'Archive', '/blog/firstpost': 'First walk', '/blog/fourthpost': 'Fourth walk', '/blog/secondpost': 'Second walk', '/tags': 'Tags',
+      // What the home page says too is the name of the site.
+      '/tags/other': undefined, '/tags/second-tag': "Tagged 'second tag'",
+    });
+    // The file of the archive is still known, so it can be copied and deleted.
+    assert.equal((await discoverRoutes(reader, [provider])).find((r) => r.url === '/blog')!.file, 'content/blog.njk');
+    put(dir, { '_site/blog/index.html': page('Trail notes', 'All walks') }, now + 1);
+    assert.equal((await names())['/blog'], 'All walks');
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
+/** Around the words, nearest first: "a.home#top" or "a[/about/]". */
+const near = (...list: string[]): Around[] => list.map((s) => {
+  const m = /^([\w-]+)(?:\.([\w -]+))?(?:\[(.*)\])?$/.exec(s)!;
+  return { tag: m[1], class: m[2], href: m[3] };
+});
+
+test('eleventy: words from a template name the file they are in', () => {
+  const site = {
+    ...BLOG,
+    '_includes/layouts/base.njk': `<!doctype html><html><head><title>{{ title }}</title></head><body>
+      <a href="/" class="home">{{ metadata.title }}</a>
+      <nav><ul class="nav">{%- for entry in collections.all | eleventyNavigation %}<li class="item"><a href="{{ entry.url }}"{% if entry.url == page.url %} aria-current="page"{% endif %}>{{ entry.title }}</a></li>{%- endfor %}</ul></nav>
+      <main>{{ content | safe }}</main>
+      <footer><p><em>Built with <a href="https://www.11ty.dev/">{{ eleventy.generator }}</a></em></p><p>&copy; {% year %} The trail club</p>
+      <input placeholder="Find a walk">{{ button("Join us") }}</footer></body></html>`,
+    '_includes/layouts/post.njk': '---\nlayout: layouts/base.njk\n---\n<h1>{{ title }}</h1>{{ content | safe }}{% if previousPost %}<p>← Previous<br><a href="{{ previousPost.url }}">{{ previousPost.data.title }}</a></p>{% endif %}<p>Read more</p>',
+    '_includes/layouts/home.njk': '---\nlayout: layouts/base.njk\n---\n<p>Read more</p>',
+    '_includes/unused.njk': '<p>Read more</p>',
+    'content/index.njk': '---js\nconst eleventyNavigation = { key: "Start", order: 1 };\n---\n<h1>Latest {{ n }} Walk{% if n != 1 %}s{% endif %}</h1>',
+  };
+  const files = sources(site).filter((f) => eleventyReads(f.path));
+  const folders = eleventyFolders(CONFIG, PKG);
+  const { routes } = eleventyPages(files, folders);
+  const from = (url: string, text: string, around: Around[] = [], attr?: string) => templateWords(files, routes, folders, { text, attr, url, around });
+  const base = '_includes/layouts/base.njk';
+  const foot = ['footer', 'body', 'html'];
+
+  assert.deepEqual(from('/', 'Built with ', near('em', 'p', ...foot)), { file: base });
+  assert.deepEqual(from('/', '© 2026 The trail club', near('p', ...foot)), { file: base });
+  assert.deepEqual(from('/', 'Join us', near('button', ...foot)), { file: base });
+  assert.deepEqual(from('/', 'Find a walk', near('input', ...foot), 'placeholder'), { file: base });
+  // Only put there by the template.
+  assert.deepEqual(from('/', 'Eleventy v3.1.8', near('a[https://www.11ty.dev/]', 'em', 'p', ...foot)), { file: base, placed: true });
+  assert.deepEqual(from('/', 'Trail notes', near('a.home[/]', 'body')), { file: base, placed: true });
+  // A link in the menu is named in the settings of the page it leads to.
+  assert.deepEqual(from('/about', 'Start', near('a[/]', 'li.item', 'ul.nav', 'nav')), { file: 'content/index.njk', header: true });
+  assert.deepEqual(from('/', 'About', near('a[/about/]', 'li.item', 'ul.nav', 'nav')), { file: 'content/about.md', header: true });
+  assert.deepEqual(from('/', 'Somewhere', near('a[/x/]', 'li.item', 'ul.nav', 'nav')), { file: base, placed: true });
+  // Sentences with template code in them, with and without the words inside an "if".
+  assert.deepEqual(from('/', 'Latest 3 Walks', near('h1', 'main')), { file: 'content/index.njk' });
+  assert.deepEqual(from('/', 'Latest 1 Walk', near('h1', 'main')), { file: 'content/index.njk' });
+  assert.deepEqual(from('/blog/firstpost', '← Previous', near('p', 'main')), { file: '_includes/layouts/post.njk' });
+  assert.deepEqual(from('/blog', 'Archive', near('h1', 'main')), { file: 'content/blog.njk' });
+  // The same words in three files: the one this page uses is meant.
+  assert.deepEqual(from('/blog/firstpost', 'Read more', near('p', 'main')), { file: '_includes/layouts/post.njk' });
+  assert.deepEqual(from('/tags/second-tag', 'Read more', near('p', 'main')), {});
+  assert.deepEqual(from('/tags/second-tag', 'Tagged', near('h1', 'main')), { file: 'content/tag-pages.njk' });
+  // Another page's own words are not on this one, and what no template says stays unnamed.
+  assert.deepEqual(from('/about', 'Archive', near('h1', 'main')), {});
+  assert.deepEqual(from('/', 'Accept all cookies', near('button', 'div.consent')), {});
+  assert.deepEqual(from('/', 'Free text', near('p', 'main')), {});
+  assert.deepEqual(from('/', ' · ', near('p', 'main')), {});
+});
+
+test('eleventy: the reader finds template words, and says nothing on another kind of site', async () => {
+  const dir = onDisk({ ...BLOG, '_includes/layouts/base.njk': '<footer>Built with care</footer>' });
+  const other = onDisk({ 'package.json': '{"dependencies":{"astro":"5"}}', 'src/pages/index.astro': '<h1>Hi</h1>' });
+  const spot = { text: 'Built with care', url: '/', around: near('footer', 'body') };
+  try {
+    const reader = createSourceReader(createLocalStorage({ dir }));
+    assert.equal((await reader.index()).templates, true);
+    assert.equal((await reader.index()).templates, true);
+    assert.deepEqual(await reader.words!(spot), { file: '_includes/layouts/base.njk' });
+    const plain = createSourceReader(createLocalStorage({ dir: other }));
+    assert.ok(!('templates' in (await plain.index())));
+    assert.deepEqual(await plain.words!(spot), {});
+    assert.deepEqual(await plain.routes(), [{ url: '/', file: 'src/pages/index.astro' }]);
+  } finally {
+    rmSync(dir, { recursive: true });
+    rmSync(other, { recursive: true });
   }
 });

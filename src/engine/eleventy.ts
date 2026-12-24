@@ -5,6 +5,7 @@
  */
 import { parse } from '@babel/parser';
 import { VISITOR_KEYS, type Node } from '@babel/types';
+import { decodeHtml } from './live-index.ts';
 import type { SourceFile } from './live-types.ts';
 import type { Route } from './routes.ts';
 
@@ -42,11 +43,11 @@ interface Facts { link: Link; computed: Link; draft?: boolean; title?: string }
 
 const KNOWN = ['liquid', 'md', 'njk', 'html', '11ty.js', '11ty.cjs', '11ty.mjs', 'webc', 'hbs', 'ejs', 'pug', 'haml', 'mustache'];
 const DEFAULTS = ['liquid', 'md', 'njk', 'html', '11ty.js', '11ty.cjs', '11ty.mjs'];
-const TEMPLATE = new RegExp(`\\.(?:${KNOWN.map((k) => k.replace('.', '\\.')).join('|')})$`, 'i');
+export const TEMPLATE = new RegExp(`\\.(?:${KNOWN.map((k) => k.replace('.', '\\.')).join('|')})$`, 'i');
 const DATA = /(?:\.11tydata\.[cm]?js|\.json|(?:^|\/)(?:permalink|eleventyComputed)\.[cm]?js)$/i;
 
 const dirOf = (path: string) => path.slice(0, path.lastIndexOf('/') + 1);
-const inside = (path: string, dir: string) => dir === '' || path === dir || path.startsWith(dir + '/');
+export const inside = (path: string, dir: string) => dir === '' || path === dir || path.startsWith(dir + '/');
 
 /** "./src/", "src" and "content/../src" are the same folder. null when it is outside the project. */
 function folder(...parts: string[]): string | null {
@@ -280,20 +281,26 @@ function yamlFacts(head: string): Facts {
     if (!m[1] && m[2] === 'permalink') facts.link = value(i, (m[3] || '').trim());
     if (m[1] && m[2] === 'permalink' && group === 'eleventyComputed') facts.computed = value(i, (m[3] || '').trim());
     if (!m[1] && m[2] === 'title') {
-      const title = value(i, (m[3] || '').trim());
-      if (typeof title === 'string') facts.title = title;
+      const raw = (m[3] || '').trim();
+      const title = value(i, raw);
+      if (typeof title === 'string' && !/^(?:null|~)$/.test(raw)) facts.title = raw.startsWith("'") ? title.replace(/''/g, "'") : raw.startsWith('"') ? title.replace(/\\(["\\/])/g, '$1') : title;
     }
     if (!m[1] && m[2] === 'draft' && /^(?:true|false)\b/.test(m[3] || '')) facts.draft = m[3].startsWith('true');
   });
   return facts;
 }
 
+/** The settings at the top of a template, how they are written, and what comes below them. */
+export function splitTemplate(content: string): { kind: string; head?: string; body: string } {
+  const m = /^\uFEFF?---([a-z0-9]*)[ \t]*\r?\n([\s\S]*?)^---[ \t]*\r?$/im.exec(content);
+  return m && m.index === 0 ? { kind: m[1], head: m[2], body: content.slice(m[0].length) } : { kind: '', body: content };
+}
+
 /** What a template says at its top. */
 function headerFacts(file: SourceFile): Facts {
   if (/\.11ty\.[cm]?js$/i.test(file.path)) return codeFacts(file.content, false);
-  const m = /^\uFEFF?---([a-z0-9]*)[ \t]*\r?\n([\s\S]*?)^---[ \t]*\r?$/im.exec(file.content);
-  if (!m || m.index !== 0) return { link: undefined, computed: undefined };
-  const [, kind, head] = m;
+  const { kind, head } = splitTemplate(file.content);
+  if (head === undefined) return { link: undefined, computed: undefined };
   if (!kind || /^ya?ml$/i.test(kind)) return yamlFacts(head);
   if (/^(?:js|javascript|node)$/i.test(kind)) return codeFacts(head, true);
   return dataFacts(head, /^json$/i.test(kind));
@@ -309,6 +316,35 @@ function dataFacts(text: string, json: boolean): Facts {
     }
   }
   return { link: /\bpermalink\b/.test(text) ? CODE : undefined, computed: undefined };
+}
+
+/** Words as a reader sees them. "" when there are none, or when the site's code fills in a part of them. */
+function plainWords(html: string): string {
+  const text = decodeHtml(html.replace(/<!--[\s\S]*?-->/g, '').replace(/<[a-z/!][^>]*>/gi, '')).replace(/\s+/g, ' ').trim();
+  return /\{[{%#]|\$\{/.test(text) ? '' : text.slice(0, 200);
+}
+
+/** The main heading and the title of a page written as HTML. */
+export function htmlNames(html: string): { heading: string; title: string } {
+  const seen = html.replace(/<!--[\s\S]*?-->|<(script|style|svg|template)\b[\s\S]*?<\/\1\s*>/gi, '');
+  const of = (tag: string) => plainWords(new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}\\s*>`, 'i').exec(seen)?.[1] ?? '');
+  return { heading: of('h1'), title: of('title') };
+}
+
+/** What a page calls itself in its own file: its title, or else the heading written in it. */
+function ownName(file: SourceFile, own: Facts[]): string {
+  const title = own.find((f) => f.title?.trim())?.title?.replace(/\s+/g, ' ').trim().slice(0, 200);
+  if (title && !/\{[{%#]|\$\{/.test(title)) return title;
+  if (/\.11ty\.[cm]?js$/i.test(file.path)) return '';
+  const { body } = splitTemplate(file.content);
+  if (/\.md$/i.test(file.path)) {
+    const text = body.replace(/^ {0,3}(```|~~~)[\s\S]*?^ {0,3}\1.*$/gm, '').replace(/\{#[\s\S]*?#\}/g, '');
+    const heading = /^ {0,3}#[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/m.exec(text)?.[1]
+      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/(\*\*|__|\*|`)(.+?)\1/g, '$2').replace(/[ \t]*\{[#.:][^{}]*\}$/, '');
+    if (heading && plainWords(heading)) return plainWords(heading);
+  }
+  const { heading, title: named } = htmlNames(body);
+  return heading || named;
 }
 
 /** Words that every way of turning a title into an address writes alike: no signs, accents or capitals inside a word. */
@@ -372,7 +408,8 @@ export function eleventyPages(files: SourceFile[], site: EleventyFolders, ignore
 
   const routes = new Map<string, Route>();
   let listed = false;
-  for (const { path, content } of files) {
+  for (const file of files) {
+    const { path, content } = file;
     const prints = /\.(?:templateContent|content)\b/.test(content) && (/\{[{%][^}]*[\w\])]\.(?:templateContent|content)\b/.test(content) || /\.11ty\.[cm]?js$/i.test(path));
     if (inParts(path)) {
       listed ||= prints && TEMPLATE.test(path);
@@ -384,7 +421,8 @@ export function eleventyPages(files: SourceFile[], site: EleventyFolders, ignore
     const stem = input ? whole.slice(input.length + 1) : whole;
 
     // Nearest first: the template, its own data file, then the data file of each folder above it.
-    const chain = [facts(path)!, ...beside(whole)];
+    const own = [facts(path)!, ...beside(whole)];
+    const chain = [...own];
     for (let dir = dirOf(path).slice(0, -1); dir && inside(dir, input); dir = dirOf(dir).slice(0, -1)) {
       chain.push(...beside(`${dir}/${site.dataName || dir.split('/').pop()}`));
     }
@@ -400,9 +438,9 @@ export function eleventyPages(files: SourceFile[], site: EleventyFolders, ignore
       const dir = dirOf(stem);
       at = anywhere ? null : dir + (base === 'index' || base === parent ? '' : base + '/') + 'index.html';
     } else {
-      const own = link ?? computed;
-      if (own === false) continue;
-      at = typeof own === 'string' ? fill(own, undated === 'index' ? parent.replace(/^.*?\d{4}-\d{2}-\d{2}-(?=.)/, '') : undated, '/' + dirOf(stem) + undated, first('title')) : null;
+      const set = link ?? computed;
+      if (set === false) continue;
+      at = typeof set === 'string' ? fill(set, undated === 'index' ? parent.replace(/^.*?\d{4}-\d{2}-\d{2}-(?=.)/, '') : undated, '/' + dirOf(stem) + undated, first('title')) : null;
       if (at?.endsWith('/')) at += 'index.html';
       // Such as a list of redirects for the host.
       if (at !== null && !/\.\w+$/.test(at)) continue;
@@ -413,7 +451,11 @@ export function eleventyPages(files: SourceFile[], site: EleventyFolders, ignore
     // A feed or a search file prints whole posts too, and no visitor edits those.
     if (prints && (at === null || url !== null)) listed = true;
     // A draft is on the developer's own computer only. The finished pages there say so.
-    if (url !== null && !first('draft') && !routes.has(url)) routes.set(url, { url, file: path });
+    if (url !== null && !first('draft') && !routes.has(url)) {
+      // The heading of a home page often says what is new. Its own title still counts.
+      const title = ownName(url === '/' ? { path, content: '' } : file, own);
+      routes.set(url, { url, file: path, ...(title ? { title } : {}) });
+    }
   }
   return { routes: [...routes.values()].sort((a, b) => a.url.localeCompare(b.url)), listed };
 }

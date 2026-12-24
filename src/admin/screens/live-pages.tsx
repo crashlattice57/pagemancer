@@ -4,7 +4,7 @@ import { onSite, pageAddress } from '../../engine/discovery.ts';
 import { BASE, post, type Committed } from '../api.ts';
 import { slugFor } from './pages.tsx';
 import { discardPage, makePage } from '../new-page.ts';
-import { pageTitle, siteBase } from '../lib.ts';
+import { pageTitle, routeTitle, siteBase } from '../lib.ts';
 import { afterCommit } from '../publish.ts';
 import { loadSite, reloadSite, useStore } from '../store.ts';
 import { Btn, Confirm, Field, Icon, Modal, Thumb, go, openPage } from '../ui.tsx';
@@ -17,6 +17,8 @@ function open(url: string): void {
 
 const pageSize = 12;
 const home = [{ url: '/', file: '' }];
+
+const nameOf = (r: { url: string; title?: string }) => r.title || pageTitle(r.url);
 
 function searchable(value: string): string {
   return value.toLowerCase().replace(/[\s/_-]+/g, ' ').trim();
@@ -75,7 +77,7 @@ function NewPageDialog({ from, onClose }: { from?: string; onClose: () => void }
       </Field>
       <Field label="Start from" hint="The new page begins as a copy, so it keeps the same look. Nobody sees it until you publish.">
         <select class="input" value={source} onChange={(e) => setSource(e.currentTarget.value)}>
-          {routes.map((r) => <option key={r.url} value={r.url}>{pageTitle(r.url)} ({r.url})</option>)}
+          {routes.map((r) => <option key={r.url} value={r.url}>{nameOf(r)} ({r.url})</option>)}
         </select>
       </Field>
       <Field label="Address" hint={tail ? `The page will be at ${address}` : 'Filled in from the name.'}>
@@ -89,6 +91,7 @@ function NewPageDialog({ from, onClose }: { from?: string; onClose: () => void }
 function DeletePageDialog({ url, onClose }: { url: string; onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const name = useStore((s) => routeTitle(url, s.site?.routes));
   async function remove() {
     setBusy(true);
     setError('');
@@ -103,7 +106,7 @@ function DeletePageDialog({ url, onClose }: { url: string; onClose: () => void }
     }
   }
   return (
-    <Modal title={`Delete "${pageTitle(url)}"?`} onClose={() => { if (!busy) onClose(); }} dirty={busy} footer={
+    <Modal title={`Delete "${name}"?`} onClose={() => { if (!busy) onClose(); }} dirty={busy} footer={
       <>
         <Btn onClick={onClose}>Keep it</Btn>
         <Btn kind="danger" busy={busy} onClick={remove}>Delete this page</Btn>
@@ -134,8 +137,8 @@ export function LivePagesScreen() {
   const filtered = useMemo(() => {
     const words = searchable(q).split(' ');
     if (!words[0]) return routes;
-    return routes.filter(({ url }) => {
-      const text = searchable(pageTitle(url) + ' ' + decodeURI(url));
+    return routes.filter((r) => {
+      const text = searchable(nameOf(r) + ' ' + decodeURI(r.url));
       return words.every((word) => text.includes(word));
     });
   }, [routes, q]);
@@ -218,11 +221,11 @@ export function LivePagesScreen() {
             <div key={r.url} class="card tile" style="padding:0;overflow:hidden">
               <div style="position:relative">
                 <Thumb path="" url={r.url} version={site.head} fromSite />
-                <button class="tap" style="position:absolute;inset:0;background:transparent;border:0;cursor:pointer" aria-label={`Edit ${pageTitle(r.url)}`} onClick={() => open(r.url)} />
+                <button class="tap" style="position:absolute;inset:0;background:transparent;border:0;cursor:pointer" aria-label={`Edit ${nameOf(r)}`} onClick={() => open(r.url)} />
               </div>
               <div class="meta" style="display:flex;align-items:center;gap:8px;padding:10px 12px">
                 <div class="grow" style="min-width:0">
-                  <b class="clip" style="display:block">{pageTitle(r.url)}</b>
+                  <b class="clip" style="display:block">{nameOf(r)}</b>
                   <span class="small muted clip" style="display:block">{r.url}</span>
                 </div>
                 <a class="btn sm icon" href={siteBase(boot) + r.url} target="_blank" rel="noopener" aria-label="View this page" title="View this page"><Icon name="external" size={16} /></a>

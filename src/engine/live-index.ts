@@ -238,7 +238,7 @@ function scanJson(content: string, emit: Emit) {
   }
 }
 
-function decodeHtml(raw: string): string {
+export function decodeHtml(raw: string): string {
   if (!raw.includes('&')) return raw;
   const fragment = parseFragment(raw.replaceAll('<', '&lt;'));
   return fragment.childNodes.map(node => 'value' in node ? node.value : '').join('');

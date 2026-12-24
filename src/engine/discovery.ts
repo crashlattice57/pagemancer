@@ -42,7 +42,9 @@ export function mergeRoutes(routes: Iterable<Route>, base: URL, adminPath?: stri
     const url = pageAddress(route.url, base, adminPath);
     if (!url) continue;
     const current = found.get(url);
-    if (!current || (!current.file && route.file)) found.set(url, { ...route, url });
+    const title = current?.title || route.title;
+    const best = !current || (!current.file && route.file) ? route : current;
+    if (best !== current || title !== current.title) found.set(url, { ...best, url, ...(title ? { title } : {}) });
   }
   return [...found.values()].sort((a, b) => a.url === '/' ? -1 : b.url === '/' ? 1 : a.url.localeCompare(b.url));
 }

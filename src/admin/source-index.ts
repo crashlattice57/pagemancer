@@ -8,6 +8,8 @@ interface SourceIndex {
   entries: SourceEntry[];
   impact?: ImpactMap;
   components?: EditableComponent[];
+  /** The site has templates whose words can't be changed here, and the server can say which file they are in. */
+  templates?: boolean;
 }
 
 let pending: Promise<SourceIndex> | undefined;

@@ -1,5 +1,11 @@
 # Changes
 
+## 0.8.11
+
+- On an Eleventy site, **Pages** shows each page's own title, such as "This is my first post.", instead of a name made from its address. The title comes from the front matter, or else from the page's main heading. The editor's page menu, the search on **Pages** and the questions before a delete use the same names.
+- On an Eleventy site, clicking words that come from a Nunjucks or Liquid template now says so and names the file, such as `_includes/layouts/base.njk`. Before, the editor said the words were not in the site's files. When more than one file could be the one, it names none.
+- On an Eleventy site, clicking a menu link such as About no longer opens the heading of the About page when the link gets its words from that page's settings. It says which file the words are in.
+
 ## 0.8.10
 
 - On an Eleventy site, **Pages** now lists every page. Eleventy's own blog starter showed only its home page. It now shows all 13: the home page, About, the archive, the posts, the tags page and each tag.

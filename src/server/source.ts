@@ -3,8 +3,9 @@ import { buildIndex, indexFile, isIndexable } from '../engine/live-index.ts';
 import { buildImpact, type ImpactMap } from '../engine/impact.ts';
 import { safeRelative } from './config.ts';
 import { isServerFile } from './guard.ts';
-import { ELEVENTY_CONFIGS, eleventyFolders, eleventyPages, eleventyReads, usesEleventy, type EleventyPages } from '../engine/eleventy.ts';
+import { ELEVENTY_CONFIGS, eleventyFolders, eleventyPages, eleventyReads, usesEleventy, type EleventyFolders, type EleventyPages } from '../engine/eleventy.ts';
 import type { SourceEntry, SourceFile } from '../engine/live-types.ts';
+import { templateWords } from '../engine/template-words.ts';
 import { writeEntries } from '../engine/live-write.ts';
 import { blockSite } from '../engine/block-site.ts';
 import { routerPages } from '../engine/page-copy.ts';
@@ -16,7 +17,7 @@ import type { FileEntry, Storage } from './types.ts';
 const BIGGEST = 1_500_000;
 
 export function createSourceReader(storage: Storage, dirs?: string[]): SourceReader {
-  let cached: { key: string; entries: SourceEntry[]; impact: ImpactMap; files: SourceFile[]; made?: EleventyPages } | null = null;
+  let cached: { key: string; entries: SourceEntry[]; impact: ImpactMap; files: SourceFile[]; made?: EleventyPages; eleventy?: { files: SourceFile[]; site: EleventyFolders } } | null = null;
   let listed = 0;
   const inDirs = (p: string) => {
     // The static admin can live next to the site's own source files.
@@ -68,20 +69,22 @@ export function createSourceReader(storage: Storage, dirs?: string[]): SourceRea
       const eleven = await eleventy(files);
       const key = JSON.stringify([head, ...[...wanted, ...(eleven?.reads || [])].map(f => [f.path, f.sha]), ...(eleven?.said || [])]);
       listed = Date.now();
-      if (cached && cached.key === key) return { head, entries: cached.entries, impact: cached.impact };
+      if (cached && cached.key === key) return { head, entries: cached.entries, impact: cached.impact, ...(cached.eleventy ? { templates: true } : {}) };
       const out = await readAll(wanted);
       let made: EleventyPages | undefined;
+      let templates: { files: SourceFile[]; site: EleventyFolders } | undefined;
       if (eleven) {
         const read = new Map(out.map((f) => [f.path, f]));
         const more = await readAll(eleven.reads.filter((f) => !read.has(f.path)));
         const [config, pkg, ignore] = eleven.said;
-        made = eleventyPages([...eleven.reads.flatMap((f) => read.get(f.path) || []), ...more], eleventyFolders(config, pkg), ignore);
+        templates = { files: [...eleven.reads.flatMap((f) => read.get(f.path) || []), ...more], site: eleventyFolders(config, pkg) };
+        made = eleventyPages(templates.files, templates.site, ignore);
       }
       const imports = new Map<string, string[]>();
       const entries = buildIndex(out, imports);
       const impact = buildImpact(out, imports, made);
-      cached = { key, entries, impact, files: out, made };
-      return { head, entries, impact };
+      cached = { key, entries, impact, files: out, made, eleventy: templates };
+      return { head, entries, impact, ...(templates ? { templates: true } : {}) };
     },
     async files(recent?: boolean) {
       if (!recent || !cached || Date.now() - listed > 30_000) await this.index();
@@ -89,6 +92,10 @@ export function createSourceReader(storage: Storage, dirs?: string[]): SourceRea
     },
     pages() {
       return cached?.made && new Map(cached.made.routes.map((r) => [r.url, r.file]));
+    },
+    async words(spot) {
+      if (!cached || Date.now() - listed > 30_000) await this.index();
+      return cached?.eleventy ? templateWords(cached.eleventy.files, cached.made!.routes, cached.eleventy.site, spot) : {};
     },
     async read(path) {
       const f = await storage.read(path);

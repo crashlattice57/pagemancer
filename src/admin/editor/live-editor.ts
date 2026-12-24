@@ -6,6 +6,7 @@
 import { matchPage } from '../../engine/live-match.ts';
 import type { PagePosts } from '../../engine/posts.ts';
 import type { PageText, SourceEntry } from '../../engine/live-types.ts';
+import type { Around } from '../../engine/template-words.ts';
 import { locate, perform, type PartStep, type Pin, type Pins } from './parts.ts';
 
 export interface Piece {
@@ -758,6 +759,11 @@ export class LiveEditor {
     this.host.onPick(p);
   }
 
+  /** What is picked now. */
+  current(): Picked | null {
+    return this.picked;
+  }
+
   private refreshBoxes(): void {
     if (this.hovered) this.place(this.box, this.hovered);
     const p = this.picked;
@@ -787,6 +793,16 @@ export class LiveEditor {
   reload(): void {
     const w = this.frame.contentWindow;
     if (w) w.location.reload();
+  }
+
+  /** The elements around a piece, nearest first, to tell which template wrote it. */
+  around(p: Piece): Around[] {
+    const out: Around[] = [];
+    for (let el = p.attr ? (p.node as Element) : p.node.parentElement; el && el !== this.doc?.body && out.length < 12; el = el.parentElement) {
+      const has = (name: string) => el!.getAttribute(name) ?? undefined;
+      out.push({ tag: el.tagName.toLowerCase(), class: has('class'), id: has('id'), href: has('href') });
+    }
+    return out;
   }
 
   /** The piece for one attribute of an element (a picture's description or address, a link's address). */

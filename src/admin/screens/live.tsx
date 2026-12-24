@@ -12,11 +12,12 @@ import type { PartStep } from '../editor/parts.ts';
 import type { Block, BlockOp } from '../../engine/blocks.ts';
 import { post, syncing, syncOnPress } from '../api.ts';
 import type { SourceEntry } from '../../engine/live-types.ts';
+import type { TemplateWords } from '../../engine/template-words.ts';
 import type { ImpactMap } from '../../engine/impact.ts';
 import { otherFiles, otherPages, scopeFor, shownScope } from '../../engine/impact-scope.ts';
 import { postPages, postsFor, type KnownRoute } from '../../engine/posts.ts';
 import { ScopeNotice } from '../shared-content.tsx';
-import { pageTitle, publicAddress, resolveAsset, seoAllowed, whereLabel } from '../lib.ts';
+import { publicAddress, resolveAsset, routeTitle, seoAllowed, whereLabel } from '../lib.ts';
 import { say } from '../errors.ts';
 import { aliasFor, editedText, editsIn, flushEdits, forgetPositions, hasStale, holdWording, isLocked, oneAtATime, putStaleBack, restoreDraft, setEdit, setLiveHandlers, settleShape, stuckTrouble, syncDrafts } from '../live-store.ts';
 import { LostNotice } from '../lost-words.tsx';
@@ -32,6 +33,25 @@ const trimmed = (t: string) => t.trim();
 /** Keep the spaces the code had around a piece of text, so the words next to it do not run together. */
 function withSpaces(original: string, text: string): string {
   return /^\s*/.exec(original)![0] + text.trim() + /\s*$/.exec(original)![0];
+}
+
+/** Says which template holds the words that were clicked. */
+function TemplateNote({ from: { file, placed, header } }: { from: TemplateWords }) {
+  const kind = !file || /\.(?:njk|liquid|html?|md)$/i.test(file) ? 'words in Nunjucks or Liquid templates' : 'words in this kind of template';
+  if (file && header) {
+    return (
+      <p class="small muted" style="overflow-wrap:anywhere">
+        These words are in the settings at the top of <b>{file}</b>. Pagemancer can't change those yet. Ask your developer, or send a request with <b>Ask for a change</b>.
+      </p>
+    );
+  }
+  return (
+    <p class="small muted" style="overflow-wrap:anywhere">
+      {file ? placed ? <>These words are put on the page by <b>{file}</b>. </> : <>These words are in <b>{file}</b>. </>
+        : 'These words come from one of the site\'s templates, or are added as the page loads. '}
+      Pagemancer can't change {kind} yet. Ask your developer, or send a request with <b>Ask for a change</b>.
+    </p>
+  );
 }
 
 export function LiveScreen({ url, publishing, onPublish }: { url: string; publishing: boolean; onPublish: () => void }) {
@@ -81,6 +101,9 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
   const [mode, setMode] = useState<'edit' | 'browse'>('edit');
   const [device, setDevice] = useState<Device>('desktop');
   const [pick, setPick] = useState<Picked | null>(null);
+  /** Where words that can't be changed here come from. undefined while that is being looked up, null on a site without templates. */
+  const [origin, setOrigin] = useState<TemplateWords | null | undefined>(null);
+  const templates = useRef(false);
   const [value, setValue] = useState('');
   const [panel, setPanel] = useState<string>('');
   const components = useRef(new Map<string, BoundComponent>());
@@ -178,6 +201,7 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
       componentFiles.current = new Set(r.components?.map(spec => spec.file));
       components.current = bindComponents(r.components ?? [], r.entries);
       impact.current = r.impact;
+      templates.current = !!r.templates;
       published.current = r.entries;
       await loadShapes();
       if (indexRequest.current !== request) return 'overtaken';
@@ -215,7 +239,40 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
 
   useEffect(() => {
     const f = frame.current!;
-    const ed = new LiveEditor(f, {
+    const onPick = (p: Picked | null, asked = false): void => {
+      endSession();
+      partAsk.current++;
+      setParts(null);
+      ed.outline([]);
+      if (p) setPanel('');
+      setPick(p);
+      setDialog('');
+      setOrigin(null);
+      const url = pathOf(curRef.current);
+      const e = p && p.piece ? entryAt(p.piece.entry) : null;
+      const homes = e && !e.header && !standing.current ? postPages(impact.current, addressesRef.current).of.get(e.file) : undefined;
+      const away = !!homes && !homes.includes(url);
+      const words = templates.current && p?.kind === 'text' ? p.piece : null;
+      // The heading of another page, matched by a link to it. The link may get its words from somewhere else.
+      const elsewhere = away && !!words && !asked;
+      if (words && (elsewhere || (words.entry === null && !words.candidates.length))) {
+        if (elsewhere) setPick({ ...p!, piece: { ...words, entry: null, candidates: [] } });
+        setOrigin(undefined);
+        const done = (found: TemplateWords) => {
+          if (ed.current() !== p) return;
+          if (elsewhere && (!found.file || found.placed)) return onPick(p, true);
+          setOrigin(found);
+        };
+        post<TemplateWords>('source/words', { text: words.original, attr: words.attr, url: standing.current?.from ?? url, around: ed.around(words) }).then(done, () => done({}));
+        if (elsewhere) return setValue('');
+      }
+      if (e && away) setState({ opened: [...getState().opened, { url, file: e.file, shows: true }] });
+      if (e && p!.kind === 'text') {
+        session.current = { key: keyOf(e), start: editedText(e) ?? e.text };
+        setValue(trimmed(editedText(e) ?? e.text));
+      } else setValue('');
+    };
+    const ed: LiveEditor = new LiveEditor(f, {
       entries: () => entries.current,
       editedText: (i) => {
         const e = entries.current[i];
@@ -269,25 +326,7 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
           waiting.current = false;
         });
       },
-      onPick: (p) => {
-        endSession();
-        partAsk.current++;
-        setParts(null);
-        ed.outline([]);
-        if (p) setPanel('');
-        setPick(p);
-        setDialog('');
-        const e = p && p.piece ? entryAt(p.piece.entry) : null;
-        if (e && !e.header && !standing.current) {
-          const url = pathOf(curRef.current);
-          const homes = postPages(impact.current, addressesRef.current).of.get(e.file);
-          if (homes && !homes.includes(url)) setState({ opened: [...getState().opened, { url, file: e.file, shows: true }] });
-        }
-        if (e && p!.kind === 'text') {
-          session.current = { key: keyOf(e), start: editedText(e) ?? e.text };
-          setValue(trimmed(editedText(e) ?? e.text));
-        } else setValue('');
-      },
+      onPick: (p) => onPick(p),
       onLocation: (u) => {
         const page = standing.current;
         if (page && (u.split(/[?#]/)[0].replace(/\/+$/, '') || '/') === page.from) u = page.to;
@@ -720,7 +759,7 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
       <div class="ed-bar live">
         <Btn icon="back" label="Back to pages" onClick={leave} />
         <div class="title grow">
-          <b>{pageTitle(path)}</b>
+          <b>{routeTitle(path, routes)}</b>
           <span>{path}</span>
         </div>
         <select
@@ -740,9 +779,9 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
             }
           }}
         >
-          {routes.some((r) => r.url === path) ? null : <option value="">{pageTitle(path)}{standing.current ? ' (not published)' : ''}</option>}
+          {routes.some((r) => r.url === path) ? null : <option value="">{routeTitle(path)}{standing.current ? ' (not published)' : ''}</option>}
           {routes.map((r) => (
-            <option key={r.url} value={r.url}>{pageTitle(r.url)}</option>
+            <option key={r.url} value={r.url}>{routeTitle(r.url, [r])}</option>
           ))}
         </select>
         <div class="seg">
@@ -908,7 +947,9 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
                     <b>This cannot be changed here</b>
                     <Btn kind="quiet" size="sm" icon="x" label="Close" onClick={close} />
                   </div>
-                  <p class="small muted">These words are not written in the site's own files. They may come from another service, or the site puts them together as it loads.</p>
+                  {origin === undefined ? <p class="small muted" role="status">Looking for the file these words come from…</p>
+                    : origin ? <TemplateNote from={origin} />
+                    : <p class="small muted">These words are not written in the site's own files. They may come from another service, or the site puts them together as it loads.</p>}
                   <a class="btn" href="#/requests">Ask for a change</a>
                 </>
               )}
