@@ -10,14 +10,14 @@ const mark = read('../src/admin/brand.ts').match(/return `([\s\S]*?)`;/)[1].repl
 const version = JSON.parse(read('../package.json')).version;
 
 const DOCS = [
-  ['setup', 'Setup wizard', 'Open the editor on your computer, then put it on your live site.'],
+  ['setup', 'Setup wizard', 'Open the editor on your computer with one command, then put it on your live site. Includes what to do when a command stops.'],
   ['install', 'Installing by host', 'Steps for your own server, Docker, Vercel, Next.js, Netlify, Cloudflare Pages and static hosts.'],
   ['status', 'What works today', 'How each framework and host was tested, the known limits and where to get help.'],
   ['settings', 'Settings', 'Every setting and environment variable, and what happens when you leave it out.'],
-  ['discovery', 'Finding pages', 'How Pagemancer finds the pages on a framework site.'],
-  ['shared-content', 'Shared content', 'What happens when the same words appear on several pages.'],
+  ['discovery', 'Finding pages', 'How Pagemancer finds the pages on a site built from templates, using its files, links and sitemap, and what to do when one is missing.'],
+  ['shared-content', 'Shared content', 'What happens when the same words, picture or link appear on several pages, and how to see where a change will show before you publish.'],
   ['modules', 'Extending Pagemancer', 'Add a framework, storage provider, sign-in method or editable component.'],
-  ['for-coding-agents', 'Notes for coding agents', 'What a coding agent should know on a site that uses Pagemancer.'],
+  ['for-coding-agents', 'Notes for coding agents', 'What a coding agent should know on a site that uses Pagemancer, with notes to paste into AGENTS.md or CLAUDE.md and the exit codes.'],
 ];
 const FAQ = [
   ['How do I install it?', 'Run the command in the setup guide from your site’s folder. It starts your site and opens the editor. Version ' + version + ' is out now on GitHub.'],
@@ -138,7 +138,7 @@ const docsText = 'Guides for installing, configuring and extending Pagemancer on
 save('/docs/', page({ url: '/docs/', title: 'Pagemancer docs | Setup, hosting and settings', description: docsText, cls: 'docs',
   body: `<div class="wrap doc-grid">${side('')}<article class="prose"><h1>Docs</h1>${status}<ul class="doc-list">${DOCS.map(([s, t, d]) => `<li><a href="/docs/${s}/">${t}</a><span>${d}</span></li>`).join('')}</ul></article></div>`,
   ld: { '@context': 'https://schema.org', '@type': 'CollectionPage', name: 'Pagemancer docs', url: SITE + '/docs/' } }));
-save('/privacy/', page({ url: '/privacy/', title: 'Privacy | Pagemancer', description: 'What pagemancer.com collects, where it goes and how to turn it off.', cls: 'docs',
+save('/privacy/', page({ url: '/privacy/', title: 'Privacy | Pagemancer', description: 'What pagemancer.com collects when you visit, including clicks and recordings, where it is kept and how to turn it off.', cls: 'docs',
   body: `<div class="wrap prose solo">${read('src/privacy.html')}</div>`,
   ld: { '@context': 'https://schema.org', '@type': 'WebPage', name: 'Privacy', url: SITE + '/privacy/' } }));
 fs.writeFileSync(path.join(out, '404.html'), page({ url: '/404.html', title: 'Page not found | Pagemancer', description: 'This page is not here.', cls: 'docs', body: `<div class="wrap prose" style="padding:90px 0 200px"><h1>This page vanished</h1><p>Try the <a href="/">home page</a> or the <a href="/docs/">docs</a>.</p></div>`, ld: {} }).replace('<link rel="canonical" href="' + SITE + '/404.html">', '<meta name="robots" content="noindex">'));
