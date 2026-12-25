@@ -100,6 +100,9 @@ function questions(nodes, file) {
 }
 
 const picture = post => post.cover ? `<img src="${esc(post.cover)}" alt="${esc(post.alt)}">` : '';
+// Google shows about 60 characters of a title, so the name goes at the end only when it fits.
+const brand = ' | Pagemancer';
+const pageTitle = title => title.length + brand.length > 60 ? title : title + brand;
 const title = 'Pagemancer blog';
 const description = 'Guides and CMS comparisons for developers who want clients to edit their own websites.';
 
@@ -132,7 +135,7 @@ export function buildBlog({ posts, out, page, save, renderer, routes }) {
     const distance = p => Math.abs(Date.parse(p.date) - Date.parse(date));
     const related = posts.filter(p => p !== post).sort((a, b) => distance(a) - distance(b)).slice(0, 3);
     const links = related.map(p => `<li><a href="${p.url}">${esc(p.title)}</a></li>`).join('');
-    save(url, page({ url, title: title + ' | Pagemancer', description, cls: 'docs blog', post,
+    save(url, page({ url, title: pageTitle(title), description, cls: 'docs blog', post,
       body: `<article class="wrap prose"><a href="/blog/">All posts</a><h1>${esc(title)}</h1>
         <p class="dates"><span>Published ${time(date)}</span>${updated ? `<span>Updated ${time(updated)}</span>` : ''}</p>
         ${picture(post)}${html}${links ? `<nav aria-label="More posts"><h2>More posts</h2><ul>${links}</ul></nav>` : ''}</article>`,

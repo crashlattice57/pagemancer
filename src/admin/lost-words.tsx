@@ -1,5 +1,5 @@
 /** Words that could not be put back by themselves after a code change. Shown until the person discards them. */
-import { fileLabel, pageTitle } from './lib.ts';
+import { fileLabel, routeTitle } from './lib.ts';
 import { discardLost } from './live-store.ts';
 import { toast, useStore } from './store.ts';
 import { Btn, copyText } from './ui.tsx';
@@ -11,7 +11,7 @@ export function LostNotice() {
   /** The page a file makes, or the part of the site it holds when it is on several pages. */
   const place = (file: string) => {
     const made = (routes || []).filter((r) => r.file === file);
-    return made.length === 1 ? pageTitle(made[0].url) : fileLabel(file);
+    return made.length === 1 ? routeTitle(made[0].url, made) : fileLabel(file);
   };
   return (
     <>

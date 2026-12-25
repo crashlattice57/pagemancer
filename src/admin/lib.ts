@@ -127,6 +127,12 @@ export function pageTitle(url: string): string {
   return words ? words[0].toUpperCase() + words.slice(1) : path;
 }
 
+/** The name of a page: what it calls itself when the site says so, or else a name made from its address. */
+export function routeTitle(url: string, routes?: readonly { url: string; title?: string }[]): string {
+  const path = url.split(/[?#]/)[0].replace(/\/+$/, '') || '/';
+  return routes?.find((r) => r.url === path)?.title || pageTitle(url);
+}
+
 /** A readable name for a code file: "components/Hero.tsx" is "Hero", "app/about/page.tsx" is "About page". */
 export function fileLabel(path: string): string {
   const parts = path.split('/');

@@ -96,7 +96,8 @@ Notes for coding agents that work on a site with this installed are in [docs/for
 | Astro | Same, including front matter and content files | `fixtures/astro` |
 | Vite with Vue | Same, including text passed to a child component and lists written in the page | `fixtures/vite-vue` |
 | SvelteKit | Same | `fixtures/sveltekit` |
-| Nuxt, Remix, Gatsby, Eleventy | Same text finder. Covered by unit tests, not yet by a full site | |
+| Eleventy | Click to edit text in Markdown files, titles in YAML front matter and words in data files. Words in Nunjucks and Liquid templates can't be changed yet, and clicking them names the template when it can be found | Eleventy's own starter, `eleventy-base-blog` |
+| Nuxt, Remix, Gatsby | Same text finder. Covered by unit tests, not yet by a full site | |
 
 On sites built from components, owners can edit words, links, pictures and page names. They can also:
 

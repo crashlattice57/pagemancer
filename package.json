@@ -1,6 +1,6 @@
 {
   "name": "pagemancer",
-  "version": "0.8.9",
+  "version": "0.8.12",
   "description": "Click-to-edit CMS for websites built with code. Change words and pictures on the real page of an Astro, Next.js, Vite or HTML site, and publish to Git.",
   "license": "MIT",
   "author": "Moore IQ (https://mooreiq.ai)",

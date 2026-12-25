@@ -2,8 +2,10 @@
 import { parse } from '@babel/parser';
 import type { ObjectExpression } from '@babel/types';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync, type Dirent } from 'node:fs';
 import { join } from 'node:path';
+import { eleventyFolders, eleventyPages, eleventyReads } from '../engine/eleventy.ts';
+import { eleventySettings } from '../server/built-pages.ts';
 
 export interface Detected {
   /** What the site is built with, in plain words. */
@@ -100,6 +102,34 @@ function property(obj: ObjectExpression, key: string) {
   }
 }
 
+/** The places an Eleventy site keeps its wording: the usual folders, and the ones its own settings name. */
+function eleventyDirs(dir: string): string[] {
+  const usual = ['src', 'content', '_includes', '_data', 'pages', 'posts'];
+  const { config, pkg, ignore } = eleventySettings(dir) ?? { config: '', pkg: '', ignore: '' };
+  const site = eleventyFolders(config, pkg);
+  if (site.input === null) return usual;
+  if (site.input) return [...new Set([...usual, site.input, ...site.parts])].filter((d, _, all) => !all.some((o) => d.startsWith(o + '/') && has(dir, o)));
+  // The pages sit at the top of the project, among files that are no part of the site: name the ones that make pages.
+  const files: { path: string; content: string }[] = [];
+  const queue = [''];
+  for (const at of queue) {
+    let here: Dirent[] = [];
+    try {
+      here = readdirSync(join(dir, at), { withFileTypes: true });
+    } catch {
+      /* a folder this account may not open */
+    }
+    for (const f of here) {
+      const path = at + f.name;
+      if (f.name.startsWith('.') || f.name === 'node_modules' || path === site.output || files.length >= 5000) continue;
+      if (f.isDirectory()) queue.push(path + '/');
+      else if (f.isFile() && eleventyReads(path) && statSync(join(dir, path)).size < 1_500_000) files.push({ path, content: readFileSync(join(dir, path), 'utf8') });
+    }
+  }
+  const tops = eleventyPages(files, site, ignore).routes.map((r) => r.file.split('/')[0]);
+  return [...new Set([...usual, ...site.parts, ...tops])];
+}
+
 export function detect(dir: string): Detected {
   const pkg = json(dir, 'package.json') || {};
   const deps: Record<string, string> = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
@@ -149,7 +179,7 @@ export function detect(dir: string): Detected {
   else if (d('nuxt')) source('nuxt', 'Nuxt', ['app', 'pages', 'components', 'layouts', 'content', 'src'], 'http://localhost:3000');
   else if (d('@remix-run/react') || d('@react-router/dev')) source('remix', 'Remix', ['app', 'content'], 'http://localhost:5173');
   else if (d('gatsby')) source('gatsby', 'Gatsby', ['src', 'content'], 'http://localhost:8000');
-  else if (d('@11ty/eleventy')) source('eleventy', 'Eleventy', ['src', 'content', '_includes', '_data', 'pages', 'posts'], 'http://localhost:8080');
+  else if (d('@11ty/eleventy')) source('eleventy', 'Eleventy', eleventyDirs(dir), 'http://localhost:8080');
   else if (d('vite')) source('vite', d('react') ? 'Vite and React' : d('vue') ? 'Vite and Vue' : d('svelte') ? 'Vite and Svelte' : 'Vite', ['src', 'index.html', 'content'], 'http://localhost:5173');
   else {
     const root = ['.', 'site', 'public', 'www', 'docs', 'dist', 'build', 'src'].find((r) => has(dir, join(r, 'index.html')));

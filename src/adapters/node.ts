@@ -12,6 +12,7 @@ import { join, resolve, sep } from 'node:path';
 import { contentType } from '../server/app.ts';
 import { createAdmin, type SiteAdmin, type SiteModules } from '../core.ts';
 import { normalizeConfig, validateConfig } from '../server/config.ts';
+import { builtPagesOf, eleventySettings } from '../server/built-pages.ts';
 import { createFileState } from '../server/state/file.ts';
 import { createBranchState } from '../server/state/branch.ts';
 import { createGitHubStorage } from '../server/storage/github.ts';
@@ -110,7 +111,9 @@ export function loadSite(dirIn: string, overrides: Record<string, unknown> = {},
     state = createBranchState({ repo: g.repo, branch: config.state.branch || 'site-admin-state', token: env.githubToken, apiUrl: g.apiUrl });
   }
   state ??= createFileState(dataDir);
-  const app = createAdmin(raw, env, { ...modules, storage, state });
+  // On this computer the finished pages of an Eleventy site are at hand, so none of them has to be guessed.
+  const built = raw.kind === 'source' && !modules.framework && g.type === 'local' && eleventySettings(dir) ? [builtPagesOf(dir)] : [];
+  const app = createAdmin(raw, env, { ...modules, storage, state, ...(built.length ? { routes: [...(modules.routes || []), ...built] } : {}) });
   return { app, config, dir, siteDir, dataDir, env };
 }
 

@@ -1,5 +1,5 @@
 ---
-title: "Astro CMS options: git-based, headless and click-to-edit compared"
+title: "Astro CMS: git-based, headless and click-to-edit compared"
 description: "Compare headless, git-based and click-to-edit CMS options for Astro, including what changes in your files and what your client sees."
 date: "2026-12-22"
 updated: "2026-12-22"

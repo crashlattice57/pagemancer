@@ -18,6 +18,7 @@ import { besidePage, copyPage, isBeside, maybeBeside, PageError, pageSource, rem
 import { SourceDoc } from '../engine/source.ts';
 import { HttpError, ownerError } from './errors.ts';
 import { Limiter, waitMessage, Window, type Limit } from './limit.ts';
+import type { Spot, TemplateWords } from '../engine/template-words.ts';
 import { discoverRoutes, type RouteProvider } from './modules.ts';
 import { readText, tryText } from './text.ts';
 import { markSvg } from '../admin/brand.ts';
@@ -47,7 +48,8 @@ export interface AppDeps {
 
 /** Access to the files a framework site is built from (everything in the repository, not only pages). */
 export interface SourceReader {
-  index(): Promise<{ head: string; entries: unknown[]; impact?: import('../engine/impact.ts').ImpactMap }>;
+  /** `templates` says the site has templates whose words are not among the entries. `words` can name the one some words are in. */
+  index(): Promise<{ head: string; entries: unknown[]; impact?: import('../engine/impact.ts').ImpactMap; templates?: boolean }>;
   read(path: string): Promise<{ content: string; sha: string } | null>;
   /** Check that a write is allowed, returning a reason when it is not. */
   canWrite(path: string): boolean;
@@ -55,9 +57,13 @@ export interface SourceReader {
   apply(path: string, edits: { start: number; end: number; newText: string; was?: string }[], from?: string): Promise<{ base: string; sha: string | null; content: string } | null>;
   /** Which pieces of text differ between the saved file and another version of it. null edits: more than wording differs. */
   diff(path: string, content: string, from?: string): Promise<{ base: string; sha: string | null; edits: { start: number; end: number; newText: string }[] | null } | null>;
-  routes(): Promise<{ url: string; file: string }[]>;
+  routes(): Promise<{ url: string; file: string; title?: string }[]>;
   /** Every file the index reads, with its content. Without it, parts and pages cannot be copied, moved or removed. */
   files?(recent?: boolean): Promise<SourceFile[]>;
+  /** Address -> file, when the site's own settings say which file makes each page. Read together with `files`. */
+  pages?(): ReadonlyMap<string, string> | undefined;
+  /** The template that words on a page come from, when the reader can tell. */
+  words?(spot: Spot): Promise<TemplateWords>;
 }
 
 /** One change to a part of a page, with the wording changed before it. Replayed here to check an editor's publish. */
@@ -678,6 +684,12 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
         if (!r) throw new HttpError(404, 'File not found.');
         return json(r);
       }
+      if (path === 'source/words' && m === 'POST') {
+        const b = await body<Partial<Spot>>(req);
+        const short = (v: unknown, most = 300) => (typeof v === 'string' ? v.slice(0, most) : undefined);
+        const around = (Array.isArray(b.around) ? b.around : []).slice(0, 12).map((e) => ({ tag: short(e?.tag, 60) || '', class: short(e?.class), id: short(e?.id), href: short(e?.href, 2000) }));
+        return json((await deps.source.words?.({ text: short(b.text, 4000) || '', attr: short(b.attr, 40), url: short(b.url, 2000) || '/', around })) ?? {});
+      }
       const parts = /^source\/(entries|blocks|block|page-source|page-copy|page-delete)$/.exec(path);
       if (parts && m === 'POST') return changeParts(me, parts[1], await body(req));
       if (path === 'source/file' && m === 'GET') {
@@ -715,7 +727,7 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
     const files = await overlay(changed, recent);
     const same = lastSite && lastSite.files.length === files.length && files.every((f, i) => f.path === lastSite!.files[i].path && f.content === lastSite!.files[i].content);
     if (!same) lastSite = { files, site: blockSite(files) };
-    const site = { ...lastSite!.site, prefer: Array.isArray(b.prefer) ? b.prefer.map(String) : undefined };
+    const site = { ...lastSite!.site, pages: deps.source.pages?.(), prefer: Array.isArray(b.prefer) ? b.prefer.map(String) : undefined };
     try {
       if (what === 'entries' || what === 'block' || what === 'blocks') {
         const content = site.read(p);
@@ -802,7 +814,7 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
     if (!deps.source?.files || (!pages.length && !steps.length)) return { text, added };
     for (const g of pages) {
       const files = await overlay(Object.fromEntries(text));
-      const site = blockSite(files);
+      const site = { ...blockSite(files), pages: deps.source.pages?.() };
       const from = String(g.from || '');
       const page = copyPage(site, await withBeside(me, site, files, from, Object.fromEntries(text)), from, String(g.to || ''), String(g.title || 'New page').slice(0, 200), /^\d{4}-\d{2}-\d{2}$/.test(String(g.day)) ? g.day : undefined);
       for (const f of page.files) {

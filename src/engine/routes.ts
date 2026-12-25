@@ -10,6 +10,8 @@ export interface Route {
   url: string;
   /** Source file that makes the page. */
   file: string;
+  /** What the page calls itself, when that is known. Without it the page is named after its address. */
+  title?: string;
 }
 
 const PAGE_EXT = /\.(tsx|jsx|ts|js|mdx|md|astro|vue|svelte|html)$/i;

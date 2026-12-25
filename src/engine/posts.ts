@@ -21,6 +21,11 @@ function name(part: string): string {
   return text.trim().toLowerCase().replace(/\s+/g, '-').replace(/[^\p{L}\p{M}\p{N}_-]/gu, '');
 }
 
+/** The last part of an address, written the way `postName` writes it. Empty for the home page. */
+export function lastPart(url: string): string {
+  return name(segments(url).pop() ?? '');
+}
+
 /** The last part of a post's address: the slug it gives itself, or the name of its file. */
 export function postName(file: string, header = ''): string {
   const slug = /^slug:[ \t]*["']?([^"'\s#]+)/m.exec(header)?.[1];
@@ -44,12 +49,13 @@ export function postPages(graph: ImpactMap | undefined, routes: readonly KnownRo
   for (const [file, { post }] of Object.entries(graph)) if (post) named.set(post, [...(named.get(post) || []), file]);
   const locate = (url: string, from: string) => {
     const parts = segments(url).map(name);
-    const last = parts.pop();
-    if (!last) return null;
+    const last = parts.pop() ?? '';
+    if (!last && !from) return null;
     if (from) {
       // The address has a file of its own, or a content folder whose file gives itself another address.
       if (graph[from]?.post === undefined) return null;
       if (graph[from].post === last) return { file: from, fit: Infinity };
+      if (!last) return null;
     }
     // /blog/spring fits content/blog/spring.md better than content/news/spring.md.
     const hits = (named.get(last) || []).map(file => {

@@ -1,11 +1,13 @@
 import { useState } from 'preact/hooks';
 import type { Impact } from '../engine/impact-scope.ts';
-import { pageTitle } from './lib.ts';
+import { routeTitle } from './lib.ts';
+import { useStore } from './store.ts';
 
 /** Page names can repeat on location pages. Keep the address alongside each name. */
 export function ScopeNotice({ scope, label }: { scope: Impact; label?: string }) {
   const [expanded, setExpanded] = useState(false);
   const [limit, setLimit] = useState(30);
+  const routes = useStore((s) => s.site?.routes);
   const { kind, pages, generated } = scope;
   const prefix = label ? label + ' · ' : '';
   if (kind === 'page') return <span class="small muted">{prefix}This page only</span>;
@@ -21,7 +23,7 @@ export function ScopeNotice({ scope, label }: { scope: Impact; label?: string })
           </summary>
           {expanded ? (
             <ul style="margin:6px 0 0;padding:0;list-style:none;max-height:140px;overflow:auto">
-              {pages.slice(0, limit).map(url => <li key={url}>{pageTitle(url)} <span style="opacity:0.8">({url})</span></li>)}
+              {pages.slice(0, limit).map(url => <li key={url}>{routeTitle(url, routes)} <span style="opacity:0.8">({url})</span></li>)}
               {pages.length > limit ? <li><button type="button" class="btn sm" onClick={() => setLimit(limit + 50)}>Show more pages</button></li> : null}
             </ul>
           ) : null}

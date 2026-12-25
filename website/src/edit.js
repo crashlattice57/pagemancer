@@ -4,6 +4,15 @@ const tabs = $$('[role=tab]');
 const pick = (t, focus) => { for (const x of tabs) { const on = x === t; x.setAttribute('aria-selected', on); x.tabIndex = on ? 0 : -1; $('#' + x.getAttribute('aria-controls')).hidden = !on; } if (focus) t.focus(); };
 tabs.forEach((t, i) => { t.onclick = () => pick(t); t.onkeydown = e => { const d = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (d) { e.preventDefault(); pick(tabs[(i + d + tabs.length) % tabs.length], true); } }; });
 
+/* The short video loads when someone presses play */
+$('#play').onclick = e => {
+  e.preventDefault();
+  const v = Object.assign(document.createElement('video'), { src: e.currentTarget.href, poster: $('img', e.currentTarget).src, controls: true, playsInline: true });
+  v.setAttribute('aria-label', 'A client changes one word'); v.innerHTML = '<track kind="captions" srclang="en" label="English" src="/static/video/one-word.vtt">';
+  e.currentTarget.replaceWith(v); v.focus({ preventScroll: true }); v.play().catch(() => {});
+  try { window.umami?.track('video-play', { from: '/#how' }); } catch {}
+};
+
 /* Edit this page. The changes live in this tab. Umami counts the first edit and each publish, never the words. */
 const bar = $('#bar'), dlg = $('#review'), pics = $('#pictures'), rows = $('#rows'), say = $('#say');
 const els = $$('[data-e],[data-pic]');
