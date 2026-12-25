@@ -8,7 +8,7 @@ You need Git and Node.js 20 or newer. On an older Node.js every command stops wi
 npx https://pagemancer.com/get
 ```
 
-The same release is on npm, so `npx pagemancer@latest` does the same. Every run uses the newest release on GitHub, also when you have run an older one before. npm may ask to download it first. The command finds out what the site is built with, starts its dev server if it isn't running, and opens the editor. The setup code is already filled in, so you only choose a password. Each publish becomes a Git commit in this folder. Press Ctrl+C to stop the editor and the site together, also while the site is still starting. A dev server that does not stop when asked is ended after three seconds.
+The same release is on npm, so `npx pagemancer@latest` does the same. Every run uses the newest release on GitHub, also when you have run an older one before. npm may ask to download it first. The command finds out what the site is built with, starts its dev server if it isn't running, and opens the editor. The setup code and the name and email from your Git settings are already filled in, so you only choose a password. If Git has no name or email yet, the editor asks for them too. Each publish becomes a Git commit in this folder. Press Ctrl+C to stop the editor and the site together, also while the site is still starting. A dev server that does not stop when asked is ended after three seconds.
 
 - Add a folder to open another site, such as `../shop`.
 - `--proxy http://localhost:3000` uses a site that is already running at that address.

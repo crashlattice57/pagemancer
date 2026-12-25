@@ -1,22 +1,15 @@
 /** Sign in, first-time setup, and the page an invite or reset link opens. */
-import { useEffect, useState } from 'preact/hooks';
-import { get, keepToken, post, type Boot } from '../api.ts';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { ApiError, get, keepToken, post, type Boot } from '../api.ts';
 import { siteBase } from '../lib.ts';
+import { asks, sameComputer, setupLink } from '../setup-link.ts';
 import { BrowserFrame, Btn, Field, Icon, SiteIcon, ProductBadge, Thumb } from '../ui.tsx';
 import { words } from '../wording.ts';
+import { SetupForm } from './setup-form.tsx';
 
 /** The link printed when Pagemancer starts carries the setup code. Take it out of the address bar at once. */
-const fromLink = (() => {
-  const m = /^#\/setup\/([^?]+)(?:\?(.*))?$/.exec(location.hash);
-  if (!m) return null;
-  history.replaceState(null, '', location.pathname + location.search);
-  const who = new URLSearchParams(m[2] || '');
-  try {
-    return { code: decodeURIComponent(m[1]), name: who.get('name') || '', email: who.get('email') || '' };
-  } catch {
-    return null;
-  }
-})();
+const fromLink = setupLink(location.hash);
+if (location.hash.startsWith('#/setup/')) history.replaceState(null, '', location.pathname + location.search);
 
 export function AuthScreen({ boot, hash, onDone, keptWork }: { boot: Boot; hash: string; onDone: () => void; keptWork?: boolean }) {
   const linkToken = hash.startsWith('/welcome/') ? hash.slice(9) : '';
@@ -36,7 +29,7 @@ export function AuthScreen({ boot, hash, onDone, keptWork }: { boot: Boot; hash:
             <p>{sub}</p>
           </div>
           {keptWork && !linkToken && !boot.needsSetup ? <div class="banner" role="status">You were signed out. Your unpublished changes are still saved in this browser. Sign in to carry on.</div> : null}
-          {linkToken ? <Welcome token={linkToken} onDone={onDone} /> : boot.needsSetup ? <Setup onDone={onDone} /> : <SignIn onDone={onDone} support={boot.brand.supportEmail} />}
+          {linkToken ? <Welcome token={linkToken} onDone={onDone} /> : boot.needsSetup ? <Setup onDone={onDone} local={!!boot.local} /> : <SignIn onDone={onDone} support={boot.brand.supportEmail} />}
         </div>
         <footer>
           <ProductBadge />
@@ -114,37 +107,40 @@ function SignIn({ onDone, support }: { onDone: () => void; support: string }) {
   );
 }
 
-function Setup({ onDone }: { onDone: () => void }) {
+function Setup({ onDone, local }: { onDone: () => void; local: boolean }) {
   const [v, setV] = useState({ code: '', name: '', email: '', password: '', ...fromLink });
+  const [ask, setAsk] = useState(() => asks(fromLink));
+  const [revealed, setRevealed] = useState<'name' | 'email' | null>(null);
+  const field = useRef<HTMLInputElement>(null);
   const f = useForm();
-  const askCode = !fromLink || !!f.error;
-  const set = (k: keyof typeof v) => (e: Event) => setV({ ...v, [k]: (e.currentTarget as HTMLInputElement).value });
+  useEffect(() => {
+    if (revealed) field.current?.focus();
+  }, [revealed]);
   return (
-    <form
-      class="card"
-      onSubmit={(e) => {
-        e.preventDefault();
-        f.run(() => post('setup', v), onDone);
+    <SetupForm
+      v={v}
+      ask={ask}
+      stays={local && sameComputer(location.hostname)}
+      busy={f.busy}
+      error={f.error}
+      revealed={revealed ? { field: revealed, ref: field } : undefined}
+      onValue={(k, value) => setV((now) => ({ ...now, [k]: value }))}
+      onChange={() => {
+        setRevealed(ask.includes('name') ? 'email' : 'name');
+        setAsk(['name', 'email']);
       }}
-    >
-      <p class="muted small">{askCode ? 'This is the first sign-in for this site. The setup code came from whoever installed the admin.' : 'You will use this email and password to sign in from now on.'}</p>
-      {askCode ? (
-        <Field label="Setup code">
-          <input class="input" required autofocus autocomplete="off" value={v.code} onInput={set('code')} />
-        </Field>
-      ) : null}
-      <Field label="Your name">
-        <input class="input" required autocomplete="name" value={v.name} onInput={set('name')} />
-      </Field>
-      <Field label="Email">
-        <input class="input" type="email" required autocomplete="username" value={v.email} onInput={set('email')} />
-      </Field>
-      <Field label="Password" hint="At least 10 characters.">
-        <input class="input" type="password" required minLength={10} autofocus={!!(fromLink?.name && fromLink.email)} autocomplete="new-password" value={v.password} onInput={set('password')} />
-      </Field>
-      {f.error ? <p class="error-text" role="alert">{f.error}</p> : null}
-      <Btn kind="primary" type="submit" busy={f.busy} block>Create account</Btn>
-    </form>
+      onSubmit={() =>
+        f.run(
+          () =>
+            post('setup', v).catch((e) => {
+              // The code in the link is not the one this site has any more, so it has to be typed.
+              if (e instanceof ApiError && e.status === 403) setAsk(asks(null));
+              throw e;
+            }),
+          onDone,
+        )
+      }
+    />
   );
 }
 

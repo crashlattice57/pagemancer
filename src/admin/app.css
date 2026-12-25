@@ -376,6 +376,8 @@ a.stat:hover { border-color: var(--line-2); box-shadow: var(--shadow); transform
 .auth.split .card { padding: 0; border: 0; background: none; box-shadow: none; gap: 16px; }
 .auth.split .card .input { min-height: 44px; }
 .auth.split .card .btn.block { min-height: 44px; font-size: 15px; }
+.setup-lead { align-items: flex-start; }
+.setup-lead p { min-width: 0; overflow-wrap: anywhere; }
 .auth.split .pane > footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12.5px; color: var(--ink-3); }
 .auth.split .pane > footer .madewith { color: var(--ink-3); }
 .auth-show { display: none; }

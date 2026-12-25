@@ -1,5 +1,11 @@
 # Changes
 
+## 0.8.13
+
+- The first time you start the editor on your computer, it asks only for a password when Git has your name and email. It says who you will publish as, and **Change** lets you use another name and email. Before, you had to look through three fields.
+- When Git has no name or email, the editor asks for what is missing and says what it is for.
+- The same screen now says that the account stays on your computer and nothing is sent anywhere.
+
 ## 0.8.12
 
 - Pagemancer is on npm. `npx pagemancer` starts the editor and `npm i pagemancer` adds it to a project. `npx https://pagemancer.com/get` works as before.

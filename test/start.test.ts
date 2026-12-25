@@ -6,6 +6,7 @@ import { createServer as createHttpServer, type IncomingMessage } from 'node:htt
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { asks, setupLink } from '../src/admin/setup-link.ts';
 import { addressIn, devCommand, networkWarning } from '../src/cli/start.ts';
 
 // The command line as a person runs it. PAGEMANCER_CLI points these tests at another copy of it, built or source.
@@ -288,6 +289,42 @@ test('a saved root that a build step writes still gets the warning, and the edit
   interrupt(cli.cli);
   assert.deepEqual(await cli.done, { code: 0, signal: null });
 });
+
+for (const [has, name, email] of [['a name and an email', 'Jane Doe', 'jane@example.com'], ['neither', '', '']]) {
+  test(`with ${has} in Git, the link says so, and a publish is signed with the account made from it`, async t => {
+    const dir = mkdtempSync(join(tmpdir(), 'pm-who-'));
+    const data = mkdtempSync(join(tmpdir(), 'pm-data-'));
+    t.after(() => [dir, data].forEach(d => rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })));
+    const settings = join(data, 'gitconfig');
+    writeFileSync(settings, name ? `[user]\n\tname = ${name}\n\temail = ${email}\n` : '');
+    const before = '<html><title>Three Parks</title><body><h1>Three Parks</h1></body></html>';
+    writeFileSync(join(dir, 'index.html'), before);
+    const port = await freePort();
+    const env = { SITE_ADMIN_DATA_DIR: data, GIT_CONFIG_GLOBAL: settings, GIT_CONFIG_NOSYSTEM: '1' };
+    const cli = run(t, [dir, '--no-open', '--port', String(port)], env);
+    await until(() => /Ctrl\+C/.test(cli.out) || cli.cli.exitCode !== null, () => 'the editor never started: ' + cli.out, 120_000);
+    const link = setupLink(/#\/setup\/\S+/.exec(cli.out)?.[0] || '');
+    assert.ok(link, cli.out);
+    assert.deepEqual([link.name, link.email], [name, email]);
+    assert.deepEqual(asks(link), name ? [] : ['name', 'email']);
+    let cookie = '';
+    const ask = async (method: string, op: string, body?: unknown) => {
+      const r = await fetch(`http://127.0.0.1:${port}/pagemancer/api/${op}`, { method, headers: { 'x-site-admin': '1', cookie }, body: body === undefined ? undefined : JSON.stringify(body) });
+      cookie ||= (r.headers.get('set-cookie') || '').split(';')[0];
+      const answer = await r.json() as any;
+      assert.equal(r.status, 200, `${op}: ${JSON.stringify(answer)}`);
+      return answer;
+    };
+    await ask('POST', 'setup', { ...link, name: link.name || 'Ann Lee', email: link.email || 'ann@example.org', password: 'long-enough-1' });
+    const { sha } = await ask('GET', 'file?path=index.html');
+    await ask('POST', 'publish', { message: 'Change words', changes: [{ path: 'index.html', content: before.replace('<h1>Three', '<h1>Four'), baseSha: sha }] });
+    const last = spawnSync('git', ['log', '-1', '--format=%an <%ae>%n%(trailers:key=Site-Admin)'], { cwd: dir, encoding: 'utf8', env: { ...process.env, ...env } }).stdout.trim();
+    const [n, e] = [name || 'Ann Lee', email || 'ann@example.org'];
+    assert.equal(last, `${n} <${e}>\nSite-Admin: ${e}`);
+    interrupt(cli.cli);
+    assert.deepEqual(await cli.done, { code: 0, signal: null });
+  });
+}
 
 /** Stands in for everything outside this computer and writes down what reaches it. */
 async function outside(t: test.TestContext, answer: string) {
