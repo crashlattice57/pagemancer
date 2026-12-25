@@ -174,6 +174,8 @@ Pass the request before anything has read its body, and before any rule that red
 
 After a publish the host rebuilds the site. Until it has, the editor keeps showing the new words so the owner can carry on.
 
+Still comparing CMS options for Next.js? Read [how to choose a Next.js CMS by where your content lives](https://pagemancer.com/blog/nextjs-cms/).
+
 ## Vite, Astro and other sites with a dev server
 
 For working on the site locally, or on a server that runs the dev or preview server:
@@ -183,6 +185,8 @@ pagemancer
 ```
 
 It starts the site, then the editor, and opens it. To run the two separately, start the site yourself and use `pagemancer serve . --proxy http://localhost:5173`, then open `http://localhost:4700/pagemancer`. The admin passes every other address on to the site, so the editor and the site share one address. Give `--proxy` a full address with `http://` or `https://` and no path. If nothing answers there yet, `serve` says so and keeps running, so a server may start the two in either order.
+
+Still choosing a CMS for an Astro site? Read [how the kinds of Astro CMS compare](https://pagemancer.com/blog/astro-cms/).
 
 ## A site on a host that cannot run code
 

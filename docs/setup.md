@@ -78,7 +78,7 @@ Setup reads the host from the files it finds: `vercel.json`, `netlify.toml`, and
 
 **Next.js App Router.** Setup adds `site-admin.config.json` and an optional catch-all route below `app/pagemancer` or `src/app/pagemancer`. If Pagemancer is a dependency, the route imports `pagemancer/next`. Otherwise setup copies the bundled adapter and license files into `pagemancer-vendor/`. Include that folder with the route when deploying. Start Next.js and open `/pagemancer`.
 
-**Function.** HTML, Vite, Astro, Gatsby and Eleventy sites on Vercel, Netlify or Cloudflare Pages get a function that answers at `/pagemancer`, with a copy of Pagemancer beside it. Edits are saved to GitHub and your host rebuilds the site. On Cloudflare, also turn on the `nodejs_compat` compatibility flag.
+**Function.** HTML, Vite, Astro, Gatsby and Eleventy sites on Vercel, Netlify or Cloudflare Pages get a function that answers at `/pagemancer`, with a copy of Pagemancer beside it. Edits are saved to GitHub and your host rebuilds the site. On Cloudflare, also turn on the `nodejs_compat` compatibility flag. Still choosing a CMS? Compare the [kinds of Astro CMS](https://pagemancer.com/blog/astro-cms/) or the [CMS options for React and Vite sites](https://pagemancer.com/blog/react-cms/).
 
 **Standalone.** For any other site, run `pagemancer` in the site's folder. On a server, keep `pagemancer serve` running beside the site and follow the [host guide](install.md).
 

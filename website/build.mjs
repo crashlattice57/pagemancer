@@ -109,8 +109,10 @@ const save = (url, html) => {
 const maker = { '@type': 'Organization', name: 'Pagemancer', url: SITE + '/' };
 
 const homeText = 'A free, open source editor for Next.js, Astro, SvelteKit, Vite and HTML sites. Clients change words and pictures on the page, and every publish is a Git commit.';
+// A part of the home page between <!--posts--> marks shows only while every post it links to exists.
+const withPosts = html => html.replace(/<!--posts-->([\s\S]*?)<!--\/posts-->/g, (_, part) => [...part.matchAll(/href="(\/blog\/[^"]+)"/g)].every(m => posts.some(p => p.url === m[1])) ? part : '');
 save('/', page({ url: '/', title: 'Pagemancer | Let clients edit the site you coded', description: homeText,
-  body: read('src/home.html').replace('<!--FAQ-->', FAQ.map(([q, a]) => `<details><summary>${esc(q)}</summary><p>${esc(a)}</p></details>`).join('\n')),
+  body: withPosts(read('src/home.html')).replace('<!--FAQ-->', FAQ.map(([q, a]) => `<details><summary>${esc(q)}</summary><p>${esc(a)}</p></details>`).join('\n')),
   extra: read('src/panel.html') + `<script type="module" src="${js}"></script>`,
   ld: { '@context': 'https://schema.org', '@graph': [{ '@type': 'WebSite', name: 'Pagemancer', url: SITE + '/' }, { '@type': 'SoftwareApplication', name: 'Pagemancer', applicationCategory: 'DeveloperApplication', operatingSystem: 'Linux, macOS', softwareVersion: version, downloadUrl: REPO + '/releases', description: homeText, url: SITE + '/', image: SITE + '/static/og.png', license: 'https://opensource.org/license/mit', offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, author: maker }, { '@type': 'VideoObject', name: 'Watch a client change one word', description: 'A client asks for one word on their website, changes it on a phone with Pagemancer, and the developer’s repository gets one commit.', thumbnailUrl: SITE + '/static/video/one-word.jpg', uploadDate: '2026-12-25T12:00:00-07:00', duration: 'PT25S', contentUrl: SITE + '/static/video/one-word.mp4', inLanguage: 'en', publisher: maker }] } }));
 
