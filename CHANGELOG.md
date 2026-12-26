@@ -1,5 +1,12 @@
 # Changes
 
+## 0.8.15
+
+- When the editor runs on your own computer, the sign-in screen now says what to do about a forgotten password: it shows the `pagemancer reset` command for your account, with a **Copy** button. Before, it told you to ask the site owner, which is you.
+- Starting the editor in a folder that already has an account prints the same command in the terminal.
+- `pagemancer reset` with `--url` and the address of an editor you started on this computer now finds the account you made there, also when the settings file keeps the live site's accounts on GitHub or in another folder.
+- On a live site the sign-in screen is the same as before.
+
 ## 0.8.14
 
 - After you publish on your computer, the editor now says to run `npx pagemancer setup` to put it on the live site. Before, it gave a web address that npm 12 refuses.

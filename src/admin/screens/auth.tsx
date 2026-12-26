@@ -5,6 +5,7 @@ import { siteBase } from '../lib.ts';
 import { asks, sameComputer, setupLink } from '../setup-link.ts';
 import { BrowserFrame, Btn, Field, Icon, SiteIcon, ProductBadge, Thumb } from '../ui.tsx';
 import { words } from '../wording.ts';
+import { ResetHelp } from './reset-help.tsx';
 import { SetupForm } from './setup-form.tsx';
 
 /** The link printed when Pagemancer starts carries the setup code. Take it out of the address bar at once. */
@@ -29,7 +30,7 @@ export function AuthScreen({ boot, hash, onDone, keptWork }: { boot: Boot; hash:
             <p>{sub}</p>
           </div>
           {keptWork && !linkToken && !boot.needsSetup ? <div class="banner" role="status">You were signed out. Your unpublished changes are still saved in this browser. Sign in to carry on.</div> : null}
-          {linkToken ? <Welcome token={linkToken} onDone={onDone} /> : boot.needsSetup ? <Setup onDone={onDone} local={!!boot.local} /> : <SignIn onDone={onDone} support={boot.brand.supportEmail} />}
+          {linkToken ? <Welcome token={linkToken} onDone={onDone} /> : boot.needsSetup ? <Setup onDone={onDone} local={!!boot.local} /> : <SignIn onDone={onDone} support={boot.brand.supportEmail} reset={boot.local && sameComputer(location.hostname) ? boot.reset : undefined} />}
         </div>
         <footer>
           <ProductBadge />
@@ -80,7 +81,7 @@ function useForm() {
   return { busy, error, run };
 }
 
-function SignIn({ onDone, support }: { onDone: () => void; support: string }) {
+function SignIn({ onDone, support, reset }: { onDone: () => void; support: string; reset: Boot['reset'] }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const f = useForm();
@@ -100,9 +101,13 @@ function SignIn({ onDone, support }: { onDone: () => void; support: string }) {
       </Field>
       {f.error ? <p class="error-text" role="alert">{f.error}</p> : null}
       <Btn kind="primary" type="submit" busy={f.busy} block>Sign in</Btn>
-      <p class="small muted">
-        Forgot your password? Ask the site owner for a new sign-in link{support ? <>, or write to <a href={`mailto:${support}`}>{support}</a></> : null}.
-      </p>
+      {reset ? (
+        <ResetHelp reset={reset} typed={email} />
+      ) : (
+        <p class="small muted">
+          Forgot your password? Ask the site owner for a new sign-in link{support ? <>, or write to <a href={`mailto:${support}`}>{support}</a></> : null}.
+        </p>
+      )}
     </form>
   );
 }

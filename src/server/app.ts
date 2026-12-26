@@ -22,6 +22,7 @@ import type { Spot, TemplateWords } from '../engine/template-words.ts';
 import { discoverRoutes, type RouteProvider } from './modules.ts';
 import { readText, tryText } from './text.ts';
 import { markSvg } from '../admin/brand.ts';
+import { sameComputer } from '../admin/setup-link.ts';
 import type { Change, ChangeRequest, Env, NotSent, Role, SiteConfig, StateStore, Storage, User } from './types.ts';
 import { addRedirectLine, addVercelRedirect, forwardPage, updateSitemap, type SitemapOps } from './upkeep.ts';
 
@@ -44,6 +45,8 @@ export interface AppDeps {
   fetch?: typeof fetch;
   /** The editor runs on somebody's own computer, started by the plain command. Nothing here is live, and nothing may leave for the live site. */
   local?: boolean;
+  /** Only with `local`: the command that makes a link for a new password. `named` when nobody but this computer can reach the editor, so the account may be named. */
+  reset?: { command: string; named: boolean };
 }
 
 /** Access to the files a framework site is built from (everything in the repository, not only pages). */
@@ -399,6 +402,9 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
       if (!boots.take(ip(req))) throw new HttpError(429, waitMessage(1));
       const owned = await hasOwner();
       const me = await auth.verify(readCookie(req));
+      // Only for a page opened on the computer itself. Whoever opens the editor under another name gets neither the command nor the email.
+      const reset = deps.local && owned && deps.reset && sameComputer(siteOrigin(req).replace(/^https?:\/\//, '').replace(/:\d+$/, '')) ? deps.reset : undefined;
+      const people = reset?.named ? await auth.users() : [];
       return json({
         siteName: cfg.siteName,
         brand: cfg.brand,
@@ -411,6 +417,7 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
         version: deps.version,
         // On somebody's own computer every link opens the site there. The saved address is only for reading its sitemap and for addresses written into pages.
         ...(deps.local ? { local: true, liveUrl: siteOrigin(req), publicUrl: cfg.liveUrl } : { liveUrl: cfg.liveUrl }),
+        ...(reset ? { reset: { command: reset.command, email: people.length === 1 ? people[0].email : '' } } : {}),
         sitemap: cfg.sitemap,
         cleanUrls: cfg.cleanUrls,
         mediaDir: cfg.mediaDir,

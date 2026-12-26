@@ -18,6 +18,8 @@ The same release is on npm, so `npx pagemancer@latest` does the same. Every run 
 
 The link holds the code for making the first account. Don't share it.
 
+To open the editor again later, run the same command in the same folder and sign in with the account you made. If you forgot the password, leave the editor running, run `npx pagemancer reset you@example.com` in a second terminal in that folder, with the email you signed up with, and open the link it prints. When the folder has a settings file or the editor uses another port, the command also needs `--url` and the editor's address. The terminal and the sign-in screen show it in full.
+
 If the command stops, it or npm says why:
 
 | It says | What to do |

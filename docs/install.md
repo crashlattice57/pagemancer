@@ -4,7 +4,7 @@ Run the [setup wizard](setup.md) first for a guided install. It can write the Ne
 
 Pick the section that matches where the site is hosted. New installations use `/pagemancer` on the site's own domain. After deploying, [check the sign-in page](setup.md#verify-the-deployment).
 
-For a static host without functions, go straight to [the shell and hub instructions](#a-site-on-a-host-that-cannot-run-code). To try the editor first, run `pagemancer` in the project folder.
+For a static host without functions, go straight to [the shell and hub instructions](#a-site-on-a-host-that-cannot-run-code). To try the editor first, run `pagemancer` in the project folder. If you forget the password you chose there, run `npx pagemancer reset you@example.com` in the same folder while the editor is open, and open the link it prints.
 
 ## A site served from a folder on your own server
 

@@ -5,6 +5,8 @@ import http, { type Server } from 'node:http';
 import https from 'node:https';
 import { join, resolve, sep } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
+import { EMAIL, resetFor, word } from '../admin/reset-command.ts';
+import { sameComputer } from '../admin/setup-link.ts';
 import { CONFIG_FILE, startServer } from '../adapters/node.ts';
 import { BUILT_PAGES, builtPages, detect } from './detect.ts';
 import { self } from './self.ts';
@@ -14,6 +16,20 @@ import { checkOptions, listenProblem, noSiteMessage, packagesInstalled, portFrom
 const PATIENCE = 120_000;
 /** How long the site's own server gets to stop when asked, before it is ended outright. */
 const GRACE = 3000;
+
+/** Here the files in the folder are edited and the accounts are kept on this computer, also when the live site keeps both on GitHub. */
+export const ON_THIS_COMPUTER = { storage: { type: 'local' }, state: { type: 'file' } };
+
+/** Whether the editor at this address was started by the plain command on this computer. Only an address on this computer is asked. */
+export async function startedHere(admin: string): Promise<boolean> {
+  if (!URL.canParse(admin) || !sameComputer(new URL(admin).hostname)) return false;
+  try {
+    const res = await fetch(`${admin}/api/boot`, { redirect: 'error', signal: AbortSignal.timeout(3000) });
+    return (await res.json() as { local?: unknown }).local === true;
+  } catch {
+    return false;
+  }
+}
 
 /** True when something answers at this address, whatever it says. */
 export function answers(url: string, timeout = 2000): Promise<boolean> {
@@ -196,8 +212,7 @@ export async function runStart(args: string[], flags: Flags): Promise<void> {
   const saved = !!raw;
   const kind = raw ? (raw.kind === 'source' ? 'source' : 'html') : site.kind;
   if (!saved && (site.framework === 'other' || (kind === 'source' && !site.sourceDirs.length))) throw new Error(noSiteMessage(dir));
-  // Here the files in this folder are edited, also when the live site saves to GitHub.
-  const overrides: Record<string, unknown> = saved ? { storage: { type: 'local' }, state: { type: 'file' } } : settingsFor(site, 'local', '');
+  const overrides: Record<string, unknown> = saved ? { ...ON_THIS_COMPUTER } : settingsFor(site, 'local', '');
   // The live site's address and webhook in the settings are left alone while the editor runs here.
   overrides.local = true;
 
@@ -247,8 +262,13 @@ export async function runStart(args: string[], flags: Flags): Promise<void> {
     if (child && (child.exitCode !== null || child.signalCode !== null)) return await shutdown(1, '\nThe site stopped, so the editor stopped too.');
 
     let port = fixed || 4700;
+    const name = host === '127.0.0.1' || host === '0.0.0.0' ? 'localhost' : host;
     let started: Awaited<ReturnType<typeof startServer>> | undefined;
+    let reset = '';
     while (!started) {
+      // The command goes by the usual address and by the settings, so it is told when this editor has another address or its own accounts.
+      reset = `${self()} reset ${EMAIL}${saved || port !== 4700 ? ` --url http://${name}:${port}` : ''}`;
+      overrides.reset = { command: reset, named: sameComputer(host) };
       try {
         started = await startServer({ dir, port, host, serveSite: kind === 'html' && !proxy, proxy: proxy || undefined, overrides });
       } catch (e) {
@@ -258,8 +278,9 @@ export async function runStart(args: string[], flags: Flags): Promise<void> {
       }
     }
     const { loaded } = started;
-    const address = `http://${host === '127.0.0.1' || host === '0.0.0.0' ? 'localhost' : host}:${port}${loaded.config.basePath}`;
-    const first = !(await loaded.app.auth.users()).length;
+    const address = `http://${name}:${port}${loaded.config.basePath}`;
+    const people = await loaded.app.auth.users();
+    const first = !people.length;
     // What follows # stays in the browser. It is never sent over the network or written to a log.
     const who = new URLSearchParams({ name: git(dir, ['config', 'user.name']) || '', email: git(dir, ['config', 'user.email']) || '' });
     const link = first ? `${address}#/setup/${encodeURIComponent(loaded.env.setupCode)}?${who}` : address;
@@ -268,7 +289,7 @@ export async function runStart(args: string[], flags: Flags): Promise<void> {
     const open = networkWarning(listensOn(started.server));
     if (open) console.log(`${open}\n`);
     if (first) console.log(`${opened ? 'Your browser is opening. If it does not, open' : 'Open'} this link to choose your password:\n\n  ${link}\n`);
-    else console.log(`${opened ? 'Your browser is opening.' : 'Open the address above.'} Sign in with the account you made before.\n`);
+    else console.log(`${opened ? 'Your browser is opening.' : 'Open the address above.'} Sign in with the account you made before.\nForgot your password? In a second terminal, ${args[0] ? '' : 'in this folder, '}run this and open the link it prints: ${(people.length === 1 ? resetFor(reset, people[0].email) : reset) + (args[0] ? ` ${word(dir)}` : '')}\n`);
     console.log(`${git(dir, ['rev-parse', '--show-toplevel']) ? '' : 'This folder has no Git history yet, so Pagemancer starts one.\n'}Nothing on your site changes until you press Publish, and nothing leaves this computer.\nTo put the editor on your live site, run: ${self()} setup\nPress Ctrl+C to stop.`);
   } catch (e) {
     // A site that was started and then failed, or never answered, is not left running behind the error.

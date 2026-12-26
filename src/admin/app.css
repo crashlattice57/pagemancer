@@ -378,6 +378,10 @@ a.stat:hover { border-color: var(--line-2); box-shadow: var(--shadow); transform
 .auth.split .card .btn.block { min-height: 44px; font-size: 15px; }
 .setup-lead { align-items: flex-start; }
 .setup-lead p { min-width: 0; overflow-wrap: anywhere; }
+.reset-help { display: flex; flex-direction: column; gap: 8px; }
+.reset-help .cmd { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 8px 8px 12px; border: 1px solid var(--line-2); border-radius: 8px; }
+.reset-help code { min-width: 0; font: 12.5px/1.5 var(--mono); color: var(--ink); overflow-wrap: anywhere; user-select: all; }
+.reset-help .btn { flex: none; }
 .auth.split .pane > footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12.5px; color: var(--ink-3); }
 .auth.split .pane > footer .madewith { color: var(--ink-3); }
 .auth-show { display: none; }

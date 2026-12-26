@@ -46,6 +46,8 @@ The [install guide](install.md) has the steps for each host.
 
 You also need Git and Node.js 20 or newer.
 
+The account you make stays on your computer. If you forget its password, run `npx pagemancer reset you@example.com` in the site's folder while the editor is open, and open the link it prints. The sign-in screen shows the full command.
+
 ## Known limits
 
 - Sentences the code puts together from several values can't be changed by clicking. Neither can content that comes from a database or another service. The editor says so when you click one and offers **Ask for a change**.

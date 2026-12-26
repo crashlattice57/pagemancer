@@ -1,5 +1,5 @@
 /** Host-independent Fetch entry. Storage, account data and framework support are per site. */
-import { createSiteAdmin, type SiteAdmin } from './server/app.ts';
+import { createSiteAdmin, type AppDeps, type SiteAdmin } from './server/app.ts';
 import { ASSETS, VERSION } from './server/assets.gen.ts';
 import { normalizeConfig } from './server/config.ts';
 import type { SiteModules, Stores } from './server/modules.ts';
@@ -42,6 +42,7 @@ export function createAdmin(
     components: modules.components,
     // Set by the start command only. The settings file is not allowed to say it.
     local: settings.local === true,
+    reset: settings.local === true ? settings.reset as AppDeps['reset'] : undefined,
     allowedOrigins: Array.isArray(settings.allowedOrigins) ? settings.allowedOrigins as string[] : [],
   });
 }

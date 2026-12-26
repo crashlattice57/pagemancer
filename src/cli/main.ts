@@ -12,7 +12,7 @@ import { SourceDoc, ID_ATTR, isTextBlock } from '../engine/source.ts';
 import { ASSETS, VERSION } from '../server/assets.gen.ts';
 import { detect } from './detect.ts';
 import { DEFAULT_ADMIN_PATH, settingsFor } from './setup.ts';
-import { answers, listensOn, networkWarning, runStart } from './start.ts';
+import { ON_THIS_COMPUTER, answers, listensOn, networkWarning, runStart, startedHere } from './start.ts';
 import { newerRelease } from './newer.ts';
 import { runWizard } from './wizard.ts';
 import { verifyDeployment } from './verify.ts';
@@ -328,7 +328,11 @@ async function main(): Promise<void> {
 
   if (cmd === 'reset') {
     const email = emailFrom(args[0], 'Give the email address of the person who needs a new password.').toLowerCase();
-    const loaded = loadFolder(args[1]);
+    // An editor started here with the plain command has accounts of its own when the settings keep them somewhere else.
+    const dir = siteFolder(args[1], { needSite: true });
+    const { basePath } = normalizeConfig({ ...readSettings(dir), ...defaults(dir) });
+    const here = typeof flags.url === 'string' && (await startedHere(flags.url.replace(/\/+$/, '') + basePath));
+    const loaded = here ? loadSite(dir, { ...defaults(dir), ...ON_THIS_COMPUTER }) : loadFolder(args[1]);
     const user = (await loaded.app.auth.users()).find((u) => u.email.toLowerCase() === email);
     if (!user) throw new Error(`Nobody with the address ${email} has access to this site.`);
     const token = await loaded.app.auth.newLink(user.id);
