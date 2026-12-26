@@ -1,5 +1,11 @@
 # Changes
 
+## 0.8.14
+
+- After you publish on your computer, the editor now says to run `npx pagemancer setup` to put it on the live site. Before, it gave a web address that npm 12 refuses.
+- The commands in the terminal also use `npx pagemancer`, whichever way you started it. `pagemancer version` names `npx pagemancer@latest` or `npm install pagemancer@latest` when a newer release is out.
+- `npx https://pagemancer.com/get` works as before.
+
 ## 0.8.13
 
 - The first time you start the editor on your computer, it asks only for a password when Git has your name and email. It says who you will publish as, and **Change** lets you use another name and email. Before, you had to look through three fields.

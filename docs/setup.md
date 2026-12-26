@@ -40,7 +40,7 @@ For a failure the command has no sentence for, it prints "That did not work:" an
 ## Put the editor on your live site
 
 ```sh
-npx https://pagemancer.com/get setup
+npx pagemancer setup
 ```
 
 To keep Pagemancer as a dependency, install it once and use the short command from then on.

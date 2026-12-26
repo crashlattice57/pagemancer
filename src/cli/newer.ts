@@ -1,6 +1,5 @@
 /** Says when a newer release is out. Only `pagemancer version` asks, and only in a terminal. */
 import { sep } from 'node:path';
-import { DOWNLOAD } from './self.ts';
 
 const RELEASES = 'https://github.com/crashlattice57/pagemancer/releases';
 
@@ -18,7 +17,8 @@ export async function newerRelease(version: string, file = process.argv[1] || ''
     const res = await ask(RELEASES + '/latest', { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(2000) });
     const latest = /\/tag\/v(\d+\.\d+\.\d+)$/.exec(res.headers.get('location') || '')?.[1];
     if (!latest || !isNewer(latest, version)) return '';
-    const get = file.includes(sep + '_npx' + sep) ? 'npx ' + DOWNLOAD : `npm install ${RELEASES}/download/v${latest}/pagemancer-${latest}.tgz`;
+    // Every release goes to npm as well (scripts/publish-npm.mjs). npm 12 refuses to install from a web address.
+    const get = file.includes(sep + '_npx' + sep) ? 'npx pagemancer@latest' : 'npm install pagemancer@latest';
     return `Version ${latest} is out. Get it with: ${get}`;
   } catch {
     return '';

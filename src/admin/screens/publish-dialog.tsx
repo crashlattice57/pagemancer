@@ -292,7 +292,7 @@ export function PublishDialog({ onClose }: { onClose: () => void }) {
         {done.live === 'local' ? (
           <div>
             <b>Saved as a Git commit in this folder. Push or deploy it the way you usually do to put it on your live site.</b>
-            <div class="muted small">To let people edit the live site themselves, run <code>npx https://pagemancer.com/get setup</code></div>
+            <div class="muted small">To let people edit the live site themselves, run <code>npx pagemancer setup</code></div>
           </div>
         ) : done.live === 'waiting' ? (
           <div class="row">

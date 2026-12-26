@@ -1,6 +1,6 @@
 {
   "name": "pagemancer",
-  "version": "0.8.13",
+  "version": "0.8.14",
   "description": "Click-to-edit CMS for websites built with code. Change words and pictures on the real page of an Astro, Next.js, Vite or HTML site, and publish to Git.",
   "license": "MIT",
   "author": "Moore IQ (https://mooreiq.ai)",
@@ -94,6 +94,8 @@
     "prepack": "npm run build",
     "test:package": "node scripts/check-package.mjs",
     "pack:release": "node scripts/pack-release.mjs",
+    "npm:publish": "node scripts/publish-npm.mjs",
+    "npm:check": "node scripts/publish-npm.mjs --check",
     "release:check": "npm run check && npm run test:package"
   },
   "engines": {

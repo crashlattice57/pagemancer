@@ -78,18 +78,17 @@ test('version names a newer release and the command that gets it', async () => {
   const github = (tag: string) => (async () => new Response(null, { status: 302, headers: { location: 'https://github.com/crashlattice57/pagemancer/releases/tag/v' + tag } })) as typeof fetch;
   const npx = ['', 'home', '.npm', '_npx', '1a', 'node_modules', '.bin', 'pagemancer-0-8-5'].join(sep);
   const site = ['', 'site', 'node_modules', '.bin', 'pagemancer'].join(sep);
-  assert.equal(await newerRelease('0.8.5', npx, github('0.8.10')), 'Version 0.8.10 is out. Get it with: npx https://pagemancer.com/get');
-  assert.equal(await newerRelease('0.8.5', site, github('0.9.0')),
-    'Version 0.9.0 is out. Get it with: npm install https://github.com/crashlattice57/pagemancer/releases/download/v0.9.0/pagemancer-0.9.0.tgz');
+  assert.equal(await newerRelease('0.8.5', npx, github('0.8.10')), 'Version 0.8.10 is out. Get it with: npx pagemancer@latest');
+  assert.equal(await newerRelease('0.8.5', site, github('0.9.0')), 'Version 0.9.0 is out. Get it with: npm install pagemancer@latest');
   assert.equal(await newerRelease('0.8.5', site, github('0.8.5')), '');
   assert.equal(await newerRelease('0.10.0', site, github('0.9.9')), '');
   assert.equal(await newerRelease('0.8.5', site, async () => { throw new Error('offline'); }), '');
 });
 
-test('the next command to run matches how this one was started', () => {
+test('the next command to run is one npm 12 accepts', () => {
   const run = (...path: string[]) => self(['', ...path].join(sep));
   assert.equal(run('home', '.npm', '_npx', '1a', 'node_modules', '.bin', 'pagemancer'), 'npx pagemancer');
-  assert.equal(run('home', '.npm', '_npx', '1a', 'node_modules', '.bin', 'pagemancer-0-8-9'), 'npx https://pagemancer.com/get');
+  assert.equal(run('home', '.npm', '_npx', '1a', 'node_modules', '.bin', 'pagemancer-0-8-9'), 'npx pagemancer');
   assert.equal(run('site', 'node_modules', '.bin', 'pagemancer'), 'npx pagemancer');
   assert.equal(run('usr', 'local', 'bin', 'pagemancer'), 'pagemancer');
 });

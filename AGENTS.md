@@ -22,4 +22,6 @@ Use semantic versioning, and don't use the leading 0 as an excuse. A change that
 
 A security fix that has to break something is still a major version with that note.
 
+A release is on GitHub and on npm, always the same version. `npm run npm:publish` is the last step and `npm run npm:check` proves it, see [CONTRIBUTING.md](CONTRIBUTING.md#preparing-a-release). A release that did not reach npm is not finished, and the report says so.
+
 Before a release, compare against the last one: run `npm run release:check`, then read `git diff v<last release> -- src/cli src/server/storage docs/settings.md package.json` for anything on the list. If a test that covers one of these has to change to pass, that is a breaking change.
