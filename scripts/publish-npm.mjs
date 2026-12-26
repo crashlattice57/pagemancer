@@ -7,7 +7,7 @@
 // npm gets the very file GitHub serves, so nothing is built here.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { setDefaultResultOrder } from 'node:dns';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -38,10 +38,22 @@ async function onNpm() {
   return { latest: pkg['dist-tags'].latest, integrity: version => pkg.versions[version]?.dist.integrity };
 }
 
-async function newestRelease() {
+async function newestVersion() {
   const res = await get(RELEASES + '/latest', { method: 'HEAD', redirect: 'manual' });
   const version = /\/tag\/v(\d+\.\d+\.\d+)$/.exec(res.headers.get('location') || '')?.[1];
   if (!version) throw new Error('GitHub did not name its newest release');
+  return version;
+}
+
+async function newestRelease() {
+  // For a moment after a release GitHub still names the one before it. This folder knows which one it should be.
+  const here = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+  let version = await newestVersion();
+  for (let i = 0; i < 12 && isNewer(here, version); i++) {
+    await wait(10_000);
+    version = await newestVersion();
+  }
+  if (isNewer(here, version)) throw new Error(`this folder is on ${here}, but the newest release on GitHub is ${version}. Make the GitHub release first`);
   const file = Buffer.from(await (await get(`${RELEASES}/download/v${version}/pagemancer-${version}.tgz`)).arrayBuffer());
   return { version, file, integrity: 'sha512-' + createHash('sha512').update(file).digest('base64') };
 }
