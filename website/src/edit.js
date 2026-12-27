@@ -13,6 +13,22 @@ $('#play').onclick = e => {
   try { window.umami?.track('video-play', { from: '/#how' }); } catch {}
 };
 
+/* Copy the install command. If the browser won't copy it, the command is left selected so it can be copied by hand. */
+$$('[data-copy]').forEach(b => {
+  const box = b.parentElement, cmd = $('[data-command]', box), label = $('span', b), told = $('[role=status]', box);
+  let timer;
+  b.onclick = async () => {
+    let ok = true;
+    try { await navigator.clipboard.writeText(cmd.textContent.trim()); } catch {
+      const r = document.createRange(); r.selectNodeContents(cmd); const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+      ok = document.execCommand('copy');
+    }
+    label.textContent = ok ? 'Copied' : 'Selected'; told.textContent = ok ? 'Copied' : 'The command is selected. Copy it from here.';
+    clearTimeout(timer); timer = setTimeout(() => { label.textContent = 'Copy'; told.textContent = ''; }, 2000);
+    if (ok) count('install-copy', b);
+  };
+});
+
 /* Edit this page. The changes live in this tab. Umami counts the first edit and each publish, never the words. */
 const bar = $('#bar'), dlg = $('#review'), pics = $('#pictures'), rows = $('#rows'), say = $('#say');
 const els = $$('[data-e],[data-pic]');
