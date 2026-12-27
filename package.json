@@ -94,6 +94,7 @@
     "prepack": "npm run build",
     "test:package": "node scripts/check-package.mjs",
     "pack:release": "node scripts/pack-release.mjs",
+    "systems:check": "node scripts/check-systems.mjs",
     "npm:publish": "node scripts/publish-npm.mjs",
     "npm:check": "node scripts/publish-npm.mjs --check",
     "release:check": "npm run check && npm run test:package"

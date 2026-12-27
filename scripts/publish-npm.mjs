@@ -4,6 +4,7 @@
 //   npm run npm:check     only compares. Needs nothing.
 //
 // Both exit with 1 and say what is wrong when npm is not on the same version with the same file.
+// Both also stop when macOS has not passed the full check for that release, see check-systems.mjs.
 // npm gets the very file GitHub serves, so nothing is built here.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -12,6 +13,7 @@ import { setDefaultResultOrder } from 'node:dns';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
+import { checkSystems } from './check-systems.mjs';
 
 const TOKEN = 'PAGEMANCER_NPM_TOKEN';
 const RELEASES = 'https://github.com/crashlattice57/pagemancer/releases';
@@ -79,8 +81,7 @@ function upload({ version, file }) {
   }
 }
 
-async function run(checkOnly) {
-  const release = await newestRelease();
+async function run(checkOnly, release) {
   let npm = await onNpm();
   if (!npm.integrity(release.version) && !checkOnly) {
     if (!process.env[TOKEN]) throw new Error(`${TOKEN} is not set`);
@@ -98,9 +99,14 @@ async function run(checkOnly) {
   console.log(`npm and GitHub both have ${release.version}, the same file.`);
 }
 
+let problem = 'NPM IS NOT IN STEP';
 try {
-  await run(process.argv.includes('--check'));
+  const release = await newestRelease();
+  problem = 'MACOS IS NOT CHECKED';
+  await checkSystems(release.version, `v${release.version}`);
+  problem = 'NPM IS NOT IN STEP';
+  await run(process.argv.includes('--check'), release);
 } catch (error) {
-  console.error(`NPM IS NOT IN STEP: ${error.message}.`);
+  console.error(`${problem}: ${error.message}.`);
   process.exit(1);
 }
