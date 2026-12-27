@@ -5,10 +5,10 @@ You need Git and Node.js 20 or newer. On an older Node.js every command stops wi
 ## Open the editor on your computer
 
 ```sh
-npx https://pagemancer.com/get
+npx pagemancer
 ```
 
-The same release is on npm, so `npx pagemancer@latest` does the same. Every run uses the newest release on GitHub, also when you have run an older one before. npm may ask to download it first. The command finds out what the site is built with, starts its dev server if it isn't running, and opens the editor. The setup code and the name and email from your Git settings are already filled in, so you only choose a password. If Git has no name or email yet, the editor asks for them too. Each publish becomes a Git commit in this folder. Press Ctrl+C to stop the editor and the site together, also while the site is still starting. A dev server that does not stop when asked is ended after three seconds.
+npm may ask to download it first. The command finds out what the site is built with, starts its dev server if it isn't running, and opens the editor. The setup code and the name and email from your Git settings are already filled in, so you only choose a password. If Git has no name or email yet, the editor asks for them too. Each publish becomes a Git commit in this folder. Press Ctrl+C to stop the editor and the site together, also while the site is still starting. A dev server that does not stop when asked is ended after three seconds.
 
 - Add a folder to open another site, such as `../shop`.
 - `--proxy http://localhost:3000` uses a site that is already running at that address.
@@ -17,6 +17,8 @@ The same release is on npm, so `npx pagemancer@latest` does the same. Every run 
 - `pagemancer help` lists every command. `pagemancer help serve` or `pagemancer serve --help` shows the options of one. `pagemancer version` prints the release and the build, such as `0.8.1 (2b802a48bf)`. In a terminal it also asks GitHub if a newer release is out, and prints the command that gets it.
 
 The link holds the code for making the first account. Don't share it.
+
+npx can go on using a copy it already has. `npx pagemancer@latest` gets the newest release. If npm can't be reached, `npx https://pagemancer.com/get` downloads the same release from GitHub. With npm 12 that needs one more option: `npx --allow-remote=all https://pagemancer.com/get`.
 
 To open the editor again later, run the same command in the same folder and sign in with the account you made. If you forgot the password, leave the editor running, run `npx pagemancer reset you@example.com` in a second terminal in that folder, with the email you signed up with, and open the link it prints. When the folder has a settings file or the editor uses another port, the command also needs `--url` and the editor's address. The terminal and the sign-in screen show it in full.
 

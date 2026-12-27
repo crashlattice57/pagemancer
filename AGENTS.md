@@ -6,7 +6,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) for the build, the tests and the release
 
 People have automations and live sites built on these. They are a public interface, starting with version 0.8.8:
 
-- **The install command.** `npx https://pagemancer.com/get`, `setup` after it, and the package name `pagemancer` with its commands `pagemancer` and `site-admin`.
+- **The install command.** `npx pagemancer`, the older `npx https://pagemancer.com/get`, `setup` after either one, and the package name `pagemancer` with its commands `pagemancer` and `site-admin`.
 - **The settings file.** The name `site-admin.config.json`, every setting in [docs/settings.md](docs/settings.md), what each one does when left out, and the environment variables.
 - **The command line.** Every command and option, the exit statuses 0, 1 and 2, and the field names in `--json` output.
 - **The commits a publish makes.** One commit per publish, by the person who published, a blank line and a last line `Site-Admin: <email>`. An undo starts with `Undo: `. History reads these lines, so old commits have to stay readable too.

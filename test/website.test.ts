@@ -159,7 +159,8 @@ test('website: llms.txt lists every docs page and post, and the search key file 
   post('nearby', second);
   build();
   const text = read('llms.txt'), sitemap = read('sitemap.xml');
-  assert.match(text, /^# Pagemancer\n\n> [^\n]+npx https:\/\/pagemancer\.com\/get[^\n]+\n\n/);
+  assert.match(text, /^# Pagemancer\n\n> [^\n]+`npx pagemancer`[^\n]+\n\n/);
+  assert.deepEqual([...read('index.html').matchAll(/data-command>([^<]+)</g)].map(m => m[1]), ['npx pagemancer', 'npx pagemancer']);
   assert.doesNotMatch(text, /\{\{|undefined/);
   assert.ok(text.includes(`The current version is ${JSON.parse(readFileSync('package.json', 'utf8')).version}.`));
   const listed = [...text.matchAll(/^- \[[^\]]+\]\((https:\/\/pagemancer\.com[^)]+)\): \S/gm)].map(m => m[1]);
