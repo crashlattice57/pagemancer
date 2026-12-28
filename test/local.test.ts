@@ -4,6 +4,7 @@ import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { patient } from '../src/server/patient.ts';
 import { createLocalStorage } from '../src/server/storage/local.ts';
 
 const author = { name: 'Site Owner', email: 'owner@example.com' };
@@ -14,6 +15,9 @@ test('local: a published file and an undone one keep the permissions the site fi
     const page = join(dir, 'index.html');
     await fs.writeFile(page, '<h1>Hello</h1>\n');
     await fs.chmod(page, 0o640);
+    // Windows knows only whether a file may be written to.
+    const mode = (await fs.stat(page)).mode & 0o777;
+    if (process.platform !== 'win32') assert.equal(mode, 0o640);
     const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Setup', '-c', 'user.email=setup@example.com', ...args], { cwd: dir });
     git('init', '-q', '-b', 'main');
     git('add', '-A');
@@ -24,7 +28,7 @@ test('local: a published file and an undone one keep the permissions the site fi
     const done = await site.commit({ message: 'Edit the home page', author, changes: [{ path: 'index.html', content: '<h1>Hello there</h1>\n', baseSha: file!.sha }] });
     assert.ok(done.commit);
     assert.equal(await fs.readFile(page, 'utf8'), '<h1>Hello there</h1>\n');
-    assert.equal((await fs.stat(page)).mode & 0o777, 0o640);
+    assert.equal((await fs.stat(page)).mode & 0o777, mode);
 
     await site.commit({ message: 'Add a page', author, changes: [{ path: 'about.html', content: '<h1>About</h1>\n' }] });
     assert.equal((await fs.stat(join(dir, 'about.html'))).uid, (await fs.stat(dir)).uid);
@@ -32,7 +36,7 @@ test('local: a published file and an undone one keep the permissions the site fi
     const undo = await site.revert(done.commit!, author);
     assert.ok(undo.commit);
     assert.equal(await fs.readFile(page, 'utf8'), '<h1>Hello</h1>\n');
-    assert.equal((await fs.stat(page)).mode & 0o777, 0o640);
+    assert.equal((await fs.stat(page)).mode & 0o777, mode);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
@@ -62,4 +66,50 @@ test('undoing the first edit of a code file Git did not know about brings the fi
   const r = await s.commit({ message: 'Edit', author, changes: [{ path: 'src/Home.tsx', content: '<h1>After</h1>\n', baseSha: base!.sha }] });
   await s.revert(r.commit!, author);
   assert.equal(await fs.readFile(join(dir, 'src/Home.tsx'), 'utf8'), '<h1>Before</h1>\n');
+});
+
+// Git for Windows is installed with this setting. It writes every file it puts back with Windows line endings.
+for (const [ends, eol] of [['Unix', '\n'], ['Windows', '\r\n']]) {
+  test(`with core.autocrlf on, a page with ${ends} line endings keeps them through a publish and an undo`, async (t) => {
+    const dir = await fs.mkdtemp(join(tmpdir(), 'pm-endings-'));
+    t.after(() => fs.rm(dir, { recursive: true, force: true }));
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+    const page = join(dir, 'index.html');
+    const before = ['<h1>Three Parks</h1>', '<p>Carry water.</p>', '<p>Check the road.</p>', ''].join(eol);
+    await fs.writeFile(page, before);
+    git('init', '-q', '-b', 'main');
+    git('config', 'core.autocrlf', 'true');
+    git('add', '-A');
+    git('-c', 'user.name=Setup', '-c', 'user.email=setup@example.com', 'commit', '-q', '-m', 'The site as it is today');
+
+    const site = createLocalStorage({ dir });
+    const file = await site.read('index.html');
+    const after = before.replace('Three', 'Four');
+    const done = await site.commit({ message: 'Edit', author, changes: [{ path: 'index.html', content: after, baseSha: file!.sha }] });
+    assert.equal(await fs.readFile(page, 'utf8'), after);
+    assert.equal(git('show', '--numstat', '--format=', 'HEAD'), '1\t1\tindex.html');
+    await site.revert(done.commit!, author);
+    assert.equal(await fs.readFile(page, 'utf8'), before);
+    assert.equal(git('show', '--numstat', '--format=', 'HEAD'), '1\t1\tindex.html');
+    assert.equal(git('status', '--porcelain'), '', 'nothing looks changed to Git');
+
+    // The next edit starts from the very same bytes.
+    assert.equal((await site.read('index.html'))!.sha, file!.sha);
+  });
+}
+
+test('a file another program holds for a moment is tried again on Windows, and nowhere else', async () => {
+  const held = (times: number, code: string) => {
+    let n = 0;
+    return { job: async () => { if (n++ < times) throw Object.assign(new Error(code), { code }); return n; }, tries: () => n };
+  };
+  const brief = held(3, 'EPERM');
+  assert.equal(await patient(brief.job, true), 4);
+  const forever = held(1000, 'EBUSY');
+  await assert.rejects(patient(forever.job, true), /EBUSY/);
+  assert.ok(forever.tries() > 5);
+  for (const [job, windows] of [[held(9, 'EPERM'), false], [held(9, 'ENOSPC'), true]] as const) {
+    await assert.rejects(patient(job.job, windows));
+    assert.equal(job.tries(), 1);
+  }
 });

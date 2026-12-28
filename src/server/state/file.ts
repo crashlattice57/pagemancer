@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { patient } from '../patient.ts';
 import type { StateStore } from '../types.ts';
 import { checkState, StateBackupError, StateError } from './errors.ts';
 
@@ -57,7 +58,7 @@ export function createFileState(dirPath: string): StateStore {
             } finally {
               await copy.close();
             }
-            await fs.rename(part, bak);
+            await patient(() => fs.rename(part, bak));
           } catch (e) {
             await fs.rm(part, { force: true }).catch(() => undefined);
             throw new StateBackupError(key, (e as Error).message);
@@ -72,7 +73,7 @@ export function createFileState(dirPath: string): StateStore {
         } finally {
           await out.close();
         }
-        await fs.rename(tmp, p);
+        await patient(() => fs.rename(tmp, p));
         return next;
       });
       queues.set(

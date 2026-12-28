@@ -9,6 +9,7 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { isValidElement, toChildArray } from 'preact';
 import { resetFor, word } from '../src/admin/reset-command.ts';
+import { folderWord } from '../src/cli/start.ts';
 
 Object.assign(globalThis, { window: globalThis, location: { href: 'http://localhost:4700/pagemancer', origin: 'http://localhost:4700', hash: '' } });
 const { ResetHelpView } = await import('../src/admin/screens/reset-help.tsx');
@@ -57,6 +58,9 @@ test('with several accounts the email that was typed goes into the command, once
 test('nothing in an email or a folder name is read by the terminal as something else', () => {
   assert.equal(word('/home/jane/my-site'), '/home/jane/my-site');
   assert.equal(word('/home/jane/my site'), "'/home/jane/my site'");
+  assert.equal(folderWord('/home/jane/my site', false), "'/home/jane/my site'");
+  assert.equal(folderWord('C:\\Users\\jane\\my-site', true), 'C:\\Users\\jane\\my-site');
+  assert.equal(folderWord('C:\\Users\\Jane Doe\\my site', true), '"C:\\Users\\Jane Doe\\my site"');
   assert.equal(resetFor('reset <email>', '$(id)@example.com'), "reset '$(id)@example.com'");
   assert.equal(resetFor('reset <email>', "o'neil$&@example.com"), "reset 'o'\\''neil$&@example.com'");
 });
@@ -169,7 +173,7 @@ test('with several accounts, and when other computers can reach the editor, no e
   const two = await open(t, at, port, [at.dir]);
   assert.equal((await boot(two)).reset.email, '');
   // Started with a folder, the command names it, so it works from anywhere.
-  assert.ok(two.out().includes(`Forgot your password? In a second terminal, run this and open the link it prints: ${(await boot(two)).reset.command} ${word(at.dir)}\n`), two.out());
+  assert.ok(two.out().includes(`Forgot your password? In a second terminal, run this and open the link it prints: ${(await boot(two)).reset.command} ${folderWord(at.dir)}\n`), two.out());
   await two.stop();
 });
 

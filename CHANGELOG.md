@@ -1,7 +1,11 @@
 # Changes
 
-## Next release
+## 0.8.16
 
+- `npx pagemancer` works on Windows, with Git for Windows. Before, the guides said to use WSL.
+- **Undo** keeps the line endings a file had. Git for Windows writes the files it puts back with Windows line endings, so an undo changed the end of every line on your disk.
+- On Windows, a publish waits up to two seconds for a file that a virus scanner or another program still holds.
+- On Windows, the command for a forgotten password puts the folder in double quotes, which Command Prompt can read. A missing package manager is named, as on Linux and macOS.
 - Started with `npx pagemancer`, the help text, the error messages and the next steps after `init` name every command as `npx pagemancer ...`. Before, they said `pagemancer help`, which a terminal can't find after npx.
 - The guides do the same.
 

@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, promises as fs } from 'node:fs';
-import { devNull, tmpdir } from 'node:os';
+import { existsSync, mkdtempSync, promises as fs, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import test from 'node:test';
 import { createAdmin } from '../src/core.ts';
@@ -11,7 +11,11 @@ import { createFileState } from '../src/server/state/file.ts';
 import { createLocalStorage } from '../src/server/storage/local.ts';
 
 // A server with no Git name or email set up anywhere, and one that will not make them up.
-process.env.GIT_CONFIG_GLOBAL = devNull;
+// The settings file is an empty one, because Git for Windows cannot open the null device under the name Node gives it.
+const NO_SETTINGS = mkdtempSync(join(tmpdir(), 'pm-no-settings-'));
+writeFileSync(join(NO_SETTINGS, 'gitconfig'), '');
+test.after(() => rmSync(NO_SETTINGS, { recursive: true, force: true }));
+process.env.GIT_CONFIG_GLOBAL = join(NO_SETTINGS, 'gitconfig');
 process.env.GIT_CONFIG_NOSYSTEM = '1';
 process.env.GIT_CONFIG_COUNT = '1';
 process.env.GIT_CONFIG_KEY_0 = 'user.useConfigOnly';
@@ -675,8 +679,13 @@ test('a publish that fails part way puts back only the files it replaced, and ne
   const was = await fs.stat(about);
   const home = await fs.stat(join(dir, 'index.html'));
   // No new file can be made beside the second page, as on a full disk.
-  await fs.chmod(join(dir, 'locked'), 0o555);
-  t.after(() => fs.chmod(join(dir, 'locked'), 0o755).catch(() => undefined));
+  const lock = async (on: boolean) => {
+    // Windows keeps such a rule beside the folder's permissions. S-1-1-0 is everyone, in any language.
+    if (process.platform === 'win32') execFileSync('icacls', [join(dir, 'locked'), ...(on ? ['/deny', '*S-1-1-0:(WD)'] : ['/remove:d', '*S-1-1-0'])], { stdio: 'pipe' });
+    else await fs.chmod(join(dir, 'locked'), on ? 0o555 : 0o755);
+  };
+  await lock(true);
+  t.after(() => lock(false).catch(() => undefined));
   await assert.rejects(storage.commit({ message: 'Change two pages', author, changes: [
     { path: 'index.html', content: HOME.replace('Find us in town', 'Find us by the river') },
     { path: 'locked/about.html', content: 'About the shop\n' },
@@ -687,7 +696,7 @@ test('a publish that fails part way puts back only the files it replaced, and ne
   const now = await fs.stat(about);
   assert.equal(now.ino, was.ino, 'the second page is the same file');
   assert.equal(now.mtimeMs, was.mtimeMs, 'the second page was never written to');
-  await fs.chmod(join(dir, 'locked'), 0o755);
+  await lock(false);
   assert.equal(dev(dir, 'status', '--porcelain'), '', 'nothing from the attempt is staged or left over');
   assert.deepEqual((await fs.readdir(dir)).sort(), ['.git', 'index.html', 'locked']);
   assert.deepEqual(await fs.readdir(join(dir, 'locked')), ['about.html']);
@@ -848,6 +857,29 @@ test('unsaved work outside the site folder that clashes when Git puts it back st
 
 // ---------------------------------------------------------------- third inspection
 
+/** Put a shell script in a folder under Git's name. Windows starts only programs, so there a small one hands everything to the script. */
+async function asGit(bin: string, script: string): Promise<void> {
+  await fs.writeFile(join(bin, 'git'), script, { mode: 0o755 });
+  if (process.platform !== 'win32') return;
+  const made = join(NO_SETTINGS, 'git.exe');
+  if (!existsSync(made)) {
+    const sh = execFileSync('where', ['sh'], { encoding: 'utf8' }).split(/\r?\n/)[0];
+    writeFileSync(join(NO_SETTINGS, 'git.cs'), `using System; using System.Diagnostics; using System.IO;
+class P { static int Main() {
+  string line = Environment.CommandLine;
+  int at = line[0] == '"' ? line.IndexOf('"', 1) + 1 : line.IndexOf(' ') < 0 ? line.Length : line.IndexOf(' ');
+  string script = Path.Combine(Path.GetDirectoryName(Process.GetCurrentProcess().MainModule.FileName), "git").Replace('\\\\', '/');
+  ProcessStartInfo s = new ProcessStartInfo(@"${sh}", "\\"" + script + "\\" " + line.Substring(at));
+  s.UseShellExecute = false;
+  s.EnvironmentVariables["MSYS"] = "noglob";
+  s.EnvironmentVariables["MSYS_NO_PATHCONV"] = "1";
+  Process p = Process.Start(s); p.WaitForExit(); return p.ExitCode;
+} }`);
+    execFileSync(join(process.env.SystemRoot!, 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'), ['/nologo', `/out:${made}`, join(NO_SETTINGS, 'git.cs')], { encoding: 'utf8' });
+  }
+  await fs.copyFile(made, join(bin, 'git.exe'));
+}
+
 /**
  * A stand-in for Git, first on the path, that does something of its own the next time the admin runs one command.
  * `when` names the command, or several with | between them. `before` runs just ahead of the real command, as a developer typing in the same folder at that moment would.
@@ -868,7 +900,7 @@ async function meddle(t: any, when: string, how: { before?: string; failAfter?: 
     'esac; done; fi',
     'exec "$GIT" "$@"',
   ];
-  await fs.writeFile(join(bin, 'git'), lines.join('\n') + '\n', { mode: 0o755 });
+  await asGit(bin, lines.join('\n') + '\n');
   const path = process.env.PATH;
   process.env.PATH = bin + delimiter + path;
   t.after(async () => {
@@ -1485,7 +1517,7 @@ test('a rebase a developer starts while the admin is waiting for a remote that n
   const line = join(w.root, 'line.sh');
   const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
   await fs.writeFile(line, `#!/bin/sh\ncase "$*" in *upload-pack*) cd '${w.site}'; unset GIT_REFLOG_ACTION GIT_DIR GIT_WORK_TREE; '${real}' -c user.name=Dev -c user.email=dev@example.invalid ${REBASE(snap)};; esac\nexit 1\n`, { mode: 0o755 });
-  process.env.GIT_SSH_COMMAND = line;
+  process.env.GIT_SSH_COMMAND = line.replaceAll('\\', '/');
   t.after(() => {
     delete process.env.GIT_SSH_COMMAND;
   });

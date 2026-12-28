@@ -1,4 +1,5 @@
 // Prove that macOS passed the full check for a release, and that docs/status.md names that version.
+// The same goes for Windows for as long as docs/status.md calls it supported.
 //
 //   npm run systems:check   checks the commit this folder is on. Needs nothing, but the commit has to be on GitHub.
 //
@@ -27,19 +28,31 @@ async function covers(commit, ref) {
   return status === 'identical' || (status === 'ahead' && files.every(f => WORDS_ONLY.test(f.filename)));
 }
 
-/** Throws with the reason and the next step when macOS has not passed for this version at this commit or tag. */
+/** What docs/status.md says about a system: the version named there, '' when it names none, undefined when the system is not called supported. */
+export function claimed(system, status) {
+  const line = status.split(/\r?\n/).find(l => l.startsWith(`- ${system}: supported.`));
+  return line && (/^[^:]+: supported\. The full check passed there for (\d+\.\d+\.\d+)\./.exec(line)?.[1] || '');
+}
+
+/** Throws with the reason and the next step when a system has not passed for this version at this commit or tag. */
 export async function checkSystems(version, ref, status = read('docs/status.md')) {
   const { workflow_runs: runs } = await github('actions/workflows/compatibility.yml/runs?event=workflow_dispatch&per_page=10');
   let run;
   for (const candidate of runs) if (await covers(candidate.head_sha, ref)) { run = candidate; break; }
   if (!run) throw new Error(`the Compatibility workflow was not started by hand for ${version}. ${HOW}`);
   const { jobs } = await github(`actions/runs/${run.id}/jobs`);
-  const mac = jobs.find(job => job.name.includes('macos'));
-  if (!mac?.conclusion) throw new Error(`the macOS check for ${version} is still running: ${run.html_url}`);
-  if (mac.conclusion !== 'success') throw new Error(`the macOS check for ${version} ended with ${mac.conclusion}: ${run.html_url}`);
-  const named = /^- macOS: supported\. The full check passed there for (\d+\.\d+\.\d+)\./m.exec(status)?.[1];
-  if (named !== version) throw new Error(`macOS passed for ${version}, but docs/status.md names ${named || 'no version'}. Put ${version} in its macOS line`);
-  console.log(`macOS passed the full check for ${version}, and docs/status.md says so. ${run.html_url}`);
+  for (const [system, machine] of [['macOS', 'macos-latest'], ['Windows', 'windows-latest']]) {
+    const named = claimed(system, status);
+    // macOS always has to pass. Windows does while people are told it works.
+    if (system === 'Windows' && named === undefined) continue;
+    for (const name of [`systems (${machine})`, `local try (${machine})`]) {
+      const job = jobs.find(j => j.name === name);
+      if (!job?.conclusion) throw new Error(`"${name}" for ${version} is still running: ${run.html_url}`);
+      if (job.conclusion !== 'success') throw new Error(`"${name}" for ${version} ended with ${job.conclusion}: ${run.html_url}`);
+    }
+    if (named !== version) throw new Error(`${system} passed for ${version}, but docs/status.md names ${named || 'no version'}. Put ${version} in its ${system} line`);
+    console.log(`${system} passed the full check for ${version}, and docs/status.md says so. ${run.html_url}`);
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

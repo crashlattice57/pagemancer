@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { createServer as createHttpServer, type IncomingMessage } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { asks, setupLink } from '../src/admin/setup-link.ts';
 import { addressIn, devCommand, networkWarning } from '../src/cli/start.ts';
 
@@ -247,12 +247,13 @@ test('--port is checked before the site is started', async t => {
   assert.equal(existsSync(join(dir, 'started')), false, 'the site was started before the mistake was reported');
 });
 
-test('a package manager that is not installed is named', { skip: windows && 'on Windows the shell reports a missing program, so the sentence is a different one' }, async t => {
+test('a package manager that is not installed is named', async t => {
   const { dir, data, port } = await project(t, '', { packageManager: 'bun@1.2.0' });
   // Git is there, bun is not.
-  const bin = join(dir, 'bin');
+  let bin = join(dir, 'bin');
   mkdirSync(bin);
-  symlinkSync(realpathSync(spawnSync('which', ['git'], { encoding: 'utf8' }).stdout.trim()), join(bin, 'git'));
+  if (windows) bin = [dirname(spawnSync('where', ['git'], { encoding: 'utf8' }).stdout.split(/\r?\n/)[0]), join(process.env.SystemRoot!, 'System32')].join(delimiter);
+  else symlinkSync(realpathSync(spawnSync('which', ['git'], { encoding: 'utf8' }).stdout.trim()), join(bin, 'git'));
   const r = spawnSync(process.execPath, [...ENTRY, dir, '--no-open', '--port', String(port)], { encoding: 'utf8', env: { ...process.env, SITE_ADMIN_DATA_DIR: data, PATH: bin }, timeout: 150_000 });
   assert.equal(r.status, 1, r.stderr);
   assert.equal(r.stderr.trim(), 'bun is not installed. Install it, or start the site yourself and add --proxy with its address.');

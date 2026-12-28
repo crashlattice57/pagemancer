@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { applySetup, planSetup } from '../src/cli/setup.ts';
 import { BUILT_PAGES, builtOutput, detect } from '../src/cli/detect.ts';
 import { verifyDeployment } from '../src/cli/verify.ts';
@@ -247,7 +248,7 @@ test('setup puts the editor on Vercel, Netlify and Cloudflare as a function', as
       assert.deepEqual(made.rewrites.map((r: any) => r.source), ['/pagemancer', '/pagemancer/:path*', '/old']);
     }
     process.env.SITE_ADMIN_SECRET = '';
-    const loaded = await import(join(dir, files[1]));
+    const loaded = await import(pathToFileURL(join(dir, files[1])).href);
     if (host === 'netlify') assert.match(await (await loaded.default(new Request('https://example.invalid/pagemancer'))).text(), /SITE_ADMIN_SECRET/);
     if (host === 'cloudflare') assert.match(await (await loaded.onRequest({ request: new Request('https://example.invalid/pagemancer'), env: {} })).text(), /SITE_ADMIN_SECRET/);
     delete process.env.SITE_ADMIN_SECRET;

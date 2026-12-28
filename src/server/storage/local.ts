@@ -7,6 +7,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, promises as fs, readFileSync, realpathSync, type Stats } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { HttpError } from '../errors.ts';
+import { patient } from '../patient.ts';
 import { cleanName, cleanNote } from '../text.ts';
 import type { Author, Change, CommitInfo, CommitResult, FileEntry, NotSent, Storage } from '../types.ts';
 
@@ -54,6 +55,14 @@ async function likeBefore(file: string, prev: Stats | null): Promise<void> {
   if (!like) return;
   if (prev) await fs.chmod(file, prev.mode & 0o777).catch(() => undefined);
   if (process.getuid?.() === 0 && like.uid !== 0) await fs.chown(file, like.uid, like.gid).catch(() => undefined);
+}
+
+/** How the lines of a file end, or '' when it has no lines or they do not all end the same way. */
+function lineEnd(bytes: Buffer): '\r\n' | '\n' | '' {
+  const text = bytes.toString('latin1');
+  const all = text.split('\n').length - 1;
+  const crlf = text.split('\r\n').length - 1;
+  return !all ? '' : crlf === all ? '\r\n' : crlf === 0 ? '\n' : '';
 }
 
 export function createLocalStorage(opts: LocalOptions): Storage {
@@ -247,6 +256,34 @@ export function createLocalStorage(opts: LocalOptions): Storage {
       return '';
     } finally {
       if (env) await fs.rm(env.GIT_INDEX_FILE, { force: true }).catch(() => undefined);
+    }
+  }
+
+  /**
+   * Git for Windows writes files with Windows line endings when it puts them back, whatever they had before.
+   * A file whose lines all ended one way gets that ending again, as long as Git sees the very same content in it.
+   */
+  async function sameEndings(before: { name: string; file: string; bytes: Buffer | null }[]): Promise<void> {
+    const top = await ensureRepo();
+    for (const b of before) {
+      const had = b.bytes && lineEnd(b.bytes);
+      const now = had ? await fs.readFile(b.file).catch(() => null) : null;
+      const has = now && lineEnd(now);
+      if (!had || !now || !has || had === has) continue;
+      const bytes = Buffer.from(now.toString('latin1').replace(/\r?\n/g, had), 'latin1');
+      const saved = (await git(['rev-parse', '--verify', '-q', `:${b.name}`], { cwd: top, allowFail: true })).trim();
+      const same = await run(['hash-object', '--stdin', `--path=${b.name}`], { cwd: top, input: bytes });
+      if (!saved || !same.ok || same.out.toString().trim() !== saved) continue;
+      const tmp = `${b.file}.sa-tmp-${process.pid}`;
+      try {
+        await fs.writeFile(tmp, bytes);
+        await patient(() => fs.rename(tmp, b.file));
+        // Git goes by the size it noted and would call the file changed, so it is shown the file once more.
+        await git(['add', '--', b.name], { cwd: top, allowFail: true });
+      } catch {
+        // The undo itself went through. Only the line endings on this disk stay the way Git wrote them.
+        await fs.rm(tmp, { force: true }).catch(() => undefined);
+      }
     }
   }
 
@@ -687,13 +724,13 @@ export function createLocalStorage(opts: LocalOptions): Storage {
             const prev = await fs.stat(p).catch(() => null);
             const was = prev ? await fs.readFile(p) : null;
             if (c.delete) {
-              await fs.rm(p, { force: true });
+              await patient(() => fs.rm(p, { force: true }));
             } else {
               await fs.mkdir(dirname(p), { recursive: true });
               tmp = `${p}.sa-tmp-${process.pid}`;
               await fs.writeFile(tmp, bytes(c));
               await likeBefore(tmp, prev);
-              await fs.rename(tmp, p);
+              await patient(() => fs.rename(tmp, p));
               tmp = '';
             }
             before.push({ path: c.path, file: p, bytes: was, prev });
@@ -723,7 +760,7 @@ export function createLocalStorage(opts: LocalOptions): Storage {
                 await fs.mkdir(dirname(b.file), { recursive: true });
                 await fs.writeFile(back, b.bytes);
                 await likeBefore(back, b.prev);
-                await fs.rename(back, b.file);
+                await patient(() => fs.rename(back, b.file));
               } else await fs.rm(b.file, { force: true });
             } catch (err) {
               // Keep going: the other files still need putting back.
@@ -801,7 +838,7 @@ export function createLocalStorage(opts: LocalOptions): Storage {
         // Git writes the files it puts back as its own user, so note how each one looked first.
         const top = await ensureRepo();
         const names = (await git(['diff-tree', '--no-commit-id', '--name-only', '-r', '-z', id], { allowFail: true })).split('\0').filter(Boolean);
-        const before = await Promise.all(names.map(async (n) => ({ file: join(top, n), prev: await fs.stat(join(top, n)).catch(() => null) })));
+        const before = await Promise.all(names.map(async (n) => ({ name: n, file: join(top, n), prev: await fs.stat(join(top, n)).catch(() => null), bytes: await fs.readFile(join(top, n)).catch(() => null) })));
         const full = (await git(['rev-parse', '--verify', '-q', `${id}^{commit}`], { allowFail: true })).trim();
         const gitDir = resolve(dir, (await git(['rev-parse', '--git-dir'])).trim());
         /** True when the undo under way is the one started here: it names this commit and nothing else is going on. */
@@ -813,6 +850,7 @@ export function createLocalStorage(opts: LocalOptions): Storage {
         // Only what this undo started is put back. Work somebody left unsaved elsewhere in the repository stays.
         const putBack = async () => {
           if ((await ours()) && !(await run(['revert', '--abort'])).ok && (await busy())) await git(['reset', '-q', '--merge'], { allowFail: true });
+          await sameEndings(before);
           shaCache.clear();
         };
         // Looked at again right here: a developer may have started something since the check above.
@@ -845,6 +883,7 @@ export function createLocalStorage(opts: LocalOptions): Storage {
         }
         const own = await madeAs(plan);
         await noteOwn(own);
+        await sameEndings(before);
         for (const b of before) if (await fs.stat(b.file).catch(() => null)) await likeBefore(b.file, b.prev);
         shaCache.clear();
         return push(own);

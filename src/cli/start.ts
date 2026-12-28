@@ -119,9 +119,25 @@ export async function stopSite(child: ChildProcess, grace = GRACE): Promise<void
   await gone(2000);
 }
 
+/** A folder as a terminal on this computer takes it. The terminals on Windows know only double quotes, and no folder has one in its name there. */
+export const folderWord = (dir: string, windows = process.platform === 'win32'): string =>
+  windows ? (/^[\w:\\/.-]+$/.test(dir) ? dir : `"${dir}"`) : word(dir);
+
+/** Whether Windows finds this program. Its shell starts either way and answers in the language of the computer, so it is asked first. */
+function onPath(cmd: string, cwd: string): boolean {
+  try {
+    execFileSync('where', [cmd], { cwd, stdio: 'ignore' });
+    return true;
+  } catch (e) {
+    return (e as { status?: number | null }).status !== 1;
+  }
+}
+
 /** Start the site and wait until it answers. */
 async function startSite(dir: string, fallback: string, run: { cmd: string; args: string[] }, started: (child: ChildProcess) => void): Promise<{ url: string; child: ChildProcess }> {
   const windows = process.platform === 'win32';
+  const absent = () => new Error(`${run.cmd} is not installed. Install it, or start the site yourself and add --proxy with its address.`);
+  if (windows && !onPath(run.cmd, dir)) throw absent();
   // On Windows the package managers are scripts that only a shell can start. Both words come from a fixed list.
   const [cmd, args] = windows ? [[run.cmd, ...run.args].join(' '), []] : [run.cmd, run.args];
   const child = spawn(cmd, args, {
@@ -158,7 +174,7 @@ async function startSite(dir: string, fallback: string, run: { cmd: string; args
   const ended = (why: string) => new Error(`The site did not start with "${run.cmd} ${run.args.join(' ')}". ${why}${said.length ? '\n\n' + said.map((l) => '  ' + stripVTControlCharacters(l)).join('\n') : ''}`);
   const until = Date.now() + PATIENCE;
   for (let turn = 0; Date.now() < until; turn++) {
-    if (missing) throw new Error(`${run.cmd} is not installed. Install it, or start the site yourself and add --proxy with its address.`);
+    if (missing) throw absent();
     if (over) throw ended(over);
     // Prefer the line that says "Local". After a moment, any address it printed, then the usual one.
     const url = found || (turn > 8 ? guess || fallback : '');
@@ -289,7 +305,7 @@ export async function runStart(args: string[], flags: Flags): Promise<void> {
     const open = networkWarning(listensOn(started.server));
     if (open) console.log(`${open}\n`);
     if (first) console.log(`${opened ? 'Your browser is opening. If it does not, open' : 'Open'} this link to choose your password:\n\n  ${link}\n`);
-    else console.log(`${opened ? 'Your browser is opening.' : 'Open the address above.'} Sign in with the account you made before.\nForgot your password? In a second terminal, ${args[0] ? '' : 'in this folder, '}run this and open the link it prints: ${(people.length === 1 ? resetFor(reset, people[0].email) : reset) + (args[0] ? ` ${word(dir)}` : '')}\n`);
+    else console.log(`${opened ? 'Your browser is opening.' : 'Open the address above.'} Sign in with the account you made before.\nForgot your password? In a second terminal, ${args[0] ? '' : 'in this folder, '}run this and open the link it prints: ${(people.length === 1 ? resetFor(reset, people[0].email) : reset) + (args[0] ? ` ${folderWord(dir)}` : '')}\n`);
     console.log(`${git(dir, ['rev-parse', '--show-toplevel']) ? '' : 'This folder has no Git history yet, so Pagemancer starts one.\n'}Nothing on your site changes until you press Publish, and nothing leaves this computer.\nTo put the editor on your live site, run: ${self()} setup\nPress Ctrl+C to stop.`);
   } catch (e) {
     // A site that was started and then failed, or never answered, is not left running behind the error.

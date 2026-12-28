@@ -24,7 +24,31 @@ jobs:
       - run: npm ci
       - run: npm run release:check
 
-  # Started by hand, once for each release. These machines use up the monthly minutes faster than Linux does.
+  # What a new person does first, with the package a release would ship: `npx pagemancer`, one heading changed in Chrome, one publish.
+  try:
+    name: local try (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      # The checkout keeps its line endings. The try itself runs with the settings Git for Windows comes with.
+      - if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+      - if: runner.os == 'Windows'
+        run: git config --global --unset core.autocrlf
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run try:local
+
+  # The full check on the other systems. Started by hand, once for each release.
   systems:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ${{ matrix.os }}
