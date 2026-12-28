@@ -1,5 +1,10 @@
 # Changes
 
+## Next release
+
+- Started with `npx pagemancer`, the help text, the error messages and the next steps after `init` name every command as `npx pagemancer ...`. Before, they said `pagemancer help`, which a terminal can't find after npx.
+- The guides do the same.
+
 ## 0.8.15
 
 - When the editor runs on your own computer, the sign-in screen now says what to do about a forgotten password: it shows the `pagemancer reset` command for your account, with a **Copy** button. Before, it told you to ask the site owner, which is you.

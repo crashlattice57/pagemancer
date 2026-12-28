@@ -4,15 +4,15 @@ Run the [setup wizard](setup.md) first for a guided install. It can write the Ne
 
 Pick the section that matches where the site is hosted. New installations use `/pagemancer` on the site's own domain. After deploying, [check the sign-in page](setup.md#verify-the-deployment).
 
-For a static host without functions, go straight to [the shell and hub instructions](#a-site-on-a-host-that-cannot-run-code). To try the editor first, run `pagemancer` in the project folder. If you forget the password you chose there, run `npx pagemancer reset you@example.com` in the same folder while the editor is open, and open the link it prints.
+For a static host without functions, go straight to [the shell and hub instructions](#a-site-on-a-host-that-cannot-run-code). To try the editor first, run `npx pagemancer` in the project folder. If you forget the password you chose there, run `npx pagemancer reset you@example.com` in the same folder while the editor is open, and open the link it prints.
 
 ## A site served from a folder on your own server
 
 Caddy, nginx or Apache serves a folder of files. The admin runs beside it and writes into that folder.
 
 1. Make the site folder a Git repository if it is not one yet (`git init`, then one first commit). History and undo come from Git.
-2. In the folder run `pagemancer init`. It writes `site-admin.config.json`. In a folder where it finds no site it writes nothing and says so. `--force` writes the settings again when they are already there.
-3. Keep the admin running: `pagemancer serve /path/to/site`. Use a service manager so it restarts with the server. `--port` and `--host` choose where it listens, `--live-url` gives the site's public address and `--root` the folder with the pages. If the port is taken it stops with "Port 4700 is in use. Choose another with --port."
+2. In the folder run `npx pagemancer init`. It writes `site-admin.config.json`. In a folder where it finds no site it writes nothing and says so. `--force` writes the settings again when they are already there.
+3. Keep the admin running: `npx pagemancer serve /path/to/site`. Use a service manager so it restarts with the server. `--port` and `--host` choose where it listens, `--live-url` gives the site's public address and `--root` the folder with the pages. If the port is taken it stops with "Port 4700 is in use. Choose another with --port."
 4. Send `/pagemancer` to it from the web server.
 
    Caddy:
@@ -43,7 +43,7 @@ Caddy, nginx or Apache serves a folder of files. The admin runs beside it and wr
    location ~ ^/(\.git|site-admin\.config\.json) { return 404; }
    ```
 
-6. Open `https://your-site/pagemancer`. Run `pagemancer code /path/to/site` to see the setup code, then make the first account.
+6. Open `https://your-site/pagemancer`. Run `npx pagemancer code /path/to/site` to see the setup code, then make the first account.
 
 Keep the lines from step 5 for as long as the `.git` folder sits in the site folder, also if you take the admin off again later. Without them the web server hands the site's history to anyone who asks for `/.git/config`.
 
@@ -98,7 +98,7 @@ If a developer is in the middle of a merge or rebase in that checkout, the admin
 
 ## A static site on Vercel
 
-`pagemancer setup` does all of this when it finds `vercel.json`:
+`npx pagemancer setup` does all of this when it finds `vercel.json`:
 
 - writes `api/site-admin.mjs`, the function that is the admin, with the settings inside it
 - copies the admin itself next to it as `api/_site-admin.mjs`, so the site needs no package install
@@ -107,7 +107,7 @@ If a developer is in the middle of a merge or rebase in that checkout, the admin
 Then:
 
 1. In the Vercel project settings add three environment variables:
-   - `SITE_ADMIN_SECRET`: at least 32 random characters. `pagemancer setup` shows a new one you can copy
+   - `SITE_ADMIN_SECRET`: at least 32 random characters. `npx pagemancer setup` shows a new one you can copy
    - `SITE_ADMIN_SETUP_CODE`: a code you choose, used once to make the first account
    - `SITE_ADMIN_GITHUB_TOKEN`: a GitHub token limited to this one repository with read and write access to Contents
 2. Commit and push. Vercel deploys.
@@ -148,7 +148,7 @@ Pass the request before anything has read its body, and before any rule that red
 
 ## A Next.js site
 
-1. `pagemancer init` writes `site-admin.config.json`.
+1. `npx pagemancer init` writes `site-admin.config.json`.
 2. Add one file, `app/pagemancer/[[...path]]/route.ts`:
 
    ```ts
@@ -181,10 +181,10 @@ Still comparing CMS options for Next.js? Read [how to choose a Next.js CMS by wh
 For working on the site locally, or on a server that runs the dev or preview server:
 
 ```sh
-pagemancer
+npx pagemancer
 ```
 
-It starts the site, then the editor, and opens it. To run the two separately, start the site yourself and use `pagemancer serve . --proxy http://localhost:5173`, then open `http://localhost:4700/pagemancer`. The admin passes every other address on to the site, so the editor and the site share one address. Give `--proxy` a full address with `http://` or `https://` and no path. If nothing answers there yet, `serve` says so and keeps running, so a server may start the two in either order.
+It starts the site, then the editor, and opens it. To run the two separately, start the site yourself and use `npx pagemancer serve . --proxy http://localhost:5173`, then open `http://localhost:4700/pagemancer`. The admin passes every other address on to the site, so the editor and the site share one address. Give `--proxy` a full address with `http://` or `https://` and no path. If nothing answers there yet, `serve` says so and keeps running, so a server may start the two in either order.
 
 Still choosing a CMS for an Astro site? Read [how the kinds of Astro CMS compare](https://pagemancer.com/blog/astro-cms/).
 
@@ -210,12 +210,12 @@ On GitHub Pages, S3, shared hosting or a static export from Lovable, the site ca
 
 2. On the server, set `SITE_ADMIN_SECRET` to long random text. Set `PARKS_GITHUB_TOKEN` to a GitHub token with read and write access to Contents for this repository only. Choose a separate setup code for each site and set `PARKS_SETUP_CODE` for this one. Keep all three values off the public site.
 
-3. Run `pagemancer hub /path/to/settings`. It listens on `127.0.0.1:4700` unless you set `--host` or `--port`. Send requests for `https://admin.example.com/pagemancer/*` to that server, keeping the full path. Restart the hub when you change a settings file. Each file is [checked](settings.md#how-the-file-is-checked) when the hub starts. A misspelled or unknown setting stops it with a message that names the file and the setting.
+3. Run `npx pagemancer hub /path/to/settings`. It listens on `127.0.0.1:4700` unless you set `--host` or `--port`. Send requests for `https://admin.example.com/pagemancer/*` to that server, keeping the full path. Restart the hub when you change a settings file. Each file is [checked](settings.md#how-the-file-is-checked) when the hub starts. A misspelled or unknown setting stops it with a message that names the file and the setting.
 
 4. In the site project, run the following with your hub's public address.
 
    ```sh
-   pagemancer shell . --hub https://admin.example.com/pagemancer
+   npx pagemancer shell . --hub https://admin.example.com/pagemancer
    ```
 
    This writes `pagemancer/index.html`, `pagemancer/assets/app.js` and `pagemancer/assets/app.css` under the HTML root. For a site built from source it tries `public`, then `static`, then the project folder. Use `--out` to choose the folder that gets published. Commit the three files and publish the site. Make sure the host serves `/pagemancer/` from that folder before any rule that sends all visits to the home page.
@@ -230,7 +230,7 @@ We tried this with Three Parks served as static files on port 4751 and the hub o
 
 ## Netlify Functions and Cloudflare Pages
 
-`pagemancer setup` writes the files in this section. Both hosts can run the admin on the site's own address. Use the three environment variables from the Vercel section. The examples use Three Parks with HTML at the top of its repository. Change the repository and branch to your own. For a site built from source, add the settings from your project.
+`npx pagemancer setup` writes the files in this section. Both hosts can run the admin on the site's own address. Use the three environment variables from the Vercel section. The examples use Three Parks with HTML at the top of its repository. Change the repository and branch to your own. For a site built from source, add the settings from your project.
 
 **Netlify**
 
@@ -283,8 +283,8 @@ Owners invite people from the People screen: it makes a link the person opens to
 From the command line, on a server install:
 
 ```sh
-pagemancer invite name@example.com /path/to/site --url https://your-site
-pagemancer reset name@example.com /path/to/site --url https://your-site
+npx pagemancer invite name@example.com /path/to/site --url https://your-site
+npx pagemancer reset name@example.com /path/to/site --url https://your-site
 ```
 
 Add `--name "Ada Park"` to an invite to set the name shown in the admin, and `--owner` to give full rights. The email address comes first, then the folder. Anything without an `@` in the first place is refused.
@@ -292,7 +292,7 @@ Add `--name "Ada Park"` to an invite to set the name shown in the admin, and `--
 ## Checking a site before handing it over
 
 ```sh
-pagemancer check /path/to/site
+npx pagemancer check /path/to/site
 ```
 
 It opens every page the way the editor would and confirms that saving without changes leaves each file byte for byte the same. It exits with status 1 when a page needs a look, when the folder is not there, when the folder holds no site or when the settings file is refused. For a site built from code it has no HTML pages to open, says so and exits with status 0.

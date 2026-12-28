@@ -27,7 +27,7 @@ npx can go on using a copy it already has. `npx pagemancer@latest` gets the newe
 <!-- systems -->
 Linux and macOS are supported. Windows is not supported yet. On Windows, use WSL.
 
-When a command can't go on, it stops with one sentence that says what is wrong and what to do next. `pagemancer help` lists the commands, and `pagemancer help serve` shows the options of one.
+When a command can't go on, it stops with one sentence that says what is wrong and what to do next. `npx pagemancer help` lists the commands, and `npx pagemancer help serve` shows the options of one.
 
 ## Put it on your live site
 
@@ -113,12 +113,12 @@ Some text cannot be changed by clicking: sentences the code assembles from sever
 
 | Hosting | What you add | Where changes are saved |
 | --- | --- | --- |
-| Your own server, a VPS or Docker | `pagemancer serve` beside the web server, or the container in `Dockerfile` | The site folder on disk, as Git commits. Can also push to a remote |
-| Vercel, static site | One function file and two lines in `vercel.json`. `pagemancer setup` writes both | GitHub |
+| Your own server, a VPS or Docker | `npx pagemancer serve` beside the web server, or the container in `Dockerfile` | The site folder on disk, as Git commits. Can also push to a remote |
+| Vercel, static site | One function file and two lines in `vercel.json`. `npx pagemancer setup` writes both | GitHub |
 | Next.js, on any host | One route file | GitHub, or the folder on disk when the server has one |
 | A site with its own Node server, for example in a container rebuilt from Git | Three lines in the server, using `pagemancer/node` | GitHub |
-| Static hosting without functions | `pagemancer shell` on the site and `pagemancer hub` on a server | GitHub or a Git folder on the hub server |
-| Netlify Functions, Cloudflare Pages | A function using `pagemancer/web`. `pagemancer setup` writes it | GitHub |
+| Static hosting without functions | `npx pagemancer shell` on the site and `npx pagemancer hub` on a server | GitHub or a Git folder on the hub server |
+| Netlify Functions, Cloudflare Pages | A function using `pagemancer/web`. `npx pagemancer setup` writes it | GitHub |
 | Deno, Bun | `pagemancer/web` (untested) | GitHub |
 
 A hosted Next.js sample saved changes to GitHub, rebuilt after a publish and undid a heading change while preserving a later edit to another page. The static Vercel integration used a local stand-in. Netlify and Cloudflare checks used local runtimes with test storage. The static shell and hub ran on separate local servers. A site with its own Node server, rebuilt from Git on a hosting server, published a heading change and took it back. The Docker container runs beside a live site on a server, saving to a Git folder and pushing each publish.

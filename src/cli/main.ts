@@ -14,6 +14,7 @@ import { detect } from './detect.ts';
 import { DEFAULT_ADMIN_PATH, settingsFor } from './setup.ts';
 import { ON_THIS_COMPUTER, answers, listensOn, networkWarning, runStart, startedHere } from './start.ts';
 import { newerRelease } from './newer.ts';
+import { self } from './self.ts';
 import { runWizard } from './wizard.ts';
 import { verifyDeployment } from './verify.ts';
 import { checkOptions, listenProblem, nodeTooOld, noSiteMessage, portFrom, proxyFrom, readSettings, readSettingsFile, siteFolder } from './site.ts';
@@ -68,9 +69,11 @@ const HELP: Record<string, string> = {
 const COMMANDS = new Set(Object.keys(HELP));
 
 function helpFor(command?: string): string {
-  if (!command) return INTRO + '\n' + Object.values(HELP).join('\n') + '\n';
+  const intro = command ? '' : INTRO + '\n';
   // Doctor takes the choices of setup too, so its help shows both.
-  return (command === 'doctor' ? HELP.doctor + '\n' + HELP.setup.split('\n').slice(1, 5).join('\n') : HELP[command]) + '\n';
+  const lines = !command ? Object.values(HELP).join('\n') : command === 'doctor' ? HELP.doctor + '\n' + HELP.setup.split('\n').slice(1, 5).join('\n') : HELP[command];
+  // Each command is shown the way it has to be typed. npx never puts the bare name on the PATH.
+  return intro + lines.replace(/^  pagemancer(?= )/gm, '  ' + self()) + '\n';
 }
 
 function readJson(file: string): Record<string, any> {
@@ -137,7 +140,7 @@ async function main(): Promise<void> {
   const [cmd, ...rest] = bare ? ['start', ...argv] : argv;
   const { args, flags } = parse(rest);
   if (cmd === 'help' || cmd === '--help' || cmd === '-h') {
-    if (args[0] && !COMMANDS.has(args[0])) throw new Error(`"${args[0]}" is not a command. Run pagemancer help to see the commands.`);
+    if (args[0] && !COMMANDS.has(args[0])) throw new Error(`"${args[0]}" is not a command. Run ${self()} help to see the commands.`);
     console.log(helpFor(args[0]));
     return;
   }
@@ -148,7 +151,7 @@ async function main(): Promise<void> {
     if (newer) console.log(newer);
     return;
   }
-  if (!COMMANDS.has(cmd)) throw new Error(`"${cmd}" is not a command or a folder here. Run pagemancer help to see the commands.`);
+  if (!COMMANDS.has(cmd)) throw new Error(`"${cmd}" is not a command or a folder here. Run ${self()} help to see the commands.`);
   if (flags.help) {
     console.log(helpFor(cmd));
     return;
@@ -162,7 +165,7 @@ async function main(): Promise<void> {
   if (cmd === 'verify') {
     if (args.length || typeof flags.url !== 'string' || Object.keys(flags).some(k => !['url', 'path', 'json'].includes(k)) ||
         (flags.path !== undefined && typeof flags.path !== 'string')) {
-      throw new Error('Use pagemancer verify --url with the site address. Optional flags are --path and --json.');
+      throw new Error(`Use ${self()} verify --url with the site address. Optional flags are --path and --json.`);
     }
     const result = await verifyDeployment(flags.url, flags.path);
     console.log(flags.json ? JSON.stringify(result) : `Sign-in available at ${result.address} for ${result.siteName}. Private pages require sign-in.`);
@@ -225,9 +228,9 @@ async function main(): Promise<void> {
     } else if (d.framework === 'next') {
       console.log(`\nNext steps:\n  1. Create app/pagemancer/[[...path]]/route.ts:\n       import { next } from 'pagemancer/next';\n       import config from '../../../${CONFIG_FILE}';\n       export const { GET, POST, PATCH, DELETE, OPTIONS } = next(config);\n       export const dynamic = 'force-dynamic';\n  2. Open /pagemancer on the running site.`);
     } else if (d.kind === 'source') {
-      console.log(`\nNext steps:\n  1. Start the site as usual (${d.dev}).\n  2. Run: pagemancer serve --proxy ${d.dev}\n  3. Open http://localhost:4700/pagemancer`);
+      console.log(`\nNext steps:\n  1. Start the site as usual (${d.dev}).\n  2. Run: ${self()} serve --proxy ${d.dev}\n  3. Open http://localhost:4700/pagemancer`);
     } else {
-      console.log(`\nNext steps:\n  Try it now:   pagemancer serve --serve-site   then open http://localhost:4700/pagemancer\n  On a server:  keep "pagemancer serve" running and send /pagemancer and its subpaths to it.\n                Caddy:  @editor path /pagemancer /pagemancer/*\n                        reverse_proxy @editor 127.0.0.1:4700\n                nginx:  location ~ ^/pagemancer(/|$) { proxy_pass http://127.0.0.1:4700; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto $scheme; }`);
+      console.log(`\nNext steps:\n  Try it now:   ${self()} serve --serve-site   then open http://localhost:4700/pagemancer\n  On a server:  keep "${self()} serve" running and send /pagemancer and its subpaths to it.\n                Caddy:  @editor path /pagemancer /pagemancer/*\n                        reverse_proxy @editor 127.0.0.1:4700\n                nginx:  location ~ ^/pagemancer(/|$) { proxy_pass http://127.0.0.1:4700; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto $scheme; }`);
     }
     return;
   }
@@ -348,7 +351,7 @@ async function main(): Promise<void> {
     const root = saved ? resolve(dir, String(saved.root || '.')) : resolve(dir, d.root);
     const files = htmlFiles(root);
     if (!files.length) {
-      console.log(`No HTML pages in ${root}. For a site built from code, run "pagemancer serve --proxy <address of the running site>".`);
+      console.log(`No HTML pages in ${root}. For a site built from code, run "${self()} serve --proxy <address of the running site>".`);
       return;
     }
     let bad = 0;

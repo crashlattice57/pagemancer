@@ -43,7 +43,7 @@ site-admin.config.json: "storage.type" must be "local" or "github". See docs/set
 - Each entry in `collections` needs a `name` or a `dir`. A group without a `type` under `storage` means `"local"`, and under `state` it means `"file"`, as before.
 - A file that is not valid JSON is named too, with the line to look at when it is known. The contents of the file are never printed.
 
-The files in a hub's settings folder are checked the same way, with the hub settings below allowed as well. The check runs in the `pagemancer` commands. A route or function that carries its settings in code is not stopped by it, so run `pagemancer doctor` after changing the settings file by hand.
+The files in a hub's settings folder are checked the same way, with the hub settings below allowed as well. The check runs in the `npx pagemancer` commands. A route or function that carries its settings in code is not stopped by it, so run `npx pagemancer doctor` after changing the settings file by hand.
 
 ## Hub settings
 

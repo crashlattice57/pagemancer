@@ -20,19 +20,19 @@ Paste the block below into the project's `AGENTS.md` or `CLAUDE.md`.
 
 ## Running the commands from a script
 
-Every `pagemancer` command prints one sentence when it can't go on and exits with a status you can branch on. It never asks a question when its input is not a terminal.
+Every `npx pagemancer` command prints one sentence when it can't go on and exits with a status you can branch on. It never asks a question when its input is not a terminal.
 
 | Exit status | Meaning |
 | --- | --- |
 | 0 | Done, or a review with nothing to fix |
 | 1 | Something has to be fixed first. The sentence names it: an item marked `Fix`, an unknown option with the closest real one, a folder that is not there, a setting the [settings file](settings.md#how-the-file-is-checked) does not have |
-| 2 | `pagemancer setup` had files to write and was not given `--yes`. Nothing was written. Run it again with `--yes`, or with `--dry-run` to only review |
+| 2 | `npx pagemancer setup` had files to write and was not given `--yes`. Nothing was written. Run it again with `--yes`, or with `--dry-run` to only review |
 
-- `pagemancer doctor --json` prints the plan, with `blockers`, `warnings` and `files`. With blockers, fix them and run doctor again. Setup writes nothing while one is left.
+- `npx pagemancer doctor --json` prints the plan, with `blockers`, `warnings` and `files`. With blockers, fix them and run doctor again. Setup writes nothing while one is left.
 - At the top of a workspace the command names the folders that hold a site. Run it inside one of them.
 - Do not add settings the [table](settings.md) does not list. An unknown or misspelled setting stops every command that reads the file. Put a note under a name that starts with `_`.
-- `pagemancer help <command>` prints the options of one command.
-- Stopping `pagemancer` with Ctrl+C, SIGINT or SIGTERM also stops the dev server it started.
+- `npx pagemancer help <command>` prints the options of one command.
+- Stopping `npx pagemancer` with Ctrl+C, SIGINT or SIGTERM also stops the dev server it started.
 
 ## When a publish has not reached the remote
 

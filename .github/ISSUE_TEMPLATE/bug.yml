@@ -11,7 +11,7 @@ body:
     id: version
     attributes:
       label: Pagemancer version
-      description: Run `pagemancer version`, or look in Settings in the editor.
+      description: Run `npx pagemancer version`, or look in Settings in the editor.
       placeholder: 0.8.2 (2b802a48bf)
     validations:
       required: true

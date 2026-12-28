@@ -3,6 +3,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { nearest, validateConfig } from '../server/config.ts';
 import { detect } from './detect.ts';
+import { self } from './self.ts';
 
 export const SETTINGS_FILE = 'site-admin.config.json';
 export const NO_SITE = 'No website found in this folder. Run this in the folder that holds your package.json or your HTML pages.';
@@ -139,7 +140,7 @@ export function checkOptions(command: string, args: string[], flags: Flags): voi
     if (name === 'help') continue;
     if (!all.includes(name)) {
       const close = nearest(name, all);
-      throw new Error(`Unknown option --${name}.${close ? ` Did you mean --${close}?` : ''} Run pagemancer help ${command} to see the choices.`);
+      throw new Error(`Unknown option --${name}.${close ? ` Did you mean --${close}?` : ''} Run ${self()} help ${command} to see the choices.`);
     }
     if (allowed.on.includes(name) && given !== true) throw new Error(`Use --${name} without a value.`);
     if (allowed.value.includes(name) && (typeof given !== 'string' || !given.trim())) throw new Error(`Provide a value for --${name}.`);

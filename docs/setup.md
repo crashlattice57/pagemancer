@@ -14,7 +14,7 @@ npm may ask to download it first. The command finds out what the site is built w
 - `--proxy http://localhost:3000` uses a site that is already running at that address.
 - `--port 4800` picks the port. `--no-open` keeps the browser closed and prints the link. `--host 0.0.0.0` lets other devices on your network open the editor.
 - What you type is checked before the site is started, so a mistake in `--port` or `--proxy` is reported at once.
-- `pagemancer help` lists every command. `pagemancer help serve` or `pagemancer serve --help` shows the options of one. `pagemancer version` prints the release and the build, such as `0.8.1 (2b802a48bf)`. In a terminal it also asks GitHub if a newer release is out, and prints the command that gets it.
+- `npx pagemancer help` lists every command. `npx pagemancer help serve` or `npx pagemancer serve --help` shows the options of one. `npx pagemancer version` prints the release and the build, such as `0.8.1 (2b802a48bf)`. In a terminal it also asks GitHub if a newer release is out, and prints the command that gets it.
 
 The link holds the code for making the first account. Don't share it.
 
@@ -26,7 +26,7 @@ If the command stops, it or npm says why:
 
 | It says | What to do |
 | --- | --- |
-| `"sevre" is not a command or a folder here.` | Check the spelling, or run `pagemancer help` |
+| `"sevre" is not a command or a folder here.` | Check the spelling, or run `npx pagemancer help` |
 | `There is no folder named ../shop here.` | Give the path to a folder that exists |
 | `No website found in this folder.` | Run it in the folder that holds `package.json` or the HTML pages |
 | `This folder holds several projects. Run this inside the one with your website, for example: apps/web` | You are at the top of a workspace. Change into one of the folders it names |
@@ -56,8 +56,6 @@ npx pagemancer setup
 
 An installed copy stays at the version you installed. Run `npx pagemancer version` to see if a newer one is out, and `npm i pagemancer@latest` to get it.
 
-The commands below are written as `pagemancer`.
-
 Setup checks the framework, hosting files, Git repository and existing settings. Confirm where the site runs and where edits should go. Give the site address if you want to check the live preview headers, or press Enter to stay offline. Review the files marked **Create**, **Change** and **Keep**. The default answer to the last question leaves everything untouched.
 
 When edits go to GitHub, setup and doctor end with a link to GitHub's token form, already filled in. The link shows on every run while `SITE_ADMIN_GITHUB_TOKEN` is not set in your shell, also with `--yes` and when the output goes to a file or a script. After writing files in a terminal, setup also shows a new session secret and setup code to copy into your host. Those two appear once on your screen and are saved nowhere.
@@ -67,9 +65,9 @@ On a folder where it finds no site, setup says so and stops before asking anythi
 ## Check a site before installing
 
 ```sh
-pagemancer doctor .
-pagemancer doctor . --url https://example.com
-pagemancer setup . --mode standalone --dry-run
+npx pagemancer doctor .
+npx pagemancer doctor . --url https://example.com
+npx pagemancer setup . --mode standalone --dry-run
 ```
 
 `doctor` and `--dry-run` never write files. When something is marked **Fix**, the check lists what to fix and no files, because none would be written. Fix those items, then run `doctor` again. Only a site address that you type into the prompt or supply with `--url` makes a network request. The check reads the home page headers without cookies. It stops at a redirect, so use the final site address. A clean home page check doesn't cover pages that have their own rules.
@@ -84,7 +82,7 @@ Setup reads the host from the files it finds: `vercel.json`, `netlify.toml`, and
 
 **Function.** HTML, Vite, Astro, Gatsby and Eleventy sites on Vercel, Netlify or Cloudflare Pages get a function that answers at `/pagemancer`, with a copy of Pagemancer beside it. Edits are saved to GitHub and your host rebuilds the site. On Cloudflare, also turn on the `nodejs_compat` compatibility flag. Still choosing a CMS? Compare the [kinds of Astro CMS](https://pagemancer.com/blog/astro-cms/) or the [CMS options for React and Vite sites](https://pagemancer.com/blog/react-cms/).
 
-**Standalone.** For any other site, run `pagemancer` in the site's folder. On a server, keep `pagemancer serve` running beside the site and follow the [host guide](install.md).
+**Standalone.** For any other site, run `npx pagemancer` in the site's folder. On a server, keep `npx pagemancer serve` running beside the site and follow the [host guide](install.md).
 
 The standalone option also works for a Next.js static export or Pages Router preview. For production on a static host, use the [shell and hub instructions](install.md#a-site-on-a-host-that-cannot-run-code). See the [host guide](install.md) for the other deployment options.
 
@@ -93,7 +91,7 @@ The standalone option also works for a Next.js static export or Pages Router pre
 After you deploy the route and create the first owner, check the address an editor will open. For a site that serves its own admin API, run this as the last deployment step.
 
 ```sh
-pagemancer verify --url https://www.example.com
+npx pagemancer verify --url https://www.example.com
 ```
 
 Use the final hostname, including `www` if the site redirects there. The check requests the editor page, its script and stylesheet, and the sign-in settings. It also checks that signed-out visitors get HTTP 401 when they request private site data. A missing route, an unrelated page with HTTP 200, an unfinished setup or an open API fails the check. It doesn't send a password, edit a file or publish anything.
@@ -104,14 +102,14 @@ For a static shell with a separate hub, sign in through the site and open the pa
 
 ## Choose where edits go
 
-- `--storage local` saves to the project's files on disk. Use a writable Git checkout. For a local Next.js route, run `pagemancer code .` privately from the same checkout and user account as the server. A production server needs a rebuild to show edits to compiled pages.
+- `--storage local` saves to the project's files on disk. Use a writable Git checkout. For a local Next.js route, run `npx pagemancer code .` privately from the same checkout and user account as the server. A production server needs a rebuild to show edits to compiled pages.
 - `--storage github` saves to GitHub. Use a private repository because sign-ins live on a separate branch there. Confirm the destination with `--repo owner/name --branch preview`. Configure the host to build from the same branch. Give the host the [three environment variables](settings.md#environment-variables) for GitHub storage. The check lists missing names in the current shell and never prints their values.
 
 ## Run without prompts
 
 ```sh
-pagemancer setup . --mode next --host server --storage local --yes
-pagemancer doctor . --json
+npx pagemancer setup . --mode next --host server --storage local --yes
+npx pagemancer doctor . --json
 ```
 
 With piped input or `--json`, setup can't ask its questions, so it writes nothing unless you supply `--yes`. Without `--yes` it prints "Nothing was written, because setup could not ask its questions here." first, shows the plan and exits with status 2. Add `--dry-run` when a review is all you want.

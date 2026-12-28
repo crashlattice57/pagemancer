@@ -64,5 +64,5 @@ Three rare cases can happen when a developer works with Git in the same folder a
 
 ## Getting help
 
-- For a problem or an idea, [open an issue on GitHub](https://github.com/crashlattice57/pagemancer/issues/new/choose). Include what `pagemancer version` prints and the message you saw.
+- For a problem or an idea, [open an issue on GitHub](https://github.com/crashlattice57/pagemancer/issues/new/choose). Include what `npx pagemancer version` prints and the message you saw.
 - For a security problem, [report it privately](https://github.com/crashlattice57/pagemancer/security/advisories/new). Please don't open a public issue.

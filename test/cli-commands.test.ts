@@ -1,7 +1,7 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
@@ -64,6 +64,25 @@ test('a mistyped command or folder gets one line, and help can show one command'
   const none = cli(['help', 'sevre']);
   assert.equal(none.status, 1);
   assert.match(none.err, /"sevre" is not a command\./);
+});
+
+test('started with npx, every command it names can be typed as shown', t => {
+  const { dir } = htmlSite(t);
+  const bin = join(temp(t), 'node_modules', '.bin');
+  mkdirSync(bin, { recursive: true });
+  const link = join(bin, GIVEN.endsWith('.ts') ? 'pagemancer.ts' : 'pagemancer.mjs');
+  symlinkSync(ENTRY.at(-1)!, link);
+  const npx = (...args: string[]) => {
+    const r = spawnSync(process.execPath, [...ENTRY.slice(0, -1), link, ...args], { encoding: 'utf8', timeout: 120_000 });
+    return r.stdout + r.stderr;
+  };
+  const bare = /(?<!npx |\/)\bpagemancer [[<a-z-]/;
+  for (const args of [['help'], ['help', 'serve'], ['doctor', '--help'], ['sevre'], ['help', 'sevre'], ['serve', dir, '--prot', '1'], ['verify'], ['init', dir]]) {
+    const said = npx(...args);
+    assert.match(said, /npx pagemancer /, args.join(' '));
+    assert.doesNotMatch(said, bare, args.join(' '));
+  }
+  assert.match(npx('help'), /^  npx pagemancer \[folder\] /m);
 });
 
 test('version shows the release number and the build', () => {
