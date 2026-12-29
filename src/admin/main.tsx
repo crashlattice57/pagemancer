@@ -31,6 +31,8 @@ function useHash(): string {
   useEffect(() => {
     const on = () => setH(location.hash.replace(/^#/, '') || '/');
     window.addEventListener('hashchange', on);
+    // The address may have changed between the first look at it and this moment.
+    on();
     return () => window.removeEventListener('hashchange', on);
   }, []);
   return h;
