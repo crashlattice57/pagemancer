@@ -1,6 +1,8 @@
 /* The docs typography, with a single reading column. */
 .blog .prose{max-width:720px;padding:clamp(32px,6vw,72px) 0 96px;overflow-wrap:anywhere}
 .blog .prose .table{overflow-wrap:normal}
+/* `fit_tables: true` in a post with short cells: the table fits a phone without a sideways swipe. */
+@media(max-width:620px){.blog.fit .prose table{min-width:0;font-size:14px}.blog.fit .prose th,.blog.fit .prose td{padding-right:10px}}
 .blog .prose h1{margin-top:16px;font-size:clamp(2.5rem,6vw,4rem);line-height:1.04}
 .blog h2{line-height:1.12}
 .blog .dates{display:flex;flex-wrap:wrap;gap:2px 22px}

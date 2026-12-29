@@ -42,7 +42,7 @@ function readPost(dir, file) {
   const slug = (fields.slug ?? file.slice(0, -3)).toLowerCase();
   if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug)) throw new Error(`${file}: invalid slug "${slug}"`);
   return { file, url: `/blog/${slug}/`, title, description, date, updated, lastmod: updated || date,
-    cover, alt: cover_alt, markdown: source.slice(header[0].length) };
+    cover, alt: cover_alt, fitTables: fields.fit_tables === 'true', markdown: source.slice(header[0].length) };
 }
 
 export function readPosts(dir) {
@@ -135,7 +135,7 @@ export function buildBlog({ posts, out, page, save, renderer, routes }) {
     const distance = p => Math.abs(Date.parse(p.date) - Date.parse(date));
     const related = posts.filter(p => p !== post).sort((a, b) => distance(a) - distance(b)).slice(0, 3);
     const links = related.map(p => `<li><a href="${p.url}">${esc(p.title)}</a></li>`).join('');
-    save(url, page({ url, title: pageTitle(title), description, cls: 'docs blog', post,
+    save(url, page({ url, title: pageTitle(title), description, cls: 'docs blog' + (post.fitTables ? ' fit' : ''), post,
       body: `<article class="wrap prose"><a href="/blog/">All posts</a><h1>${esc(title)}</h1>
         <p class="dates"><span>Published ${time(date)}</span>${updated ? `<span>Updated ${time(updated)}</span>` : ''}</p>
         ${picture(post)}${html}${links ? `<nav aria-label="More posts"><h2>More posts</h2><ul>${links}</ul></nav>` : ''}</article>`,

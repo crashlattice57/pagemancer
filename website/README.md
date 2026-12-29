@@ -14,7 +14,7 @@ primary_keyword: edit a park map
 ---
 ```
 
-Put cover files in `website/static/`. The keyword appears in the source file on GitHub. The site and feed leave it out. Write the post below the second `---`. The title is the page heading. Use `##` for sections, a language on each code fence and `## FAQ` with a `###` heading for each question.
+Put cover files in `website/static/`. Add `fit_tables: true` when every table has short cells, so it fits a phone without a sideways swipe. The keyword appears in the source file on GitHub. The site and feed leave it out. Write the post below the second `---`. The title is the page heading. Use `##` for sections, a language on each code fence and `## FAQ` with a `###` heading for each question.
 
 Build from the repo root and check `website/out/`. Commit and push the post and its pictures. Run the last two commands from the deployment folder that contains `tools/domain/`. Announce only after the new page is live.
 
