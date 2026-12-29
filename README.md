@@ -1,6 +1,6 @@
 # Pagemancer
 
-Pagemancer lets you click the words and pictures on a website built with code and change them. Review the edit, publish, and it is saved to the site's own files in Git. It works with Astro, Next.js, Vite and plain HTML.
+Pagemancer lets you click the words and pictures on a website built with code and change them. Review the edit, publish, and it is saved to the site's own files in Git. It works with Next.js, Astro, SvelteKit, Vite and plain HTML, and with Eleventy pages written in Markdown.
 
 Start it in your site's folder:
 

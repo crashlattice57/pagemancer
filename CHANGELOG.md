@@ -1,5 +1,9 @@
 # Changes
 
+## 0.8.17
+
+- The package on npm has more search keywords and a description that names the frameworks it works with: Next.js, Astro, SvelteKit, Vite, Eleventy and plain HTML. The editor itself is the same as 0.8.16.
+
 ## 0.8.16
 
 - `npx pagemancer` works on Windows, with Git for Windows. Before, the guides said to use WSL.

@@ -1,7 +1,7 @@
 {
   "name": "pagemancer",
-  "version": "0.8.16",
-  "description": "Click-to-edit CMS for websites built with code. Change words and pictures on the real page of an Astro, Next.js, Vite or HTML site, and publish to Git.",
+  "version": "0.8.17",
+  "description": "Free, open source CMS for websites built with Next.js, Astro, SvelteKit, Vite, Eleventy or plain HTML. Click the words on the real page, change them and publish to Git.",
   "license": "MIT",
   "author": "Moore IQ (https://mooreiq.ai)",
   "homepage": "https://pagemancer.com",
@@ -126,6 +126,22 @@
     "static-site",
     "astro",
     "nextjs",
-    "vite"
+    "vite",
+    "nextjs-cms",
+    "astro-cms",
+    "react-cms",
+    "headless-cms",
+    "git-cms",
+    "git-based-cms",
+    "eleventy",
+    "11ty",
+    "sveltekit",
+    "svelte",
+    "static-site-cms",
+    "self-hosted",
+    "open-source-cms",
+    "visual-cms",
+    "website-editor",
+    "content-editor"
   ]
 }
