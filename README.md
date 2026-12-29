@@ -25,7 +25,7 @@ It works out what the site is built with, starts it, and opens the editor in you
 npx can go on using a copy it already has. `npx pagemancer@latest` gets the newest release, and so does `npx https://pagemancer.com/get`, which downloads it from GitHub.
 
 <!-- systems -->
-Linux and macOS are supported. Windows is not supported yet. On Windows, use WSL.
+Linux, macOS and Windows are supported. On Windows, install [Git for Windows](https://git-scm.com/downloads/win) first.
 
 When a command can't go on, it stops with one sentence that says what is wrong and what to do next. `npx pagemancer help` lists the commands, and `npx pagemancer help serve` shows the options of one.
 
