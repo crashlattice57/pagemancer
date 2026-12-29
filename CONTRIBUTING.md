@@ -25,7 +25,7 @@ Every production build starts an isolated editor on a temporary local port, chec
 
 Run `npm run release:check`. It builds the project, checks types, runs the tests, packs the npm archive and installs it offline in a temporary project. It checks each public import, its declarations, framework detection and repeat installation. It also runs `npx` against a local address with an older copy already kept, to prove the newest one runs. The optional live GitHub test needs a disposable private repository and both `SITE_ADMIN_TEST_REPO` and `SITE_ADMIN_TEST_TOKEN`. It creates a temporary branch and removes it afterward. The regular suite covers the GitHub provider offline.
 
-`npm run try:local` does what a new person does, with the package a release would ship: it runs `npx pagemancer` on three sample sites, changes a heading in Chrome, publishes, undoes it, presses Ctrl+C, starts again and resets the password. It needs a build and Google Chrome. The compatibility workflow runs it on Linux, macOS and Windows for every change.
+`npm run try:local` does what a new person does, with the package a release would ship: it runs `npx pagemancer` on two plain HTML sites, an Astro site, a Next.js site and a Vite with React site, changes a heading in Chrome, publishes, undoes it, presses Ctrl+C, starts again and resets the password. It needs a build and Google Chrome. The compatibility workflow runs it on Linux, macOS and Windows for every change.
 
 For an editor change, try a page in the affected sample. Edit, inspect the diff, publish, reopen and undo. Include the checks you ran and any limits someone else should know about. For a new framework, include a small sample or route manifest and explain which content can be edited.
 

@@ -1,5 +1,10 @@
 # Changes
 
+## 0.8.18
+
+- On a Next.js site without an `AGENTS.md`, the first publish makes one commit again. Next.js 16.5 and newer writes that file by itself when the site starts, and the editor saved it in a second commit beside yours. The file now stays in your folder, and you decide whether to add it. An `AGENTS.md` with your own words in it is saved in the history as before.
+- `npx pagemancer` is now also tried on a Next.js site and a Vite with React site, on Linux, macOS and Windows, for every change.
+
 ## 0.8.17
 
 - The package on npm has more search keywords and a description that names the frameworks it works with: Next.js, Astro, SvelteKit, Vite, Eleventy and plain HTML. The editor itself is the same as 0.8.16.

@@ -23,6 +23,8 @@ export interface LocalOptions {
 
 const TRAILER = 'Site-Admin:';
 const SITE_FILE = /\.(html?|css|js|mjs|json|xml|txt|md|png|jpe?g|webp|gif|avif|svg|ico|pdf|mp3|mp4|webm|wav|ogg|woff2?|ttf|otf)$/i;
+/** Notes for coding agents that `next dev` writes between these marks, on every start since Next.js 16.5. */
+const NEXT_NOTES = /<!-- BEGIN:(nextjs-agent-[\w-]+) -->[\s\S]*?<!-- END:\1 -->/g;
 const SKIP_DIRS = new Set(['node_modules', '.git', '.next', 'dist', '.vercel', '.site-admin-data']);
 /** The name on commits the admin makes for changes that came from outside it, and on its own pulls. */
 const CODE: Author = { name: 'Code', email: 'code@localhost' };
@@ -459,11 +461,20 @@ export function createLocalStorage(opts: LocalOptions): Storage {
     return (await git(['rev-parse', '--verify', '-q', 'HEAD'], { allowFail: true })).trim() !== '';
   }
 
-  /** New files, but only the kinds a website is made of. Never dotfiles or anything Git ignores. */
+  /** Whether this is an AGENTS.md that Next.js made by itself, with nothing in it that a person wrote. */
+  async function onlyNextNotes(file: string): Promise<boolean> {
+    if (file.split('/').pop() !== 'AGENTS.md') return false;
+    const text = await fs.readFile(join(dir, file), 'utf8').catch(() => '');
+    return text.trim() !== '' && text.replace(NEXT_NOTES, '').trim() === '';
+  }
+
+  /** New files, but only the kinds a website is made of. Never dotfiles, anything Git ignores, or notes Next.js left there. */
   async function newFiles(about: string[] = []): Promise<string[]> {
-    return (await git(['ls-files', '--others', '--exclude-standard', '-z', '--', '.']))
+    const found = (await git(['ls-files', '--others', '--exclude-standard', '-z', '--', '.']))
       .split('\0')
       .filter((f) => f && (SITE_FILE.test(f) || about.includes(f)) && !f.split('/').some((part) => part.startsWith('.')));
+    const notes = await Promise.all(found.map((f) => !about.includes(f) && onlyNextNotes(f)));
+    return found.filter((_, i) => !notes[i]);
   }
 
   /** True while the repository holds changes nobody has committed. New files the admin never commits do not count. */

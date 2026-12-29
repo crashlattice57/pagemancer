@@ -56,8 +56,8 @@ async function registry() {
 const home = join(scratch, 'home');
 mkdirSync(home);
 writeFileSync(join(home, '.gitconfig'), '[user]\n\tname = Jane Doe\n\temail = jane@example.com\n');
-const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(?:npm_|SITE_ADMIN|GIT_|GITHUB_TOKEN$|INIT_CWD$)/i.test(k)));
-Object.assign(env, { HOME: home, USERPROFILE: home, npm_config_cache: join(scratch, 'cache'), npm_config_update_notifier: 'false', npm_config_yes: 'true', ASTRO_TELEMETRY_DISABLED: '1' });
+const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(?:npm_|SITE_ADMIN|CLAUDE|AI_AGENT$|GIT_|GITHUB_TOKEN$|INIT_CWD$)/i.test(k)));
+Object.assign(env, { HOME: home, USERPROFILE: home, npm_config_cache: join(scratch, 'cache'), npm_config_update_notifier: 'false', npm_config_yes: 'true', ASTRO_TELEMETRY_DISABLED: '1', NEXT_TELEMETRY_DISABLED: '1' });
 if (!process.env.PAGEMANCER_TRY) env.npm_config_registry = await registry();
 
 const git = (dir, ...args) => execFileSync('git', args, { cwd: dir, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -65,6 +65,7 @@ const ps = value => `'${value.replaceAll("'", "''")}'`;
 
 /** Type the command in a terminal of its own. */
 async function start(dir) {
+  const before = new Set(programs().map(p => p.pid));
   const log = join(scratch, `terminal-${Date.now()}.log`);
   writeFileSync(log, '');
   let pid;
@@ -77,7 +78,7 @@ async function start(dir) {
   const text = await until(() => /Ctrl\+C to stop/.test(said()) && said(), () => 'The editor never started:\n' + said(), 240_000);
   const admin = /Editor\s+(http:\S+)/.exec(text)[1];
   const site = /Running\s+(http:\/\/\S+)/.exec(text)?.[1];
-  running = { pid, admin, site, text };
+  running = { pid, admin, site, text, before };
   return running;
 }
 
@@ -102,16 +103,50 @@ if (-not $k::GenerateConsoleCtrlEvent(0, 0)) { exit 4 }
 Start-Sleep -Milliseconds 300`);
 }
 
+/** Every program running on this computer. */
+function programs() {
+  if (windows) {
+    const list = powershell("ConvertTo-Json -Compress @(Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine)");
+    return JSON.parse(list).map(p => ({ pid: p.ProcessId, parent: p.ParentProcessId, name: p.Name, command: p.CommandLine || p.Name }));
+  }
+  return execFileSync('ps', ['-A', '-o', 'pid=,ppid=,state=,args='], { encoding: 'utf8', maxBuffer: 1 << 26 }).split('\n').flatMap(line => {
+    const m = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(line);
+    return m && !m[3].startsWith('Z') ? [{ pid: Number(m[1]), parent: Number(m[2]), name: m[4].split(' ')[0], command: m[4] }] : [];
+  });
+}
+
+/**
+ * What a terminal started, whoever its parent is by now. On Windows that is also every Node.js that was not there before,
+ * because nothing else starts one while this runs. The terminal itself is left out.
+ */
+function started(terminal, before) {
+  const all = programs().filter(p => !before.has(p.pid));
+  const mine = new Set([terminal]);
+  for (let size = 0; size !== mine.size; ) {
+    size = mine.size;
+    for (const p of all) if (mine.has(p.parent)) mine.add(p.pid);
+  }
+  return all.filter(p => p.pid !== terminal && p.name !== 'conhost.exe' && (mine.has(p.pid) || (windows && p.name === 'node.exe')));
+}
+
 const answers = url => fetch(url, { signal: AbortSignal.timeout(2000) }).then(() => true, () => false);
 let running;
 
-/** Ctrl+C, then both the editor and the site it started have to be gone. */
+/** Ctrl+C, then the editor, the site and every program they started have to be gone. */
 async function stop() {
-  const { pid, admin, site } = running;
+  const { pid, admin, site, before } = running;
+  const ours = started(pid, before);
+  // The editor, and beside it at least the server of a site that has one.
+  const nodes = ours.filter(p => /\bnode(?:\.exe)?\b|next-server/i.test(p.command)).length;
+  assert.ok(nodes >= (site ? 2 : 1), 'Node.js programs this terminal started: ' + nodes);
   interrupt(pid);
   await until(async () => !(await answers(admin)), 'The editor went on after Ctrl+C', 20_000);
   if (site) await until(async () => !(await answers(site)), 'The site went on after Ctrl+C', 20_000);
+  // The numbers of ended programs are used again, so the command has to be the same one too.
+  const left = () => programs().filter(p => ours.some(s => s.pid === p.pid && s.command === p.command));
+  await until(() => !left().length, () => 'Still running after Ctrl+C:\n' + left().map(p => `${p.pid} ${p.command}`).join('\n'), 20_000);
   end();
+  return `${ours.length} programs, ${nodes} of them Node.js`;
 }
 
 /** Close the terminal itself. On Windows, npx.cmd is still asking "Terminate batch job (Y/N)?" there. */
@@ -154,7 +189,7 @@ async function signedIn(page) {
 }
 
 /** Click the heading on the page, type another one, and publish it. */
-async function change(page, admin, source, now) {
+async function change(page, admin, { source, component }, now) {
   await page.goto(admin + '#/pages');
   await page.goto(admin + (source ? '#/live/%2F' : '#/edit/index.html'));
   const heading = page.frameLocator('iframe.ed-frame').locator('h1').first();
@@ -174,14 +209,19 @@ async function change(page, admin, source, now) {
   await picture(page, 'changed');
   await page.getByRole('button', { name: /Publish/ }).first().click();
   const dialog = page.getByRole('dialog');
+  // Words in a component may be on other pages too, so the review asks for a tick first.
+  if (component) await dialog.getByRole('checkbox', { name: /Apply the shared changes/ }).check();
   await dialog.getByRole('button', { name: /^Publish/ }).last().click();
-  await dialog.getByText('Saved as a Git commit in this folder').waitFor({ timeout: 60_000 });
+  await dialog.getByText('Saved as a Git commit in this folder').waitFor({ timeout: 60_000 }).catch(async error => {
+    await picture(page, 'not-published');
+    throw new Error('The publish did not finish. The window says:\n' + (await dialog.allInnerTexts()).join('\n'), { cause: error });
+  });
   await picture(page, 'published');
 }
 
 /** The newest commit has to be one line of one file by the person, and nothing else in the file may have moved. */
 function check(dir, file, before, now, commits) {
-  assert.equal(Number(git(dir, 'rev-list', '--count', 'HEAD')), commits, 'commits in the folder');
+  assert.equal(Number(git(dir, 'rev-list', '--count', 'HEAD')), commits, 'commits in the folder:\n' + git(dir, 'log', '--stat', '--format=%h %an: %B'));
   const lines = git(dir, 'show', '--numstat', '--format=', 'HEAD').split('\n');
   assert.deepEqual(lines, [`1\t1\t${file}`], 'one line of one file');
   assert.equal(git(dir, 'log', '-1', '--format=%an <%ae>|%(trailers:key=Site-Admin,separator=%x2C)'), 'Jane Doe <jane@example.com>|Site-Admin: jane@example.com');
@@ -196,21 +236,41 @@ const SITES = {
   'plain HTML with Windows line endings, in Git': { file: 'index.html', make: dir => (plain(dir, text => text.replace(/\r?\n/g, '\r\n')), save(dir)), commits: 1 },
   Astro: {
     file: 'src/pages/index.astro', source: true, commits: 1,
-    make(dir) {
-      cpSync('fixtures/astro', dir, { recursive: true, filter: from => !/[\\/](?:node_modules|dist|\.astro)$/.test(from) });
-      const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
-      // The sample's own script sets a variable the way only Unix shells read. Astro's starters have it like this.
-      pkg.scripts = { dev: 'astro dev', build: 'astro build' };
-      writeFileSync(join(dir, 'package.json'), JSON.stringify(pkg, null, 2) + '\n');
-      save(dir);
-      npm(['ci', '--no-fund', '--no-audit'], dir);
-    },
+    // The sample's own script sets a variable the way only Unix shells read. Astro's starters have it like this.
+    make: dir => project(dir, 'astro', { dev: 'astro dev', build: 'astro build' }),
   },
+  /** The scripts and settings a new Next.js project has, the heading in a component, and the line endings a clone gets from Git for Windows. */
+  'Next.js': {
+    file: 'components/Hero.tsx', source: true, component: true, commits: 1,
+    make: dir => project(dir, 'next-app', { dev: 'next dev', build: 'next build', start: 'next start' }, () => {
+      rmSync(join(dir, 'next.config.mjs'));
+      writeFileSync(join(dir, 'next.config.ts'), 'import type { NextConfig } from "next";\n\nconst nextConfig: NextConfig = {};\n\nexport default nextConfig;\n');
+      const page = join(dir, 'app/page.tsx');
+      const heading = `<h1>${WAS}</h1>`;
+      const text = readFileSync(page, 'utf8');
+      assert.ok(text.includes(heading));
+      writeFileSync(page, ('import Hero from "../components/Hero";\n' + text.replace(heading, '<Hero />')).replaceAll('\n', '\r\n'));
+      writeFileSync(join(dir, 'components/Hero.tsx'), `export default function Hero() {\n  return (\n    <header>\n      ${heading}\n    </header>\n  );\n}\n`.replaceAll('\n', '\r\n'));
+    }),
+  },
+  'Vite with React': { file: 'src/Home.tsx', source: true, commits: 1, make: dir => project(dir, 'vite-react') },
 };
 
 function plain(dir, endings) {
   cpSync('fixtures/static-html/site', dir, { recursive: true, filter: from => !/[\\/](?:api|vercel\.json)$/.test(from) });
   for (const name of ['index.html', 'parks.html', 'visit.html']) writeFileSync(join(dir, name), endings(readFileSync(join(dir, name), 'utf8')));
+}
+
+/** A copy of a sample site with its packages, saved in Git. */
+function project(dir, sample, scripts, edit) {
+  cpSync(join('fixtures', sample), dir, { recursive: true, filter: from => !/[\\/](?:node_modules|dist|\.astro|\.next|next-env\.d\.ts)$/.test(from) });
+  if (scripts) {
+    const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ ...pkg, scripts }, null, 2) + '\n');
+  }
+  edit?.();
+  save(dir);
+  npm(['ci', '--no-fund', '--no-audit'], dir);
 }
 
 function save(dir) {
@@ -245,7 +305,7 @@ try {
     await signedIn(page);
     step('one password field, and the account is made');
 
-    await change(page, admin, site.source, 'Parks of the west');
+    await change(page, admin, site, 'Parks of the west');
     // A folder without a history gets one commit with the site as it was, and then the publish.
     const commits = (site.commits || 1) + 1;
     check(dir, site.file, before, 'Parks of the west', commits);
@@ -256,8 +316,8 @@ try {
     assert.equal(readFileSync(join(dir, site.file), 'utf8'), before, 'after Undo the file is what it was, to the byte');
     step('Undo put the file back to the byte');
     await page.close();
-    await stop();
-    step('Ctrl+C stopped the editor' + (site.source ? ' and the site' : ''));
+    const ended = await stop();
+    step('Ctrl+C stopped the editor' + (site.source ? ' and the site' : '') + `, and nothing they started is left (${ended})`);
 
     ({ admin, text } = await start(dir));
     assert.doesNotMatch(text, /#\/setup\//);
@@ -275,7 +335,7 @@ try {
     await page.getByRole('button', { name: 'Save and sign in' }).click();
     await signedIn(page);
     step(`second start asks to sign in, and "${command}" gave a new password`);
-    await change(page, admin, site.source, 'Three parks');
+    await change(page, admin, site, 'Three parks');
     check(dir, site.file, before, 'Three parks', commits + 2);
     step('a second publish, at phone width: one commit, one line');
     await page.close();

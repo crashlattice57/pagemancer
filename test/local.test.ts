@@ -68,6 +68,33 @@ test('undoing the first edit of a code file Git did not know about brings the fi
   assert.equal(await fs.readFile(join(dir, 'src/Home.tsx'), 'utf8'), '<h1>Before</h1>\n');
 });
 
+// `next dev` writes this file by itself when a site has none. It is nobody's work, so it is no part of a publish.
+test('the AGENTS.md Next.js writes on its own is left alone, and one with a person\'s words in it is kept in the history', async (t) => {
+  const dir = await fs.mkdtemp(join(tmpdir(), 'pm-next-notes-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  await fs.writeFile(join(dir, 'page.tsx'), '<h1>Before</h1>\n');
+  git('init', '-q', '-b', 'main');
+  git('add', '-A');
+  git('-c', 'user.name=Setup', '-c', 'user.email=setup@example.com', 'commit', '-q', '-m', 'The site as it is today');
+  const site = createLocalStorage({ dir });
+  const edit = async (to: string) => site.commit({ message: 'Edit', author, changes: [{ path: 'page.tsx', content: `<h1>${to}</h1>\n`, baseSha: (await site.read('page.tsx'))!.sha }] });
+
+  const block = (name: string, eol: string) => ['<!-- BEGIN:nextjs-agent-' + name + ' -->', '', '## Read the guide first', '', '<!-- END:nextjs-agent-' + name + ' -->'].join(eol);
+  for (const eol of ['\n', '\r\n']) {
+    await fs.writeFile(join(dir, 'AGENTS.md'), block('rules', eol) + eol + eol + block('upgrade', eol) + eol);
+    const commits = Number(git('rev-list', '--count', 'HEAD'));
+    await edit(eol === '\n' ? 'One' : 'Two');
+    assert.equal(Number(git('rev-list', '--count', 'HEAD')), commits + 1, 'one publish, one commit');
+    assert.equal(git('show', '--numstat', '--format=', 'HEAD'), '1\t1\tpage.tsx');
+    assert.equal(git('status', '--porcelain'), '?? AGENTS.md', 'the file is still there, for the developer to keep or not');
+  }
+
+  await fs.appendFile(join(dir, 'AGENTS.md'), '\nUse short sentences.\n');
+  await edit('Three');
+  assert.equal(git('ls-files', 'AGENTS.md'), 'AGENTS.md');
+});
+
 // Git for Windows is installed with this setting. It writes every file it puts back with Windows line endings.
 for (const [ends, eol] of [['Unix', '\n'], ['Windows', '\r\n']]) {
   test(`with core.autocrlf on, a page with ${ends} line endings keeps them through a publish and an undo`, async (t) => {
