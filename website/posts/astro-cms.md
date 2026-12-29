@@ -115,7 +115,7 @@ A picture edit follows the same pattern. The headless tool changes a remote fiel
 
 Click-to-edit depends on a clear path from the rendered page to the source. Text assembled by code from several values cannot be changed by clicking in Pagemancer. Content from a database or another service cannot be clicked either. In both cases, the editor offers Ask for a change.
 
-Astro has been edited and published on a sample site. Linux is supported and runs on every change. The full macOS check passed for version 0.8.2 and runs before each release. Windows is not supported, so use WSL.
+Astro has been edited and published on a sample site. Linux is supported and runs on every change. macOS and Windows are supported too, and the full check runs once on both before each release. On Windows, install Git for Windows first.
 
 For hosting, a developer-owned server or Docker has been run on a real deployment. Vercel static hosting has been run against a local stand-in. Netlify and Cloudflare Pages have been run on the development machine with each host's own local tool, through sign-in and the page list. Real deployments on Vercel, Netlify and Cloudflare have not been run.
 

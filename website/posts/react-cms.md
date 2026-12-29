@@ -105,7 +105,7 @@ If your project is on another framework, read the same comparison for [Next.js](
 
 Vite with React has been edited and published on the sample site. Running the editor on your own server has been done on a real deployment. Netlify and Cloudflare Pages were run with each host's own local tool, as far as the first sign-in and the page list, and a Vercel static site was run against a local stand-in. Real deployments on those three hosts have not been run yet.
 
-Linux and macOS are supported. On Windows, use WSL. The [status page](https://pagemancer.com/docs/status/) has the current list.
+Linux, macOS and Windows are supported. On Windows, install Git for Windows first. The [status page](https://pagemancer.com/docs/status/) has the current list.
 
 ## Next step
 

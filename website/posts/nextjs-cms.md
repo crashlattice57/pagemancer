@@ -102,7 +102,7 @@ A developer can fix the first case. We moved the whole sentence into `lib/parks.
 
 - Next.js, with one route, was run on a real deployment.
 - Real deployments on Vercel, Netlify and Cloudflare have not been run yet.
-- Linux and macOS are supported. On Windows, use WSL.
+- Linux, macOS and Windows are supported. On Windows, install Git for Windows first.
 
 The route needs the App Router. To edit a Pages Router preview or a static export, run Pagemancer as a separate server. The [install guide](https://pagemancer.com/docs/install/) covers live sites on a static host. The [status page](https://pagemancer.com/docs/status/) has the current test results and known limits.
 
