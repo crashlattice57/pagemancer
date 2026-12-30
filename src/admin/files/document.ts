@@ -55,7 +55,7 @@ export async function openSource(name: string, content: string): Promise<Documen
   const bytes = new TextEncoder().encode(content);
   if (bytes.length > LIMIT || content.includes('\0')) throw Error('Choose a UTF-8 page file up to 1.5 MB.');
   const entries = indexFile({ path: name, content }).filter(allowed);
-  if (!entries.length) throw Error('We couldn’t find editable wording here. Choose the file that contains the words you see on the page.');
+  if (!entries.length) throw Error('We couldn’t find editable wording here. Try a page with the words in the markup or Markdown. This editor skips scripts and data lists.');
   if (entries.length > MAX_WORDS) throw Error('This page has too many text fields. Choose a smaller file.');
   const digest = await crypto.subtle.digest('SHA-256', bytes);
   const fingerprint = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');

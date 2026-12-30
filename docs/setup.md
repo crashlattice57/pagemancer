@@ -4,7 +4,7 @@ If someone sent you an invitation, open that link and choose your password. On t
 
 ## Edit one page file without installing anything
 
-Open the [file editor](https://pagemancer.com/file/) and choose an HTML, JSX, TSX, Astro, Vue, Svelte, Markdown or MDX file. You can also save the editor as an HTML file and open it offline. It lists editable wording directly in the file. It doesn’t run the site or load content from elsewhere.
+Open the [file editor](https://pagemancer.com/file/) and choose an HTML, JSX, TSX, Astro, Vue, Svelte, Markdown or MDX file. You can also save the editor as an HTML file and open it offline. It lists text in page markup and Markdown, plus labels such as image descriptions. It skips words stored in scripts, data lists and other files. It doesn’t run the site.
 
 Click a line, change the words and choose **Apply edit**. Open **Review** to check the old and new text. You can revert individual edits, undo or redo. Choose **Download edited page** to save a copy. Keep the original, check the copy in your project and deploy it as usual. Closing the tab clears the edits.
 

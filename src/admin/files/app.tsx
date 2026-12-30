@@ -150,7 +150,7 @@ function App() {
           {sheet && <button disabled={busy} onClick={() => pick('match')}>Match with original file</button>}
         </div>
       </div> : <>
-        <p>{sheet ? 'Choose a line to edit. Review your changes, then return the updated sheet.' : 'Select a line to edit it. You’ll see the words written in this file. Content loaded from elsewhere stays out of the list.'}</p>
+        <p>{sheet ? 'Choose a line to edit. Review your changes, then return the updated sheet.' : 'Select a line to edit it. This list skips words stored in scripts, data lists or other files.'}</p>
         <input type="search" aria-label="Find wording" placeholder="Find wording" value={query} onInput={e => { setQuery(e.currentTarget.value); setLimit(size); }} />
         {!sheet && <details><summary>Work with someone else</summary>
           <p>A wording sheet contains this filename, the editable words and your edits. Check the wording before sharing. The other person can open it here without your code.</p>

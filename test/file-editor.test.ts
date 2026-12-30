@@ -59,3 +59,9 @@ test('a returned sheet cannot turn a paragraph into another block', async () => 
     assert.throws(() => exportPage(edited,edited.values),/Markdown edits/);
   }
 });
+
+test('the wording sheet excludes script strings and data lists in the same component', async () => {
+  const doc = await openSource('Home.tsx', 'const title = "Title in code"; const labels = ["Words in data"]; export default function Page() {return <main><h1>{title}</h1><p>Page introduction</p></main>}');
+  assert.deepEqual(doc.values, ['Page introduction']);
+  assert.doesNotMatch(writeSheet(doc,doc.values),/Title in code|Words in data/);
+});
