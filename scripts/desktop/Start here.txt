@@ -1,0 +1,13 @@
+Pagemancer for your computer
+
+You need Git and Node.js 20 or newer. Extract the whole ZIP outside your website folder.
+
+On Windows, open “Open Pagemancer.cmd”. On a Mac, open “Open Pagemancer.command”. On Linux, run the .command file in a terminal with Tk installed. These launchers are unsigned. If your computer blocks one, use the regular installation guide at https://pagemancer.com/docs/setup/.
+
+Choose “Three Parks” to practice, or choose a website folder you trust. A project can run its own startup script and needs its packages installed first. Keep the window open while you work.
+
+In your browser, choose a password and open “Edit the home page”. Click the heading and change a word. Press Publish to review it, then confirm. This saves a change in the folder on this computer. To put it back, open “History and undo”, check the newest change and choose Undo.
+
+To stop the editor, press Ctrl+C in the window that opened first. To come back, open the launcher and choose the same folder. Keep your site folder if you want to keep your edits.
+
+To let other people edit on the live website, follow https://pagemancer.com/docs/setup/.
