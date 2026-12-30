@@ -9,7 +9,7 @@
         <a class="btn line" href="/docs/setup/">See the setup</a>
       </div>
       <div class="cmd"><code data-command>npx pagemancer</code><button data-copy type="button"><span>Copy</span><span class="sr"> the command</span></button><span class="sr" role="status"></span></div>
-      <p class="cmd-note">Run it in your site’s folder. Nothing changes in your files until you publish.</p>
+      <p class="cmd-note">Run it in your site’s folder with Node.js 20+ and Git. Publish saves a local commit.</p>
       <p class="fine">No sign-up to try it. The code is on <a href="https://github.com/crashlattice57/pagemancer">GitHub</a>.</p>
     </div>
     <div class="demo" id="demo" role="img" aria-label="A client rewrites a heading on a park guide website. Publishing it changes one line in index.html.">
@@ -120,8 +120,11 @@ Author: Site owner
   <div class="wrap setup-grid">
     <div>
       <h2 data-e>One command opens it on your site</h2>
-      <p data-e>Run it in your site’s folder. It works out what the site is built with, starts it, and opens the editor. Your files stay as they are until you press Publish.</p>
-      <p data-e>When you want it on the live site, run the same command with setup at the end. It lists every file it would add and asks before writing.</p>
+      <p data-e>Open a terminal in the folder with your site’s files. Run the command, choose a password and click Edit the home page. Change a word and press Publish to review it.</p>
+      <p data-e>That first edit stays on your computer. To give a client access on their own site, run <code>npx pagemancer setup</code> and follow the steps for your host.</p>
+      <details class="invited"><summary>Someone invited you to edit?</summary>
+        <p>Open the private link they sent you and choose a password. You can skip the install. Open the page you want to change, click the words and choose Publish. You’ll see the old and new wording before you confirm. To put it back, go to History and choose Undo.</p>
+      </details>
       <a class="btn dark" href="/docs/setup/">Read the setup guide</a>
     </div>
     <div class="term-box"><pre class="term" tabindex="0"><code><b>$ <span data-command>npx pagemancer</span></b>
@@ -134,6 +137,22 @@ Pagemancer
   <i>Editor</i>    http://localhost:4700/pagemancer
 
 Your browser is opening.</code></pre><button data-copy type="button"><span>Copy</span><span class="sr"> the command</span></button><span class="sr" role="status"></span></div>
+  </div>
+</section>
+
+<section class="trial" id="trial">
+  <div class="wrap">
+    <h2>How far did you get on your own site?</h2>
+    <p>If you tried it, choose the last step you finished. We count your answer if visit counting is on. We don’t collect your site address or files.</p>
+    <div class="trial-options" role="group" aria-label="Last step completed on your own site">
+      <button type="button" data-trial="stuck">I couldn’t get it running</button>
+      <button type="button" data-trial="opened">I opened the editor</button>
+      <button type="button" data-trial="saved">I saved my first edit</button>
+      <button type="button" data-trial="live">My edit went live</button>
+      <button type="button" data-trial="handoff">My client published a change</button>
+    </div>
+    <p role="status" id="trial-result"></p>
+    <a href="/docs/install/" id="trial-guide" hidden>See the steps for your host</a>
   </div>
 </section>
 

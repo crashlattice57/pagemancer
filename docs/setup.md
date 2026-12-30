@@ -1,5 +1,9 @@
 # Set up Pagemancer
 
+If someone sent you an invitation, open that link and choose your password. On the overview, choose **Edit the home page**. Click the words, make your edit, then press **Publish** to review it. Confirm only the changes you want. Open **History** to see what changed or undo an edit.
+
+## Installing it yourself
+
 You need Git and Node.js 20 or newer. On an older Node.js every command stops with "Pagemancer needs Node.js 20 or newer." Work in the folder that contains your site's `package.json` or HTML pages.
 
 ## Open the editor on your computer
@@ -8,7 +12,7 @@ You need Git and Node.js 20 or newer. On an older Node.js every command stops wi
 npx pagemancer
 ```
 
-npm may ask to download it first. The command finds out what the site is built with, starts its dev server if it isn't running, and opens the editor. The setup code and the name and email from your Git settings are already filled in, so you only choose a password. If Git has no name or email yet, the editor asks for them too. Each publish becomes a Git commit in this folder. Press Ctrl+C to stop the editor and the site together, also while the site is still starting. A dev server that does not stop when asked is ended after three seconds.
+npm may ask to download it first. The command detects your site and opens the editor. It reuses a running server when it can confirm the project folder. If your site is already running and Pagemancer can’t identify it, use the --proxy option below. The setup code and the name and email from your Git settings are already filled in, so you only choose a password. If Git has no name or email yet, the editor asks for them too. Each publish becomes a Git commit in this folder. Visitors see the change only after you push or deploy it. Press Ctrl+C to stop the editor and the site together, also while the site is still starting. A dev server that does not stop when asked is ended after three seconds.
 
 - Add a folder to open another site, such as `../shop`.
 - `--proxy http://localhost:3000` uses a site that is already running at that address.
@@ -42,6 +46,8 @@ A line that starts with `Check` is a warning and the editor still opens. "These 
 For a failure the command has no sentence for, it prints "That did not work:" and what the system reported. Set `PAGEMANCER_DEBUG=1` to see the full error.
 
 ## Put the editor on your live site
+
+Have the site’s hosting account handy. For GitHub storage, use a private repository and check which branch the host publishes. Test on a preview first.
 
 ```sh
 npx pagemancer setup
@@ -99,6 +105,12 @@ Use the final hostname, including `www` if the site redirects there. The check r
 New installations use `/pagemancer`. An earlier install without a `basePath` keeps `/site-admin`. Check it with `--path /site-admin`. To move it, change `basePath` and the route or proxy together, then redirect old bookmarks to the new page. The settings file keeps its name, `site-admin.config.json`.
 
 For a static shell with a separate hub, sign in through the site and open the page list to check the connection. The command checks same-origin installs only. When testing publishing, confirm the edited text appears in a signed-out browser after the host rebuilds, then try Undo in History.
+
+## Give someone access
+
+1. Open **People** on the deployed site and choose **Invite someone**. Choose **Editor** for a person who changes the wording or pictures.
+2. Share the sign-in link privately. It works once and expires after three days. You can make a new one in **People**.
+3. Have the editor make a small change on a preview. Check the updated page in a signed-out browser. Go to **History**, choose **See what changed** and **Undo**, then check that the original is back.
 
 ## Choose where edits go
 

@@ -59,6 +59,7 @@ function toggle(v) {
   refresh();
 }
 const start = from => {
+  if (!on) count('demo-start', from);
   toggle(true);
   const el = $('[data-e]', from.closest('section')); el.focus({ preventScroll: true });
   const r = document.createRange(); r.selectNodeContents(el); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r);
@@ -110,4 +111,24 @@ $('#confirm').onclick = () => {
   const set = changed().map(el => { const was = live.get(el); live.set(el, read(el)); return [el, was]; });
   if (set.length) { history.push(set); count('demo-publish', set[0][0]); } dlg.close(); refresh('Published, in this tab only');
 };
-$('#undo').onclick = () => { const set = history.pop(); for (const [el, was] of set) { write(el, was); live.set(el, was); } set[0][0].scrollIntoView({ block: 'center' }); refresh('Last publish undone'); };
+$('#undo').onclick = () => { const set = history.pop(); for (const [el, was] of set) { write(el, was); live.set(el, was); } set[0][0].scrollIntoView({ block: 'center' }); refresh('Last publish undone'); count('demo-undo', set[0][0]); };
+
+// A voluntary report is distinct from editing the demo. Never infer an install from a visit.
+const outcomes = {
+  stuck: 'Check that you have Git and Node.js 20 or newer. Run the command in the folder with your site’s files.',
+  opened: 'Choose Edit the home page and click a heading. Press Publish to review the change.',
+  saved: 'The change is on your computer. Push or deploy the commit to update the live page.',
+  live: 'To give a client access, open People and choose Invite someone.',
+  handoff: 'You can see who changed the page and undo an edit in History.',
+};
+let answered = false;
+for (const button of $$('[data-trial]')) button.onclick = () => {
+  const outcome = button.dataset.trial;
+  if (answered || !Object.hasOwn(outcomes, outcome)) return;
+  answered = true;
+  for (const b of $$('[data-trial]')) b.disabled = true;
+  button.classList.add('chosen');
+  $('#trial-result').textContent = outcomes[outcome];
+  $('#trial-guide').hidden = !['stuck', 'saved'].includes(outcome);
+  count('own-site-' + outcome, button);
+};
