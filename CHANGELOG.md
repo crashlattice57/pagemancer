@@ -1,5 +1,9 @@
 # Changes
 
+## 0.8.19
+
+- After your first publish on your own computer, the window also says that hosted Pagemancer is on the way, with a link to get one email when it opens. It is a plain link: the editor still sends nothing from your computer. A site where you have run setup, a live site and people you invited don't see it.
+
 ## 0.8.18
 
 - On a Next.js site without an `AGENTS.md`, the first publish makes one commit again. Next.js 16.5 and newer writes that file by itself when the site starts, and the editor saved it in a second commit beside yours. The file now stays in your folder, and you decide whether to add it. An `AGENTS.md` with your own words in it is saved in the history as before.

@@ -373,6 +373,7 @@ for (const kind of ['html', 'source']) {
     await ask('POST', 'setup', { code, name: 'A', email: 'a@example.invalid', password: 'long-enough-1' });
     const boot = await ask('GET', 'boot');
     assert.equal(boot.local, true);
+    assert.equal(boot.fresh, undefined, 'a site with settings is not somebody trying it out');
     assert.equal(boot.liveUrl, home, 'links open the site on this computer');
     assert.equal(boot.publicUrl, live.url, 'the saved address is only named for the sitemap and for addresses written into pages');
     const { sha } = await ask('GET', `file?path=${file}`);

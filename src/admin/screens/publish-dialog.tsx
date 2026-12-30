@@ -18,6 +18,7 @@ import { codeWords, fileLabel, siteBase } from '../lib.ts';
 import { pageUrlFor } from './editor.tsx';
 import { pageFromHash } from '../editor/live-editor.ts';
 import { words } from '../wording.ts';
+import { firstTry, LocalDone } from './local-done.tsx';
 
 interface Row {
   before: string;
@@ -100,7 +101,7 @@ export function PublishDialog({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState('');
   const [need, setNeed] = useState<PendingConflict[] | null>(null);
   const [choices, setChoices] = useState<Record<string, ('mine' | 'theirs')[]>>({});
-  const [done, setDone] = useState<{ path: string | null; live: 'waiting' | 'yes' | 'slow' | 'unchecked' | 'building' | 'local'; merged: string[]; held?: boolean; incomplete?: string[] } | null>(null);
+  const [done, setDone] = useState<{ path: string | null; live: 'waiting' | 'yes' | 'slow' | 'unchecked' | 'building' | 'local'; merged: string[]; held?: boolean; incomplete?: string[]; hosted?: boolean } | null>(null);
   const [waited, setWaited] = useState(0);
   const [notice, setNotice] = useState('');
   const [impact, setImpact] = useState<ImpactMap | null>(null);
@@ -247,7 +248,7 @@ export function PublishDialog({ onClose }: { onClose: () => void }) {
     // A site built from code rebuilds itself after a change, and there is no single file to watch for.
     const rebuilds = !r.live && boot.mode === 'source' && (r.published || []).some((p) => latest[p]);
     // On a developer's own computer nothing is live and nothing rebuilds: the change is a commit in the folder.
-    if (boot.local) return setDone({ path: first, live: 'local', merged: r.merged || [], held, incomplete });
+    if (boot.local) return setDone({ path: first, live: 'local', merged: r.merged || [], held, incomplete, hosted: firstTry(boot) });
     setDone({ path: first, live: first ? 'waiting' : rebuilds ? 'building' : 'yes', merged: r.merged || [], held, incomplete });
     if (first) {
       const live = await waitUntilLive(first, setWaited);
@@ -290,10 +291,7 @@ export function PublishDialog({ onClose }: { onClose: () => void }) {
         }
       >
         {done.live === 'local' ? (
-          <div>
-            <b>Saved as a Git commit in this folder. Push or deploy it the way you usually do to put it on your live site.</b>
-            <div class="muted small">To let people edit the live site themselves, run <code>npx pagemancer setup</code></div>
-          </div>
+          <LocalDone hosted={!!done.hosted} />
         ) : done.live === 'waiting' ? (
           <div class="row">
             <span class="spin" />

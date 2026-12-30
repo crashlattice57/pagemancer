@@ -216,6 +216,9 @@ async function change(page, admin, { source, component }, now) {
     await picture(page, 'not-published');
     throw new Error('The publish did not finish. The window says:\n' + (await dialog.allInnerTexts()).join('\n'), { cause: error });
   });
+  // The first publish in a folder without setup also says that a hosted version is coming. The link is looked at, never opened.
+  await dialog.getByText('npx pagemancer setup').waitFor();
+  assert.equal(await dialog.getByRole('link', { name: 'Get one email when it opens' }).getAttribute('href'), 'https://pagemancer.com/?from=local-publish#hosted');
   await picture(page, 'published');
 }
 

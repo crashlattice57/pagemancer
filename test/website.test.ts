@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
+import { runInNewContext } from 'node:vm';
 
 // A sibling of website/ shares its real docs and brand, but never reads or writes the site's posts or out/.
 function website(t: TestContext) {
@@ -181,6 +182,34 @@ test('website: links to the setup guide and the repository are counted with the 
   assert.doesNotMatch(read('docs/setup/index.html'), /setup-click/);
   for (const path of ['index.html', 'blog/maps/index.html', 'docs/status/index.html', 'docs/index.html']) {
     for (const [link] of read(path).matchAll(/<a [^>]*href="(?:(?:https:\/\/pagemancer\.com)?\/docs\/setup\/|https:\/\/github\.com\/crashlattice57\/pagemancer)[^>]*>/g)) assert.match(link, /data-umami-event=/);
+  }
+});
+
+test('website: the hosted form says when somebody came from a publish on their own computer', async t => {
+  const { build, read } = website(t);
+  build();
+  const html = read('index.html');
+  const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).find(s => s.includes('form.join'))!;
+  assert.match(html, /<form class="join" data-site="pagemancer" data-source="home-hosted"/);
+  assert.match(html, /<input type="hidden" name="source" value="home-hosted">/);
+  for (const [search, source] of [['', 'home-hosted'], ['?from=local-publish', 'local-publish'], ['?from=somewhere', 'home-hosted']]) {
+    const field = { value: 'home-hosted' };
+    const message = { textContent: '' };
+    let submit: (e: unknown) => void = () => undefined;
+    const form = {
+      dataset: { site: 'pagemancer', source: 'home-hosted' }, elements: { source: field }, action: 'https://list.example.invalid', email: { value: 'a@example.invalid' }, company: { value: '' },
+      querySelector: (s: string) => (s === 'button' ? {} : message), addEventListener: (_: string, f: typeof submit) => (submit = f),
+    };
+    const sent: { source: string }[] = [];
+    const counted: unknown[] = [];
+    const umami = { track: (name: string, data: unknown) => counted.push([name, data]) };
+    runInNewContext(script, { location: { search }, URLSearchParams, window: { umami }, umami, Date, JSON, document: { querySelectorAll: () => [form] },
+      fetch: async (_: string, o: { body: string }) => (sent.push(JSON.parse(o.body)), { json: async () => ({ ok: true, message: 'Check your email.' }) }) });
+    submit({ preventDefault() {} });
+    await new Promise(ok => setTimeout(ok, 5));
+    assert.equal(field.value, source, search);
+    assert.equal(sent[0].source, source, search);
+    assert.equal(JSON.stringify(counted), JSON.stringify([['hosted-signup', { from: source }]]));
   }
 });
 

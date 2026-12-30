@@ -45,6 +45,8 @@ export interface AppDeps {
   fetch?: typeof fetch;
   /** The editor runs on somebody's own computer, started by the plain command. Nothing here is live, and nothing may leave for the live site. */
   local?: boolean;
+  /** Only with `local`: the folder has no settings file, so setup has not been run there. */
+  fresh?: boolean;
   /** Only with `local`: the command that makes a link for a new password. `named` when nobody but this computer can reach the editor, so the account may be named. */
   reset?: { command: string; named: boolean };
 }
@@ -416,7 +418,7 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
         storage: storage.kind,
         version: deps.version,
         // On somebody's own computer every link opens the site there. The saved address is only for reading its sitemap and for addresses written into pages.
-        ...(deps.local ? { local: true, liveUrl: siteOrigin(req), publicUrl: cfg.liveUrl } : { liveUrl: cfg.liveUrl }),
+        ...(deps.local ? { local: true, liveUrl: siteOrigin(req), publicUrl: cfg.liveUrl, ...(deps.fresh ? { fresh: true } : {}) } : { liveUrl: cfg.liveUrl }),
         ...(reset ? { reset: { command: reset.command, email: people.length === 1 ? people[0].email : '' } } : {}),
         sitemap: cfg.sitemap,
         cleanUrls: cfg.cleanUrls,

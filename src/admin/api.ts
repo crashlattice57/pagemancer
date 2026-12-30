@@ -30,6 +30,8 @@ export interface Boot {
    * commit in the folder and nothing is live until the developer pushes or deploys it.
    */
   local?: boolean;
+  /** Only with `local`: the folder has no settings file, so setup has not been run there. */
+  fresh?: boolean;
   /** Only with `local`, and only for a page open on that same computer: the command for a new password, and the one account there is. */
   reset?: { command: string; email: string };
   liveUrl: string;

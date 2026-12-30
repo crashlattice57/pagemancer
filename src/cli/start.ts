@@ -231,6 +231,8 @@ export async function runStart(args: string[], flags: Flags): Promise<void> {
   const overrides: Record<string, unknown> = saved ? { ...ON_THIS_COMPUTER } : settingsFor(site, 'local', '');
   // The live site's address and webhook in the settings are left alone while the editor runs here.
   overrides.local = true;
+  // No settings file: this folder is being tried out, and nobody has run setup in it.
+  overrides.fresh = !saved;
 
   console.log(`\nPagemancer\n\n  Site      ${site.label}${saved ? `, with the settings in ${CONFIG_FILE}` : ''}`);
   // The pages that are edited: the folder the settings name when there are settings, the one found otherwise.

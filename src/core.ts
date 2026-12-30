@@ -42,6 +42,7 @@ export function createAdmin(
     components: modules.components,
     // Set by the start command only. The settings file is not allowed to say it.
     local: settings.local === true,
+    fresh: settings.local === true && settings.fresh === true,
     reset: settings.local === true ? settings.reset as AppDeps['reset'] : undefined,
     allowedOrigins: Array.isArray(settings.allowedOrigins) ? settings.allowedOrigins as string[] : [],
   });
