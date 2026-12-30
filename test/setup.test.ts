@@ -401,3 +401,26 @@ test('every Wrangler settings file is recognised as Cloudflare', t => {
     assert.equal(detect(dir).host, 'cloudflare', name);
   }
 });
+
+test('Vercel fills in a missing editor route and leaves conflicting routing alone', async t => {
+  const dir = temp(t);
+  writeFileSync(join(dir, 'index.html'), '<h1>Three parks</h1>');
+  const file = join(dir, 'vercel.json');
+  const options = { host: 'vercel' as const, repo: 'owner/guide', branch: 'main' };
+  for (const rewrites of [{}, [{ source: '/pagemancer', destination: '/other' }],
+    [{ source: '/pagemancer/:path*', destination: '/other' }]]) {
+    const original = JSON.stringify({ rewrites });
+    writeFileSync(file, original);
+    const plan = await planSetup(dir, options);
+    assert.match(plan.blockers.join(' '), /vercel.json/);
+    assert.throws(() => applySetup(plan));
+    assert.equal(readFileSync(file, 'utf8'), original);
+    assert.ok(!existsSync(join(dir, 'api')));
+  }
+  const home = { source: '/pagemancer', destination: '/api/site-admin' };
+  writeFileSync(file, JSON.stringify({ rewrites: [home] }));
+  applySetup(await planSetup(dir, options));
+  const routes = JSON.parse(readFileSync(file, 'utf8')).rewrites;
+  assert.deepEqual(routes, [{ source: '/pagemancer/:path*', destination: '/api/site-admin?__path=:path*' }, home]);
+  assert.deepEqual(applySetup(await planSetup(dir, options)), []);
+});

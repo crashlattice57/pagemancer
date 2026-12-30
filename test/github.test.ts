@@ -1,5 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { createServer } from 'node:http';
+import { planSetup, applySetup } from '../src/cli/setup.ts';
+import { verifyDeployment } from '../src/cli/verify.ts';
 import { randomUUID } from 'node:crypto';
 import { createAdmin } from '../src/core.ts';
 import { gzipSync } from 'node:zlib';
@@ -212,7 +219,7 @@ function fakeGitHub(extra: { timeout?: number } = {}) {
   const site = createGitHubStorage({ ...opts, branch: 'main', root: 'web' });
   const state = createBranchState({ ...opts, branch: 'state' });
   return {
-    site, state, stats, refs, snapshot, commits, move, blobs,
+    site, state, stats, refs, snapshot, commits, move, blobs, fake,
     onRef(fn: () => void) { race = fn; },
     /** Answer some requests in place of the double, to play a GitHub that is failing. */
     answer(fn: Intercept | undefined) { intercept = fn; },
@@ -568,3 +575,77 @@ test('sign-ins are refused on a public repository even when their branch is alre
   await fake.state.update('requests', () => []);
   assert.equal(asked, 2, 'once while public, once while private');
 });
+
+// Run each generated function, with only the provider transport replaced. No public host or token.
+for (const host of ['vercel', 'netlify', 'cloudflare'] as const) {
+  test(host + ' generated install, sign-in, publish, history, undo and private access', async t => {
+    const dir = mkdtempSync(join(tmpdir(), 'pm-host-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
+    const before = '<!doctype html><html><head><title>Parks</title></head><body><h1>Three parks</h1></body></html>';
+    writeFileSync(join(dir, 'index.html'), before);
+    writeFileSync(join(dir, 'package.json'), '{"type":"module"}');
+    const options = { host, repo: 'example/site', branch: 'main' };
+    const plan = await planSetup(dir, options);
+    assert.deepEqual(plan.blockers, []);
+    applySetup(plan);
+    assert.deepEqual(applySetup(await planSetup(dir, options)), []);
+    const handler = await import(pathToFileURL(join(dir, plan.files[1].path)).href);
+    const git = fakeGitHub();
+    git.move('main', 'index.html', before);
+    const vars = { SITE_ADMIN_SECRET: randomUUID(), SITE_ADMIN_GITHUB_TOKEN: 'test', SITE_ADMIN_SETUP_CODE: randomUUID() };
+    const env = { ...process.env };
+    const native = globalThis.fetch;
+    t.after(() => { process.env = env; globalThis.fetch = native; });
+    Object.assign(process.env, vars);
+    globalThis.fetch = (url, init) => {
+      const prefix = 'https://api.github.com/repos/example/site';
+      assert.ok(String(url).startsWith(prefix));
+      return git.fake(String(url).replace(prefix, 'https://fake.invalid/api/v3/repos/example/site'), init);
+    };
+    const server = createServer((req, res) => { void handler.default(req, res); });
+    const origin = 'https://parks.example.org';
+    let local = '';
+    if (host === 'vercel') {
+      await new Promise<void>(ok => server.listen(0, '127.0.0.1', ok));
+      t.after(() => { server.close(); });
+      const addr = server.address();
+      assert.ok(addr && typeof addr !== 'string');
+      local = 'http://127.0.0.1:' + addr.port;
+    }
+    async function send(url: string, init?: RequestInit): Promise<Response> {
+      if (host === 'vercel') {
+        const u = new URL(url);
+        u.searchParams.set('__path', u.pathname.slice('/pagemancer/'.length));
+        const headers = new Headers(init?.headers);
+        headers.set('x-forwarded-host', new URL(origin).host);
+        headers.set('x-forwarded-proto', 'https');
+        return native(local + '/api/site-admin' + u.search, { ...init, headers });
+      }
+      const request = new Request(url, init);
+      return host === 'netlify' ? handler.default(request) : handler.onRequest({ request, env: vars });
+    }
+    const api = (name: string, data?: object, cookie = '') => send(origin + '/pagemancer/api/' + name, {
+      method: data ? 'POST' : 'GET', headers: { 'x-site-admin': '1', 'content-type': 'application/json', cookie, origin },
+      body: JSON.stringify(data),
+    });
+    const verify = () => verifyDeployment(origin, '/pagemancer', (url, init) => send(String(url), init));
+    await assert.rejects(verify(), /first owner/);
+    const owner = await api('setup', { ...author, code: vars.SITE_ADMIN_SETUP_CODE, password: randomUUID() });
+    assert.equal(owner.status, 200, await owner.text());
+    const cookie = owner.headers.getSetCookie()[0].split(';')[0];
+    assert.equal((await verify()).address, origin + '/pagemancer');
+    const read = async () => (await (await api('file?path=index.html', undefined, cookie)).json());
+    const file = await read();
+    assert.equal(file.content, before);
+    const after = before.replace('Three parks', 'National parks');
+    const result = await api('publish', { message: 'Change heading', changes: [{ path: 'index.html', content: after, baseSha: file.sha }] }, cookie);
+    assert.equal(result.status, 200, await result.text());
+    assert.equal((await read()).content, after);
+    const history = await (await api('history', undefined, cookie)).json();
+    assert.equal(history.commits[0].id, git.refs.get('main'));
+    const undo = await api('revert', { id: history.commits[0].id }, cookie);
+    assert.equal(undo.status, 200, await undo.text());
+    assert.equal((await read()).content, before);
+    assert.equal((await api('site')).status, 401);
+  });
+}

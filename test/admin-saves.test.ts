@@ -1546,11 +1546,11 @@ test('every sentence about the live site has one for a developer\'s own computer
   fresh();
   const pairs: Record<keyof typeof WORDS, [string, string]> = {
     publish: ['Publish to the live site', 'Publish'],
-    matches: ['Matches the live site', 'Everything is published'],
-    pageMatches: ['Matches the live page', 'Everything is published'],
-    upToDate: ['The live site is up to date', 'Your site is up to date'],
-    allPublished: ['The live site is up to date', 'Everything is published'],
-    nothingWaiting: ['The live site matches everything you have changed.', 'Everything you have changed is published.'],
+    matches: ['Matches the live site', 'Saved on this computer'],
+    pageMatches: ['Matches the live page', 'Saved on this computer'],
+    upToDate: ['The live site is up to date', 'Your local copy is up to date'],
+    allPublished: ['The live site is up to date', 'Saved on this computer'],
+    nothingWaiting: ['The live site matches everything you have changed.', 'All your changes are saved on this computer.'],
     status: ['Live', 'On this computer'],
     untilPublish: ['Nothing goes live until you press Publish.', 'Nothing on the site changes until you press Publish.'],
     unseen: ['Visitors do not see these yet', 'Only in this browser until you publish'],
@@ -1665,16 +1665,17 @@ test('putting changes back goes round again when it was asked for meanwhile, and
   // Every round asks for another one, as a site that keeps changing would.
   ask = live.oneAtATime(async () => {
     rounds++;
-    await tick(1);
+    // Yield while the pass is in flight, without racing a wall-clock timer.
+    await Promise.resolve();
     ask();
   });
   ask();
   ask();
-  await tick(60);
+  await tick(0);
   assert.equal(rounds, 3);
   // It is not left switched off: the next change starts a new one.
   ask();
-  await tick(60);
+  await tick(0);
   assert.equal(rounds, 6);
 });
 

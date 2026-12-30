@@ -125,6 +125,8 @@ function nextFiles(dir: string, app: string, basePath: string, pkg: Record<strin
   return files;
 }
 
+class RoutingConflict extends Error {}
+
 /** The admin as a function on the site's own host, with its settings in the one file the host runs. */
 function hostFiles(dir: string, host: Detected['host'], site: Detected, basePath: string, pkg: Record<string, any>, config: object): { path: string; body: string; update?: boolean }[] {
   const at = (path: string) => (site.kind === 'html' && site.root !== '.' && host === 'vercel' && !existsSync(join(dir, 'vercel.json')) ? site.root + '/' : '') + path;
@@ -146,12 +148,23 @@ function hostFiles(dir: string, host: Detected['host'], site: Detected, basePath
       { source: basePath, destination: '/api/site-admin' },
       { source: basePath + '/:path*', destination: '/api/site-admin?__path=:path*' },
     ];
-    const have = Array.isArray(current.rewrites) ? current.rewrites as { source?: string }[] : [];
-    const ready = have.some(r => r.source === basePath);
+    const have = Array.isArray(current.rewrites) ? current.rewrites as { source?: string; destination?: string }[] : [];
+    // Never lose a custom routing table or leave half of the editor unreachable.
+    if (current.rewrites !== undefined && !Array.isArray(current.rewrites)) {
+      throw new RoutingConflict('Check the rewrites in ' + vercelFile + '. Pagemancer needs a list of routes.');
+    }
+    const missing = rules.filter(rule => {
+      const matches = have.filter(r => r?.source === rule.source);
+      if (matches.length > 1 || matches.some(r => r.destination !== rule.destination ||
+          Object.keys(r).some(k => k !== 'source' && k !== 'destination'))) {
+        throw new RoutingConflict(vercelFile + ' already routes ' + rule.source + ' elsewhere. Review that route before setup.');
+      }
+      return !matches.length;
+    });
     return [
       ...(installed ? [] : [{ path: at('api/_site-admin.mjs'), body: bundle() }]),
       { path: fn, body: intro + `import { vercel } from '${installed ? 'pagemancer/vercel' : './_site-admin.mjs'}';\n\n${settings}\nexport default vercel(settings);\n` },
-      ...(ready ? [] : [{ path: vercelFile, body: JSON.stringify({ ...current, rewrites: [...rules, ...have] }, null, 2) + '\n', update: true }]),
+      ...(!missing.length ? [] : [{ path: vercelFile, body: JSON.stringify({ ...current, rewrites: [...missing, ...have] }, null, 2) + '\n', update: true }]),
     ];
   }
   if (host === 'netlify') {
@@ -319,13 +332,22 @@ export async function planSetup(folder: string, options: SetupOptions = {}): Pro
   } else if (mode === 'function' && canFunction) {
     const taken = ['', 'public', 'static', site.root].map(f => join(dir, f, basePath.slice(1))).some(p => existsSync(p));
     if (taken) blockers.push('The site already uses ' + basePath + '. Check its files before installing Pagemancer.');
-    for (const file of hostFiles(dir, host, site, basePath, pkg, saved || config)) add(file.path, file.body, false, file.update);
+    try {
+      for (const file of hostFiles(dir, host, site, basePath, pkg, saved || config)) add(file.path, file.body, false, file.update);
+    } catch (e) {
+      if (!(e instanceof RoutingConflict)) throw e;
+      blockers.push(e.message);
+    }
     nextSteps.push('Commit the new files and push. When the host has built the site, open ' + basePath + ' on it and create the owner account with the setup code.');
   } else {
     nextSteps.push('Run ' + self() + ' in the project folder. It starts the site and opens the editor.');
   }
   nextSteps.push('After deploying and setting up the owner, run ' + self() + ' verify --url ' + (origin || 'https://your-site.example') +
     (basePath === DEFAULT_ADMIN_PATH ? '' : ' --path ' + basePath) + ' to check the sign-in page.');
+  if (mode !== 'standalone') {
+    nextSteps.push('Open People, choose Invite someone and select Editor. Share the one-time sign-in link privately.');
+    nextSteps.push('Before handing over the site, try a small edit on a preview. Check the result, then open History and choose Undo.');
+  }
   if (!blockers.length) pending.set(plan, { dir, files, token: storage === 'github' ? tokenLink(site.repo, site.siteName) : '' });
   return plan;
 }

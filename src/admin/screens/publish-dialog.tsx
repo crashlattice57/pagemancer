@@ -281,11 +281,12 @@ export function PublishDialog({ onClose }: { onClose: () => void }) {
     const href = siteBase(boot) + address;
     return (
       <Modal
-        title={done.live === 'yes' ? 'Published and live' : 'Published'}
+        title={done.live === 'local' ? 'Saved on this computer' : done.live === 'yes' ? 'Published and live' : 'Changes saved'}
         onClose={onClose}
         footer={
           <>
-            <a class="btn" href={href} target="_blank" rel="noopener">View the page</a>
+            <a class="btn" href={href} target="_blank" rel="noopener">{done.live === 'local' ? 'View local page' : 'View the page'}</a>
+            <Btn onClick={() => { onClose(); openPage('/history'); }}>History and undo</Btn>
             <Btn kind="primary" onClick={onClose}>Done</Btn>
           </>
         }
@@ -397,6 +398,7 @@ export function PublishDialog({ onClose }: { onClose: () => void }) {
       ) : (
         <>
           {notice ? <div class="banner">{notice}</div> : null}
+          {boot.local ? <p><b>Only on this computer.</b> Publishing saves your changes in this folder. Your website stays as it is until you deploy.</p> : null}
           <p class="muted">Switch off anything that is not ready. It stays here as an unpublished change.</p>
           {checking ? <div class="row" role="status"><span class="spin" />Checking which pages may change…</div> : null}
           {blocks.map((blk) => {

@@ -421,3 +421,23 @@ test('the start command, serve and hub all say when the network can reach the ed
     }
   }
 });
+
+test('a busy default port does not become a preview of another project', async t => {
+  const other = createHttpServer((_, res) => res.end('A different project'));
+  await new Promise<void>(ok => other.listen(0, '127.0.0.1', ok));
+  t.after(() => { other.close(); });
+  const busy = (other.address() as { port: number }).port;
+  const { dir, data, port } = await project(t, `
+    console.log('Local: http://127.0.0.1:' + busyPort() + ' is already taken');
+    function busyPort() { return process.argv.at(-1); }
+    setTimeout(() => require('http').createServer((_,res)=>res.end('Current site')).listen(0,'127.0.0.1',function(){
+      console.log('Local: http://127.0.0.1:'+this.address().port+'/')
+    }), 3300);
+  `, { scripts: { dev: 'node site.js --port ' + busy } });
+  const cli = run(t, [dir, '--no-open', '--port', String(port)], { SITE_ADMIN_DATA_DIR: data });
+  await until(() => cli.out.includes('Ctrl+C to stop'), () => cli.out);
+  assert.doesNotMatch(cli.out, /already started/);
+  assert.equal(await (await fetch('http://127.0.0.1:' + port)).text(), 'Current site');
+  cli.cli.kill('SIGINT');
+  await cli.done;
+});

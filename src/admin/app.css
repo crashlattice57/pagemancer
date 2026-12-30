@@ -335,7 +335,7 @@ a.stat:hover { border-color: var(--line-2); box-shadow: var(--shadow); transform
 .modal > header h2 { font-size: 17px; }
 .modal > header .btn.icon { width: 36px; min-height: 36px; }
 .modal > .content { padding: 2px 20px 20px; overflow: auto; display: flex; flex-direction: column; gap: 14px; }
-.modal > footer { display: flex; justify-content: flex-end; gap: 10px; padding: 14px 20px; border-top: 1px solid var(--line); background: #fafbfc; border-radius: 0 0 18px 18px; }
+.modal > footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; padding: 14px 20px; border-top: 1px solid var(--line); background: #fafbfc; border-radius: 0 0 18px 18px; }
 @keyframes sa-fade { from { opacity: 0; } }
 @keyframes sa-pop { from { opacity: 0; transform: translateY(10px) scale(0.975); } }
 @keyframes sa-rise { from { opacity: 0; transform: translateY(6px); } }

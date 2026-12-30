@@ -189,9 +189,8 @@ async function signedIn(page) {
 }
 
 /** Click the heading on the page, type another one, and publish it. */
-async function change(page, admin, { source, component }, now) {
-  await page.goto(admin + '#/pages');
-  await page.goto(admin + (source ? '#/live/%2F' : '#/edit/index.html'));
+async function change(page, { source, component }, now, owner = true) {
+  await page.getByRole('button', { name: 'Edit the home page', exact: true }).first().click();
   const heading = page.frameLocator('iframe.ed-frame').locator('h1').first();
   await heading.waitFor({ timeout: 90_000 });
   await page.waitForTimeout(2500);
@@ -209,6 +208,7 @@ async function change(page, admin, { source, component }, now) {
   await picture(page, 'changed');
   await page.getByRole('button', { name: /Publish/ }).first().click();
   const dialog = page.getByRole('dialog');
+  await dialog.getByText('Only on this computer.', { exact: true }).waitFor();
   // Words in a component may be on other pages too, so the review asks for a tick first.
   if (component) await dialog.getByRole('checkbox', { name: /Apply the shared changes/ }).check();
   await dialog.getByRole('button', { name: /^Publish/ }).last().click();
@@ -217,6 +217,12 @@ async function change(page, admin, { source, component }, now) {
     throw new Error('The publish did not finish. The window says:\n' + (await dialog.allInnerTexts()).join('\n'), { cause: error });
   });
   // The first publish in a folder without setup also says that a hosted version is coming. The link is looked at, never opened.
+  await dialog.getByText('Saved on this computer', { exact: true }).waitFor();
+  assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth), 'publish dialog fits the screen');
+  if (!owner) {
+    assert.equal(await dialog.getByRole('link', { name: 'Get one email when it opens' }).count(), 0);
+    return;
+  }
   await dialog.getByText('npx pagemancer setup').waitFor();
   assert.equal(await dialog.getByRole('link', { name: 'Get one email when it opens' }).getAttribute('href'), 'https://pagemancer.com/?from=local-publish#hosted');
   await picture(page, 'published');
@@ -230,6 +236,16 @@ function check(dir, file, before, now, commits) {
   assert.equal(git(dir, 'log', '-1', '--format=%an <%ae>|%(trailers:key=Site-Admin,separator=%x2C)'), 'Jane Doe <jane@example.com>|Site-Admin: jane@example.com');
   assert.equal(readFileSync(join(dir, file), 'utf8'), before.replace(WAS, now), 'the rest of the file, line endings included');
   assert.equal(git(dir, 'status', '--porcelain', '--', file), '', 'nothing left to commit');
+}
+
+async function undo(page) {
+  await page.getByRole('button', { name: 'History and undo' }).click();
+  const latest = page.locator('article.item').first();
+  await latest.getByRole('button', { name: 'See what changed' }).click();
+  await latest.locator('.now').first().waitFor();
+  await latest.getByRole('button', { name: 'Undo', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Undo', exact: true }).click();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
 }
 
 const SITES = {
@@ -308,14 +324,14 @@ try {
     await signedIn(page);
     step('one password field, and the account is made');
 
-    await change(page, admin, site, 'Parks of the west');
+    await change(page, site, 'Parks of the west');
     // A folder without a history gets one commit with the site as it was, and then the publish.
     const commits = (site.commits || 1) + 1;
     check(dir, site.file, before, 'Parks of the west', commits);
     step('one heading changed and published: one commit, one line, the Site-Admin line, line endings as they were');
 
-    const undone = await page.evaluate(async ([api, id]) => (await fetch(api, { method: 'POST', headers: { 'x-site-admin': '1' }, body: JSON.stringify({ id }) })).status, [admin + '/api/revert', git(dir, 'rev-parse', 'HEAD')]);
-    assert.equal(undone, 200, 'Undo');
+    await undo(page);
+    await until(() => git(dir, 'rev-list', '--count', 'HEAD') === String(commits + 1), () => 'Undo did not add a commit');
     assert.equal(readFileSync(join(dir, site.file), 'utf8'), before, 'after Undo the file is what it was, to the byte');
     step('Undo put the file back to the byte');
     await page.close();
@@ -338,9 +354,34 @@ try {
     await page.getByRole('button', { name: 'Save and sign in' }).click();
     await signedIn(page);
     step(`second start asks to sign in, and "${command}" gave a new password`);
-    await change(page, admin, site, 'Three parks');
+    await change(page, site, 'Three parks');
     check(dir, site.file, before, 'Three parks', commits + 2);
     step('a second publish, at phone width: one commit, one line');
+    if (!site.commits) {
+      await page.getByRole('dialog').getByRole('button', { name: 'Done', exact: true }).click();
+      await page.setViewportSize(DESKTOP);
+      await page.goto(admin + '#/');
+      await page.getByRole('link', { name: 'People', exact: true }).click();
+      await page.getByRole('button', { name: 'Invite someone' }).click();
+      await page.getByLabel('Name', { exact: true }).fill('Park editor');
+      await page.getByLabel('Email', { exact: true }).fill('park-editor@example.org');
+      await page.getByRole('button', { name: 'Create invitation link' }).click();
+      const invite = await page.getByLabel('Sign-in link', { exact: true }).filter({visible:true}).and(page.locator('input')).inputValue();
+      const guest = await browser.newPage({ viewport: PHONE });
+      await guest.goto(invite);
+      await guest.locator('input[autocomplete=name]').fill('Park editor');
+      await guest.locator('input[type=password]').fill('a-temporary-password');
+      await guest.getByRole('button', { name: 'Finish and open the admin' }).click();
+      await signedIn(guest);
+      assert.equal(await guest.locator('a[href="#/people"]').count(), 0);
+      await change(guest, site, 'Western national parks', false);
+      assert.equal(git(dir, 'log', '-1', '--format=%ae'), 'park-editor@example.org');
+      assert.equal(readFileSync(join(dir, site.file), 'utf8'), before.replace(WAS, 'Western national parks'));
+      await undo(guest);
+      assert.equal(readFileSync(join(dir, site.file), 'utf8'), before.replace(WAS, 'Three parks'));
+      await guest.close();
+      step('an invited editor in a fresh phone browser published and undid their own edit');
+    }
     await page.close();
     await stop();
   }

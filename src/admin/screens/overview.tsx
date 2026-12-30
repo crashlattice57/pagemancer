@@ -184,6 +184,7 @@ export function OverviewScreen({ onReview }: { onReview: () => void }) {
             <a href={siteBase(boot) || '/'} target="_blank" rel="noopener">{address}</a>
           </div>
           <h1>{first ? `${greeting()}, ${first}` : boot.siteName}</h1>
+          {boot.local ? <p>Publish saves changes on this computer. Push or deploy them separately to update your website.</p> : null}
           <p>
             {last
               ? `Last changed ${timeAgo(last.date)}${last.viaEditor ? ` by ${last.author || last.email}` : ' by a code update'}.`

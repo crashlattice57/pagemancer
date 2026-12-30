@@ -185,7 +185,7 @@ export function HistoryScreen() {
   return (
     <>
       <div class="page-head">
-        <div><h1>History</h1><p>Every change to the site, newest first. Any of them can be undone.</p></div>
+        <div><h1>History</h1><p>Changes appear newest first. Check what changed before you choose Undo.</p></div>
         <div class="row wrap" style="gap:6px">
           {['All changes', 'From the admin', 'From code'].map((f) => (
             <Btn key={f} style="padding:0 9px" aria-pressed={filter === f} kind={filter === f ? 'primary' : ''} onClick={() => setFilter(f)}>{f}</Btn>

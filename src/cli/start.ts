@@ -52,7 +52,7 @@ function ownServer(dir: string, url: string): boolean | null {
     if (!pids.length) return null;
     const folders = ask(['-a', '-d', 'cwd', '-Fn', '-p', pids.join(',')]).split('\n').filter((l) => l.startsWith('n')).map((l) => l.slice(1));
     const top = realpathSync(dir);
-    return folders.length ? folders.some((f) => f === top || f.startsWith(top + sep)) : null;
+    return folders.length ? folders.length === pids.length && folders.every((f) => f === top || f.startsWith(top + sep)) : null;
   } catch {
     return null;
   }
@@ -134,7 +134,7 @@ function onPath(cmd: string, cwd: string): boolean {
 }
 
 /** Start the site and wait until it answers. */
-async function startSite(dir: string, fallback: string, run: { cmd: string; args: string[] }, started: (child: ChildProcess) => void): Promise<{ url: string; child: ChildProcess }> {
+async function startSite(dir: string, fallback: string, busy: boolean, run: { cmd: string; args: string[] }, started: (child: ChildProcess) => void): Promise<{ url: string; child: ChildProcess }> {
   const windows = process.platform === 'win32';
   const absent = () => new Error(`${run.cmd} is not installed. Install it, or start the site yourself and add --proxy with its address.`);
   if (windows && !onPath(run.cmd, dir)) throw absent();
@@ -159,6 +159,8 @@ async function startSite(dir: string, fallback: string, run: { cmd: string; args
       rest = lines.pop()!.slice(-4000);
       for (const line of [...lines, rest]) {
         const a = addressIn(line);
+        // A warning can mention the occupied port before printing the new one.
+        if (a && busy && new URL(a.url).port === new URL(fallback).port) continue;
         if (a?.sure) found ||= a.url;
         else if (a) guess ||= a.url;
       }
@@ -177,7 +179,7 @@ async function startSite(dir: string, fallback: string, run: { cmd: string; args
     if (missing) throw absent();
     if (over) throw ended(over);
     // Prefer the line that says "Local". After a moment, any address it printed, then the usual one.
-    const url = found || (turn > 8 ? guess || fallback : '');
+    const url = found || (turn > 8 ? guess || (busy ? '' : fallback) : '');
     if (url && (await answers(url))) return { url, child };
     await new Promise((r) => setTimeout(r, 300));
   }
@@ -259,18 +261,18 @@ export async function runStart(args: string[], flags: Flags): Promise<void> {
     } else if (kind === 'source') {
       const busy = await answers(site.dev);
       const own = busy ? ownServer(dir, site.dev) : false;
-      if (own !== false) {
+      if (own === true) {
         proxy = site.dev;
-        console.log(`  Running   ${proxy}, already started${own ? '' : '. If that is another site, stop it and run this again'}`);
+        console.log(`  Running   ${proxy}, already started`);
       } else {
         const run = devCommand(dir);
         if (!run) throw new Error('This project has no "dev" or "start" script. Start the site yourself, then add --proxy with its address.');
         if (!packagesInstalled(dir)) throw new Error(`The site's own packages are not installed yet. Run "${run.cmd} install" here, then run this again.`);
         console.log(`  Starting  ${run.cmd} ${run.args.join(' ')}`);
         try {
-          ({ url: proxy } = await startSite(dir, site.dev, run, (c) => (child = c)));
+          ({ url: proxy } = await startSite(dir, site.dev, busy, run, (c) => (child = c)));
         } catch (e) {
-          throw busy ? new Error(`${(e as Error).message}\n\nAnother site is already using ${site.dev}. Stop it, then run this again.`) : e;
+          throw busy ? new Error(`${(e as Error).message}\n\nSomething already uses ${site.dev}. If that’s your site, run ${self()} --proxy ${site.dev}. Otherwise stop it and try again.`) : e;
         }
         console.log(`  Running   ${proxy}`);
       }

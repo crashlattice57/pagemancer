@@ -18,7 +18,7 @@ export function firstTry(boot: Pick<Boot, 'local' | 'fresh' | 'user'>): boolean 
 export function LocalDone({ hosted }: { hosted: boolean }) {
   return (
     <div>
-      <b>Saved as a Git commit in this folder. Push or deploy it the way you usually do to put it on your live site.</b>
+      <b>Saved as a Git commit in this folder. Push or deploy the commit to update your website.</b>
       <div class="muted small">To let people edit the live site themselves, run <code>npx pagemancer setup</code></div>
       {hosted ? <div class="muted small">Or skip the setup: hosted Pagemancer is on the way. <a href={HOSTED} target="_blank" rel="noopener noreferrer">Get one email when it opens</a></div> : null}
     </div>
