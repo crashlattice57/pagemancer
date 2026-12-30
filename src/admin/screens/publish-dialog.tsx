@@ -101,7 +101,7 @@ export function PublishDialog({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState('');
   const [need, setNeed] = useState<PendingConflict[] | null>(null);
   const [choices, setChoices] = useState<Record<string, ('mine' | 'theirs')[]>>({});
-  const [done, setDone] = useState<{ path: string | null; live: 'waiting' | 'yes' | 'slow' | 'unchecked' | 'building' | 'local'; merged: string[]; held?: boolean; incomplete?: string[]; hosted?: boolean } | null>(null);
+  const [done, setDone] = useState<{ path: string | null; live: 'waiting' | 'yes' | 'slow' | 'unchecked' | 'building' | 'local'; merged: string[]; held?: boolean; incomplete?: string[]; commit?: string; hosted?: boolean } | null>(null);
   const [waited, setWaited] = useState(0);
   const [notice, setNotice] = useState('');
   const [impact, setImpact] = useState<ImpactMap | null>(null);
@@ -248,7 +248,7 @@ export function PublishDialog({ onClose }: { onClose: () => void }) {
     // A site built from code rebuilds itself after a change, and there is no single file to watch for.
     const rebuilds = !r.live && boot.mode === 'source' && (r.published || []).some((p) => latest[p]);
     // On a developer's own computer nothing is live and nothing rebuilds: the change is a commit in the folder.
-    if (boot.local) return setDone({ path: first, live: 'local', merged: r.merged || [], held, incomplete, hosted: firstTry(boot) });
+    if (boot.local) return setDone({ path: first, live: 'local', commit: r.commit, merged: r.merged || [], held, incomplete, hosted: firstTry(boot) });
     setDone({ path: first, live: first ? 'waiting' : rebuilds ? 'building' : 'yes', merged: r.merged || [], held, incomplete });
     if (first) {
       const live = await waitUntilLive(first, setWaited);
@@ -292,7 +292,7 @@ export function PublishDialog({ onClose }: { onClose: () => void }) {
         }
       >
         {done.live === 'local' ? (
-          <LocalDone hosted={!!done.hosted} />
+          <LocalDone hosted={!!done.hosted} commit={done.commit} />
         ) : done.live === 'waiting' ? (
           <div class="row">
             <span class="spin" />

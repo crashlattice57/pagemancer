@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createServer } from 'node:http';
+import { spawn } from 'node:child_process';
 import { planSetup, applySetup } from '../src/cli/setup.ts';
 import { verifyDeployment } from '../src/cli/verify.ts';
 import { randomUUID } from 'node:crypto';
@@ -603,9 +604,57 @@ for (const host of ['vercel', 'netlify', 'cloudflare'] as const) {
       return git.fake(String(url).replace(prefix, 'https://fake.invalid/api/v3/repos/example/site'), init);
     };
     const server = createServer((req, res) => { void handler.default(req, res); });
-    const origin = 'https://parks.example.org';
+    // Vercel's CLI requires account access even for dev. Keep that path local.
+    const tool = host === 'vercel' ? undefined : process.env['PAGEMANCER_TEST_' + host.toUpperCase()];
+    let origin = 'https://parks.example.org';
+    if (tool) {
+      // Exercise the host's actual local router. Only the storage URL points to the test double.
+      const remote = createServer(async (req, res) => {
+        const parts: Buffer[] = [];
+        for await (const part of req) parts.push(part);
+        const body = Buffer.concat(parts).toString() || undefined;
+        const reply = await git.fake('https://fake.invalid/api/v3' + req.url, {
+          method: req.method, headers: req.headers as Record<string, string>, body,
+        });
+        res.writeHead(reply.status, { 'content-type': 'application/json' });
+        res.end(await reply.text());
+      });
+      await new Promise<void>(ok => remote.listen(0, '127.0.0.1', ok));
+      t.after(() => { remote.close(); });
+      const addr = remote.address();
+      assert.ok(addr && typeof addr !== 'string');
+      const entry = join(dir, plan.files[1].path);
+      const source = readFileSync(entry, 'utf8');
+      const apiUrl = 'http://127.0.0.1:' + addr.port;
+      assert.ok(source.includes('"type": "github"'));
+      writeFileSync(entry, source.replace('"type": "github"', '"type": "github", "apiUrl": "' + apiUrl + '"'));
+      const port = '4789';
+      origin = 'http://127.0.0.1:' + port;
+      mkdirSync(join(dir, 'site'));
+      writeFileSync(join(dir, 'site/index.html'), before);
+      if (host === 'netlify') writeFileSync(join(dir, 'netlify.toml'), '[build]\npublish="site"\nfunctions="netlify/functions"\n[dev]\nframework="#static"\nautoLaunch=false\n');
+      if (host === 'cloudflare') writeFileSync(join(dir, '.dev.vars'), Object.entries(vars).map(([k,v])=>k+'='+v).join('\n'));
+      const args = host === 'netlify' ? ['dev', '--offline', '--internal-disable-edge-functions', '--port', port] :
+        ['pages', 'dev', 'site', '--port', port, '--ip', '127.0.0.1', '--compatibility-flag', 'nodejs_compat', '--compatibility-date', '2026-01-01'];
+      const child = spawn(tool, args, { cwd: dir, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      let output = '';
+      for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => { output = (output + chunk).slice(-1400); });
+      t.after(async () => {
+        if (!child.pid) return;
+        try { process.kill(-child.pid, 'SIGTERM'); } catch {}
+        await new Promise(ok => setTimeout(ok, 600));
+        try { process.kill(-child.pid, 'SIGKILL'); } catch {}
+      });
+      let ready = false;
+      for (let n = 0; n < 120 && child.exitCode === null; n++) {
+        ready = await native(origin + '/').then(r => r.ok, () => false);
+        if (ready) break;
+        await new Promise(ok => setTimeout(ok, 250));
+      }
+      if (!ready) throw new Error(host + ' did not start: ' + Object.values(vars).reduce((s,v) => s.replaceAll(v,'[hidden]'),output));
+    }
     let local = '';
-    if (host === 'vercel') {
+    if (!tool && host === 'vercel') {
       await new Promise<void>(ok => server.listen(0, '127.0.0.1', ok));
       t.after(() => { server.close(); });
       const addr = server.address();
@@ -613,13 +662,19 @@ for (const host of ['vercel', 'netlify', 'cloudflare'] as const) {
       local = 'http://127.0.0.1:' + addr.port;
     }
     async function send(url: string, init?: RequestInit): Promise<Response> {
+      if (tool) return native(url, init);
       if (host === 'vercel') {
         const u = new URL(url);
-        u.searchParams.set('__path', u.pathname.slice('/pagemancer/'.length));
+        const routes = JSON.parse(readFileSync(join(dir, 'vercel.json'), 'utf8')).rewrites as { source: string; destination: string }[];
+        const rule = routes.find(r => r.source === u.pathname || (r.source.endsWith('/:path*') && u.pathname.startsWith(r.source.slice(0, -6))));
+        assert.ok(rule, 'no Vercel rewrite for ' + u.pathname);
+        const target = new URL(rule.destination.replace(':path*', u.pathname.slice('/pagemancer/'.length)), local);
+        assert.equal(target.pathname, '/api/site-admin');
+        for (const [key, value] of u.searchParams) target.searchParams.append(key, value);
         const headers = new Headers(init?.headers);
         headers.set('x-forwarded-host', new URL(origin).host);
         headers.set('x-forwarded-proto', 'https');
-        return native(local + '/api/site-admin' + u.search, { ...init, headers });
+        return native(target, { ...init, headers });
       }
       const request = new Request(url, init);
       return host === 'netlify' ? handler.default(request) : handler.onRequest({ request, env: vars });

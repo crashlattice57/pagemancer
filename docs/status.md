@@ -33,7 +33,7 @@ Nuxt, Remix and Gatsby use the same way of finding text. Automated tests cover t
 | Static hosting, with the hub on a server | Run against a local stand-in |
 | Deno and Bun | Not run |
 
-"This machine" is the Linux computer Pagemancer is developed on. A local stand-in is a server on that computer that behaves the way the host does. The Netlify and Cloudflare runs with the providers’ tools covered sign-in and the page list. A separate offline check runs the generated Vercel, Netlify and Cloudflare functions against a simulated GitHub repository. Each check installs twice, creates an owner, verifies the sign-in page, publishes an edit, reads History, undoes the change and checks that private pages still require sign-in. It doesn’t exercise the providers’ live routing or builds.
+"This machine" is the Linux computer Pagemancer is developed on. A local stand-in is a server on that computer that behaves the way the host does. With Netlify Dev and Cloudflare’s Wrangler running locally, we installed the editor twice, created an owner, checked the sign-in page, published an edit, read History and undid the change. Both required sign-in for private pages. Netlify used regular functions with edge functions off. For Vercel we ran the same checks using the generated routing rules and a local Node server. All three used a simulated GitHub repository. These checks don’t cover a deployment on the providers’ servers.
 
 The [install guide](install.md) has the steps for each host.
 

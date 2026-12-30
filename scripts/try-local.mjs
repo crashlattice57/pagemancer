@@ -189,7 +189,7 @@ async function signedIn(page) {
 }
 
 /** Click the heading on the page, type another one, and publish it. */
-async function change(page, { source, component }, now, owner = true) {
+async function change(page, siteDir, { source, component }, now, owner = true) {
   await page.getByRole('button', { name: 'Edit the home page', exact: true }).first().click();
   const heading = page.frameLocator('iframe.ed-frame').locator('h1').first();
   await heading.waitFor({ timeout: 90_000 });
@@ -218,7 +218,11 @@ async function change(page, { source, component }, now, owner = true) {
   });
   // The first publish in a folder without setup also says that a hosted version is coming. The link is looked at, never opened.
   await dialog.getByText('Saved on this computer', { exact: true }).waitFor();
+  const handoff = dialog.locator('summary').filter({ hasText: 'manage your website' });
+  await handoff.click();
+  assert.equal(await dialog.locator('details code').innerText(), git(siteDir, 'rev-parse', 'HEAD'));
   assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth), 'publish dialog fits the screen');
+  await handoff.click();
   if (!owner) {
     assert.equal(await dialog.getByRole('link', { name: 'Get one email when it opens' }).count(), 0);
     return;
@@ -324,7 +328,7 @@ try {
     await signedIn(page);
     step('one password field, and the account is made');
 
-    await change(page, site, 'Parks of the west');
+    await change(page, dir, site, 'Parks of the west');
     // A folder without a history gets one commit with the site as it was, and then the publish.
     const commits = (site.commits || 1) + 1;
     check(dir, site.file, before, 'Parks of the west', commits);
@@ -354,7 +358,7 @@ try {
     await page.getByRole('button', { name: 'Save and sign in' }).click();
     await signedIn(page);
     step(`second start asks to sign in, and "${command}" gave a new password`);
-    await change(page, site, 'Three parks');
+    await change(page, dir, site, 'Three parks');
     check(dir, site.file, before, 'Three parks', commits + 2);
     step('a second publish, at phone width: one commit, one line');
     if (!site.commits) {
@@ -374,7 +378,7 @@ try {
       await guest.getByRole('button', { name: 'Finish and open the admin' }).click();
       await signedIn(guest);
       assert.equal(await guest.locator('a[href="#/people"]').count(), 0);
-      await change(guest, site, 'Western national parks', false);
+      await change(guest, dir, site, 'Western national parks', false);
       assert.equal(git(dir, 'log', '-1', '--format=%ae'), 'park-editor@example.org');
       assert.equal(readFileSync(join(dir, site.file), 'utf8'), before.replace(WAS, 'Western national parks'));
       await undo(guest);
