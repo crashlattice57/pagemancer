@@ -98,13 +98,16 @@ If a developer is in the middle of a merge or rebase in that checkout, the admin
 
 ## A static site on Vercel
 
-`npx pagemancer setup` does all of this when it finds `vercel.json`:
+Run `npx pagemancer setup` in the project folder. Choose Vercel if prompted. Setup writes the function in `api/site-admin.mjs`. If your project doesn’t have Pagemancer installed, setup also copies the editor into `api/_site-admin.mjs`.
 
-- writes `api/site-admin.mjs`, the function that is the admin, with the settings inside it
-- copies the admin itself next to it as `api/_site-admin.mjs`, so the site needs no package install
-- adds two rewrites to `vercel.json` so `/pagemancer` reaches the function
+**Check both routes in `vercel.json` before you deploy.** Version 0.8.19 can skip the second route when the first already exists. The sign-in page may open while the rest of the editor fails to load. For the default editor address, the `rewrites` list needs both entries.
 
-Then:
+| Source | Destination |
+| --- | --- |
+| `/pagemancer` | `/api/site-admin` |
+| `/pagemancer/:path*` | `/api/site-admin?__path=:path*` |
+
+Keep your other routes. If either address already serves another page, choose a different editor path before continuing.
 
 1. In the Vercel project settings add three environment variables:
    - `SITE_ADMIN_SECRET`: at least 32 random characters. `npx pagemancer setup` shows a new one you can copy

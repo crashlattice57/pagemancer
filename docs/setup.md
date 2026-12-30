@@ -20,7 +20,12 @@ You need Git and Node.js 20 or newer. On an older Node.js every command stops wi
 npx pagemancer
 ```
 
-npm may ask to download it first. The command detects your site and opens the editor. It reuses a running server when it can confirm the project folder. If your site is already running and Pagemancer can’t identify it, use the --proxy option below. The setup code and the name and email from your Git settings are already filled in, so you only choose a password. If Git has no name or email yet, the editor asks for them too. Each publish becomes a Git commit in this folder. Visitors see the change only after you push or deploy it. Press Ctrl+C to stop the editor and the site together, also while the site is still starting. A dev server that does not stop when asked is ended after three seconds.
+npm may ask to download Pagemancer. It detects your site and opens the editor. If Git already has your name and email, all you need to do is choose a password. Otherwise the editor asks for those details too.
+
+**Check the page before you edit.** Version 0.8.19 can open another project if it’s already running at the same address. If the page looks wrong, press Ctrl+C. Start your site, open its local address in a browser and make sure it’s the right one. Then run `npx pagemancer --proxy http://localhost:3000` with your site’s address in place of the example.
+
+Publish saves a Git commit in this folder. Visitors see your changes after you push or deploy the site. Press Ctrl+C to close the editor. If Pagemancer started your site, it stops that too.
+
 
 - Add a folder to open another site, such as `../shop`.
 - `--proxy http://localhost:3000` uses a site that is already running at that address.
@@ -74,7 +79,7 @@ Setup checks the framework, hosting files, Git repository and existing settings.
 
 When edits go to GitHub, setup and doctor end with a link to GitHub's token form, already filled in. The link shows on every run while `SITE_ADMIN_GITHUB_TOKEN` is not set in your shell, also with `--yes` and when the output goes to a file or a script. After writing files in a terminal, setup also shows a new session secret and setup code to copy into your host. Those two appear once on your screen and are saved nowhere.
 
-On a folder where it finds no site, setup says so and stops before asking anything. Setup never commits, pushes or deploys. It won't replace an existing file. The one file it may change is `vercel.json`, where it adds two rewrites and keeps your other settings. If you already have a custom route or settings that disagree with your choices, review them first.
+On a folder where it finds no site, setup says so and stops before asking anything. Setup never commits, pushes or deploys. Setup can update `vercel.json`. If you use Vercel, [check both routes](install.md#a-static-site-on-vercel) before you deploy. Keep a copy of your existing settings.
 
 ## Check a site before installing
 
