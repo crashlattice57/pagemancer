@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { marked } from 'marked';
+import { buildFile } from './src/build-file.mjs';
 import { buildBlog, readPosts, esc, SITE } from './blog.mjs';
 const here = import.meta.dirname, out = path.join(here, 'out'), REPO = 'https://github.com/crashlattice57/pagemancer';
 const read = p => fs.readFileSync(path.join(here, p), 'utf8');
@@ -53,6 +54,7 @@ if (fs.existsSync(path.join(here, 'public'))) fs.cpSync(path.join(here, 'public'
 const asset = (name, text) => { const f = name.replace('.', '.' + crypto.createHash('sha256').update(text).digest('hex').slice(0, 8) + '.'); fs.writeFileSync(path.join(out, 'static', f), text); return '/static/' + f; };
 const css = asset('style.css', read('src/style.css') + (posts.length ? read('src/blog.css') : '')), js = asset('edit.js', read('src/edit.js'));
 fs.writeFileSync(path.join(out, 'favicon.svg'), mark);
+await buildFile(here, out, mark);
 
 const feed = '<link rel="alternate" type="application/rss+xml" title="Pagemancer blog" href="/blog/feed.xml">';
 const imageTags = post => {

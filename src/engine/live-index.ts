@@ -26,7 +26,8 @@ export function buildIndex(files: SourceFile[], imports?: Map<string, string[]>)
 }
 
 export function indexFile({ path, content }: SourceFile, imports?: string[]): SourceEntry[] {
-  if (!isIndexable(path, Buffer.byteLength(content))) return [];
+  const bytes = typeof Buffer === 'undefined' ? new TextEncoder().encode(content).length : Buffer.byteLength(content);
+  if (!isIndexable(path, bytes)) return [];
   const entries: SourceEntry[] = [];
   const emit: Emit = entry => entries.push({ file: path, ...entry, norm: normalize(entry.text) });
   emit.imports = imports;
