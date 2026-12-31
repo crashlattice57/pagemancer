@@ -2,7 +2,7 @@
 title: "Astro CMS: git-based, headless and click-to-edit compared"
 description: "Compare headless, git-based and click-to-edit CMS options for Astro, including what changes in your files and what your client sees."
 date: "2026-12-22"
-updated: "2026-12-22"
+updated: "2026-12-31"
 primary_keyword: "astro cms"
 cover: "/static/astro-cms.webp"
 cover_alt: "A person’s hands use a mouse beside a notebook and USB cable while a large monitor shows a text-free website layout with a selected content block."
@@ -62,9 +62,9 @@ The client edits the words and pictures on the rendered page instead of finding 
 
 Check how content-folder routes are found in [how Pagemancer finds Astro pages](https://pagemancer.com/docs/discovery/) before choosing this approach.
 
-## What Pagemancer edits in Astro 0.8.4
+## What Pagemancer edits in Astro
 
-Pagemancer 0.8.4 edits text, links, pictures, page names, front matter and content files in Astro projects.
+Pagemancer edits text, links, pictures, page names, front matter and content files in Astro projects.
 
 The same editing support covers content in components, data files, JSON, Markdown and MDX. Cards, list items and sections can be copied, moved and removed. Pages can be added from a copy and deleted.
 
@@ -117,7 +117,7 @@ Click-to-edit depends on a clear path from the rendered page to the source. Text
 
 Astro has been edited and published on a sample site. Linux is supported and runs on every change. macOS and Windows are supported too, and the full check runs once on both before each release. On Windows, install Git for Windows first.
 
-For hosting, a developer-owned server or Docker has been run on a real deployment. Vercel static hosting has been run against a local stand-in. Netlify and Cloudflare Pages have been run on the development machine with each host's own local tool, through sign-in and the page list. Real deployments on Vercel, Netlify and Cloudflare have not been run.
+For hosting, a developer-owned server or Docker has been run on a real deployment. So have Netlify and Cloudflare Pages, each with a plain HTML site: we published a heading, saw it on the live address after the next deploy and undid it from History. On those two hosts we haven't tested a site built from source, such as an Astro project, or one the host rebuilds from its repository by itself. Vercel static hosting has only been run against a local stand-in.
 
 The current details and publishing limits are kept on [the Pagemancer status page](https://pagemancer.com/docs/status/).
 
@@ -153,7 +153,7 @@ Use a git-based or click-to-edit CMS when posts should stay in `src/content/blog
 
 ### Can Pagemancer edit Astro front matter?
 
-Yes. Pagemancer 0.8.4 supports front matter and content files in Astro projects. It also edits text, links, pictures and page names when it can trace them to their source.
+Yes. Pagemancer supports front matter and content files in Astro projects. It also edits text, links, pictures and page names when it can trace them to their source.
 
 ### Is there an open source Astro CMS?
 

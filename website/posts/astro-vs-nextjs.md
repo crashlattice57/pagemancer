@@ -2,7 +2,7 @@
 title: "Astro vs Next.js for a client site: who edits after launch"
 description: "Astro vs Next.js for client work: which one fits the site, where the words live in each, and four ways a client can change them after you hand it over."
 date: "2026-12-29"
-updated: "2026-12-29"
+updated: "2026-12-31"
 primary_keyword: "astro vs next js"
 cover: "/static/astro-vs-nextjs.webp"
 cover_alt: "One person hands an open laptop showing a simple page layout to another across a wooden desk, beside a printed layout and a pencil."
@@ -90,7 +90,7 @@ We compare named tools for each framework in [the Astro CMS guide](https://pagem
 
 ## The same three edits in Astro and Next.js
 
-On December 29, 2026 we opened both versions of the park guide in Pagemancer 0.8.17. They ran Astro 7.5.1 and Next.js 16.5.1. In each one we changed the main heading, a park summary and a line of the trip checklist by clicking on the page.
+On December 29, 2026 we opened both versions of the park guide in Pagemancer. They ran Astro 7.5.1 and Next.js 16.5.1. In each one we changed the main heading, a park summary and a line of the trip checklist by clicking on the page.
 
 ![A park page open in the editor. The Yellowstone summary is selected, and a small panel holds the new wording with a note that other pages may use it too.](/static/astro-vs-nextjs-edit.webp)
 
@@ -126,7 +126,7 @@ The person editing did the same thing both times. Each publish was one commit wi
 
 We also clicked a sentence the editor can't change in either version: "Yellowstone became a national park in 1872." The code joins the park's name and year, so there is no single line to change. The editor offered **Ask for a change** instead. If your client will want to edit a sentence like that, write it out in full in the data file.
 
-The [status page](https://pagemancer.com/docs/status/) lists what is tested. Next.js with the editor's route has run on a real deployment. Real deployments on Vercel, Netlify and Cloudflare have not been run yet. If your Astro posts don't show up in the page list, [how pages are found](https://pagemancer.com/docs/discovery/) explains the folder names it looks for.
+The [status page](https://pagemancer.com/docs/status/) lists what is tested. Next.js with the editor's route has run on a real deployment. So have Netlify and Cloudflare Pages, each with a plain HTML site. A static site on Vercel has only been run against a local stand-in. If your Astro posts don't show up in the page list, [how pages are found](https://pagemancer.com/docs/discovery/) explains the folder names it looks for.
 
 ## Next step
 

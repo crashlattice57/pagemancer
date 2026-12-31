@@ -2,7 +2,7 @@
 title: "CMS for React: which kind fits a Vite marketing site"
 description: "Headless, file-based and click-to-edit CMS options for React compared, with the real Git diff from a Vite site whose words are in JSX."
 date: "2026-12-24"
-updated: "2026-12-24"
+updated: "2026-12-31"
 primary_keyword: "cms for react"
 cover: "/static/react-cms.webp"
 cover_alt: "A developer's hand on a mechanical keyboard at a sunlit wooden desk, with blurred lines of code on the monitor and an open folder beside it."
@@ -35,7 +35,7 @@ Open `src/` and search for a sentence your client will want to change.
 
 ## What click-to-edit does to a Vite and React site
 
-On December 24, 2026 we ran Pagemancer 0.8.11 on a copy of [our Vite and React sample](https://github.com/crashlattice57/pagemancer/blob/main/fixtures/README.md), a three-page national park guide that uses React Router. Nothing was prepared for the editor. It listed all three pages.
+On December 24, 2026 we ran Pagemancer on a copy of [our Vite and React sample](https://github.com/crashlattice57/pagemancer/blob/main/fixtures/README.md), a three-page national park guide that uses React Router. Nothing was prepared for the editor. It listed all three pages.
 
 Clicking the main heading opens a text box beside it:
 
@@ -103,7 +103,7 @@ If your project is on another framework, read the same comparison for [Next.js](
 
 ## Where it has been tested
 
-Vite with React has been edited and published on the sample site. Running the editor on your own server has been done on a real deployment. Netlify and Cloudflare Pages were run with each host's own local tool, as far as the first sign-in and the page list, and a Vercel static site was run against a local stand-in. Real deployments on those three hosts have not been run yet.
+Vite with React has been edited and published on the sample site. Running the editor on your own server has been done on a real deployment. Netlify and Cloudflare Pages were each run on a real deployment too, with a plain HTML site: we published a heading, saw it on the live address after the next deploy and undid it from History. On those two hosts we haven't tested a site built from source, such as a Vite project, or one the host rebuilds from its repository by itself. A Vercel static site was run against a local stand-in only.
 
 Linux, macOS and Windows are supported. On Windows, install Git for Windows first. The [status page](https://pagemancer.com/docs/status/) has the current list.
 

@@ -2,7 +2,7 @@
 title: "Next.js CMS: how to choose by where your content lives"
 description: "Payload, Sanity, TinaCMS, Keystatic, Decap, Pages CMS and Pagemancer compared for Next.js, with the real Git diff from a test edit."
 date: "2026-12-23"
-updated: "2026-12-23"
+updated: "2026-12-31"
 primary_keyword: "next.js cms"
 cover: "/static/nextjs-cms.webp"
 cover_alt: "A hand selects a landscape photo in a page layout on a tablet, beside printed layout sheets and a pencil on an oak desk."
@@ -55,7 +55,7 @@ If your posts share strict fields, pick one of these over Pagemancer. A form wit
 
 Many Next.js marketing sites have a heading in `app/page.tsx`, a tagline in a JSON file and a list of services in a TypeScript array. Pagemancer reads those files, matches them to the rendered page and lets your client click the words.
 
-To see what that does to the code, we ran Pagemancer 0.8.4 on a copy of its [sample Next.js site](https://github.com/crashlattice57/pagemancer/blob/main/fixtures/README.md), a small national park guide. We clicked and changed three pieces of text: the home page heading, the tagline and one park summary. Before anything is saved, the editor lists each change with the old and new wording.
+To see what that does to the code, we ran Pagemancer on a copy of its [sample Next.js site](https://github.com/crashlattice57/pagemancer/blob/main/fixtures/README.md), a small national park guide. We clicked and changed three pieces of text: the home page heading, the tagline and one park summary. Before anything is saved, the editor lists each change with the old and new wording.
 
 ![The Review and publish window lists old and new wording for two edits and marks both as shared content.](/static/nextjs-cms-review.webp)
 
@@ -101,7 +101,8 @@ A developer can fix the first case. We moved the whole sentence into `lib/parks.
 ## What is tested on Next.js
 
 - Next.js, with one route, was run on a real deployment.
-- Real deployments on Vercel, Netlify and Cloudflare have not been run yet.
+- Netlify and Cloudflare Pages were each run on a real deployment, with a plain HTML site.
+- A static site on Vercel was run against a local stand-in only.
 - Linux, macOS and Windows are supported. On Windows, install Git for Windows first.
 
 The route needs the App Router. To edit a Pages Router preview or a static export, run Pagemancer as a separate server. The [install guide](https://pagemancer.com/docs/install/) covers live sites on a static host. The [status page](https://pagemancer.com/docs/status/) has the current test results and known limits.
