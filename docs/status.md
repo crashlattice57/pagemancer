@@ -55,8 +55,8 @@ The checks below cover the published release. The desktop preview was tested on 
 
 <!-- systems -->
 - Linux: supported. It runs on every change.
-- macOS: supported. The full check passed there for 0.9.0. It runs once before each release, not on every change.
-- Windows: supported. The full check passed there for 0.9.0. In Command Prompt, with Git for Windows and Node.js 24, `npx pagemancer` also opened a plain HTML site, an Astro site, a Next.js site (App Router) and a Vite with React site in Chrome, and each changed heading was published as one commit with one changed line. The full check runs once before each release, not on every change.
+- macOS: supported. The full check passed there for 0.10.0. It runs once before each release, not on every change.
+- Windows: supported. The full check passed there for 0.10.0. In Command Prompt, with Git for Windows and Node.js 24, `npx pagemancer` also opened a plain HTML site, an Astro site, a Next.js site (App Router) and a Vite with React site in Chrome, and each changed heading was published as one commit with one changed line. The full check runs once before each release, not on every change.
 
 You also need Git and Node.js 20 or newer.
 
