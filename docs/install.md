@@ -100,7 +100,7 @@ If a developer is in the middle of a merge or rebase in that checkout, the admin
 
 Run `npx pagemancer setup` in the project folder. Choose Vercel if prompted. Setup writes the function in `api/site-admin.mjs`. If your project doesn’t have Pagemancer installed, setup also copies the editor into `api/_site-admin.mjs`.
 
-**Check both routes in `vercel.json` before you deploy.** Versions 0.8.19 and 0.9.0 can skip the second route when the first already exists. The sign-in page may open while the rest of the editor fails to load. For the default editor address, the `rewrites` list needs both entries.
+**On 0.9.0 or older, check both routes in `vercel.json` before you deploy.** Those versions can skip the second route when the first already exists. The sign-in page may open while the rest of the editor fails to load. From 0.10.0, setup adds the missing route, and it stops when the file already sends either address somewhere else. For the default editor address, the `rewrites` list needs both entries.
 
 | Source | Destination |
 | --- | --- |

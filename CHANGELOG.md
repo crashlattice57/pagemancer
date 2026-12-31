@@ -1,5 +1,14 @@
 # Changes
 
+## 0.10.0
+
+- `npx pagemancer` starts your own site when another project already answers at the usual local address. Before, the editor could open on that other project. The terminal shows the address it started. If the running site is yours, add `--proxy` with its address.
+- `npx pagemancer setup` on a Vercel site adds the second route when `vercel.json` already has the first. Before, the sign-in page could open while the rest of the editor failed to load. When `vercel.json` already sends `/pagemancer` somewhere else, or its `rewrites` isn’t a list, setup stops and names the route to review. It leaves the file as it is.
+- `npx pagemancer setup` tells you before you start when the site’s own packages aren’t installed, with the install command for your package manager. It also tells you when the project has no `dev` or `start` script.
+- On your own computer, the editor says where a publish goes. The window after a publish is titled **Saved on this computer** and says your website hasn’t changed yet. The first screen and the publish window say the same before you press the button. On a live site the wording is the same as before.
+- That window has a **History and undo** button. It also shows a change ID with a **Copy change ID** button, for the person who manages your website. It’s the ID of the Git commit.
+- After `setup` for a live site, the next steps name two more things: invite an editor under People, and try a small edit and an undo on a preview before you hand the site over.
+
 ## 0.9.0
 
 - Every publish and undo adds one line to its commit message, `Published-with: Pagemancer <version>`, after the `Site-Admin: <email>` line. The `Site-Admin` line is the same as before, and History doesn't show either one.

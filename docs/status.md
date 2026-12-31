@@ -49,7 +49,7 @@ The [install guide](install.md) has the steps for each host.
 
 ## Your computer
 
-The checks below cover the published release. The desktop preview and later changes to the editor were tested on Linux only. Testing files with Windows line endings on Linux doesn’t test the Windows launcher.
+The checks below cover the published release. The desktop preview was tested on Linux only. Testing files with Windows line endings on Linux doesn’t test the Windows launcher.
 
 <!-- systems -->
 - Linux: supported. It runs on every change.

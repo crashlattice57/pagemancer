@@ -44,7 +44,7 @@ npx pagemancer
 
 npm may ask to download Pagemancer. It detects your site and opens the editor. If Git already has your name and email, all you need to do is choose a password. Otherwise the editor asks for those details too.
 
-**Check the page before you edit.** Versions 0.8.19 and 0.9.0 can open another project if it’s already running at the same address. If the page looks wrong, press Ctrl+C. Start your site, open its local address in a browser and make sure it’s the right one. Then run `npx pagemancer --proxy http://localhost:3000` with your site’s address in place of the example.
+**On 0.9.0 or older, check the page before you edit.** Those versions can open another project if it’s already running at the same address. If the page looks wrong, press Ctrl+C. Start your site, open its local address in a browser and make sure it’s the right one. Then run `npx pagemancer --proxy http://localhost:3000` with your site’s address in place of the example. From 0.10.0 the editor starts your own site. `npx pagemancer version` prints the version you have.
 
 Publish saves a Git commit in this folder. Visitors see your changes after you push or deploy the site. Press Ctrl+C to close the editor. If Pagemancer started your site, it stops that too.
 
