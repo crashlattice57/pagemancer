@@ -89,3 +89,28 @@ test('source pages win over generated copies, including large build trees', asyn
   ]);
   assert.equal(folder.originalFolderIsBuild, true);
 });
+
+test('nested routes with build folder names survive both downloads', async () => {
+  for (const prefix of ['', 'example/']) {
+    const source = {
+      [prefix + 'src/pages/index.astro']: html,
+      [prefix + 'src/pages/build/index.astro']: html,
+      [prefix + 'src/content/out/help.md']: strToU8('# Keep this page'),
+      [prefix + 'images/dist/icon.png']: new Uint8Array([4, 3, 2, 1]),
+    };
+    const site = await fromZip(zipSync({ ...source, [prefix + 'dist/index.html']: html }));
+    const key = prefix + 'src/pages/build/index.astro';
+    assert.ok(site.pages.includes(key));
+    assert.equal(site.generatedCount, 1);
+    assert.deepEqual({ ...unzipSync(pack(site, new Map())) }, source);
+    const edited = strToU8(exportPage(await loadPage(site, key), ['Build a trail']));
+    assert.deepEqual({ ...unzipSync(pack(site, new Map([[key, edited]]))) }, { ...source, [key]: edited });
+  }
+  const picked = await fromFolder(
+    ['demo/pages/build/index.html', 'demo/pages/out/index.html'].map((path) =>
+      Object.assign(new File([html.slice()], 'index.html'), { webkitRelativePath: path }),
+    ),
+  );
+  assert.equal(picked.pages.length, 2);
+  assert.equal(picked.generatedCount, 0);
+});

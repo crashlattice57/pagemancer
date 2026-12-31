@@ -8,7 +8,7 @@ const broken = 'This ZIP is damaged or uses an unsupported format. Extract it on
 const excluded =
   /(^|\/)(?:\.git|node_modules|\.site-admin-data|\.env(?:\.[^/]*)?|\.ssh|\.npmrc|\.netrc|__MACOSX|\.DS_Store|[^/]+\.(?:pem|key|p12|pfx))(?:\/|$)/i;
 export const photo = /\.(?:jpe?g|png|webp|gif)$/i;
-export const generated = /(^|\/)(dist|build|_site|out|\.next)(\/|$)/i;
+const generated = /^(dist|build|_site|out|\.next)(\/|$)/i;
 export type Files = Map<string, Uint8Array>;
 export interface Site {
   files: Files;
@@ -125,7 +125,7 @@ function zipParts(bytes: Uint8Array): Part[] {
 export async function fromZip(bytes: Uint8Array) {
   if (bytes.length > maxBytes + 4 * 1024 * 1024) throw Error(tooBig);
   try {
-    return await collect(zipParts(bytes));
+    return await collect(zipParts(bytes), false, true);
   } catch (e) {
     if (e instanceof RangeError || e instanceof TypeError || e instanceof DOMException) throw Error(broken);
     throw e;
@@ -142,20 +142,28 @@ export async function fromFolder(files: File[]) {
     originalFolderIsBuild,
   );
 }
-async function collect(parts: Part[], originalFolderIsBuild = false): Promise<Site> {
+async function collect(parts: Part[], originalFolderIsBuild = false, zipped = false): Promise<Site> {
   const files: Files = new Map(),
     names = new Set<string>(),
     folders = new Set<string>();
   const included = parts.filter((f) => !excluded.test(f.path));
   const isPage = (path: string) => EXTENSIONS.split(',').some((ext) => path.toLowerCase().endsWith(ext));
-  const generatedCount = included.filter((f) => generated.test(f.path)).length;
+  // A ZIP may wrap the project in one directory. Directory picks already
+  // strip that level. A nested route like src/pages/build/ is always source.
+  const top = included[0]?.path.split('/')[0] || '';
+  const wrapped =
+    zipped &&
+    top &&
+    !generated.test(top) &&
+    !/^(src|app|pages|routes|content|public|assets|images|static)$/i.test(top) &&
+    included.every((f) => f.path.startsWith(top + '/'));
+  const output = (f: Part) => generated.test(wrapped ? f.path.slice(top.length + 1) : f.path);
+  const generatedCount = included.filter(output).length;
   const notes = /(^|\/)(readme|changelog|license|contributing|agents|claude)\.md$/i;
-  const hasSource = included.some(
-    (f) => !generated.test(f.path) && !notes.test(f.path) && isPage(f.path) && f.size <= LIMIT,
-  );
+  const hasSource = included.some((f) => !output(f) && !notes.test(f.path) && isPage(f.path) && f.size <= LIMIT);
   // Keep a standalone export editable. In a mixed project omit generated
   // copies so they cannot outrank source pages or exhaust the file limit.
-  const keep = hasSource ? included.filter((f) => !generated.test(f.path)) : included;
+  const keep = hasSource ? included.filter((f) => !output(f)) : included;
   let total = 0;
   if (keep.length > maxCount) throw Error(tooBig);
   for (const { path, size } of keep) {
