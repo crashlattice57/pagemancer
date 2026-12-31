@@ -22,6 +22,8 @@ const root = process.cwd();
 const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), 'pagemancer-try-')));
 const TRY = process.env.PAGEMANCER_TRY || 'npx pagemancer';
 const SHOTS = process.env.PAGEMANCER_SHOTS;
+const MADE_WITH = 'Pagemancer ' + JSON.parse(readFileSync('package.json', 'utf8')).version;
+const madeWith = dir => git(dir, 'log', '-1', '--format=%(trailers:key=Published-with,valueonly,separator=%x2C)');
 const WAS = 'Geysers, granite and sandstone';
 const sleep = ms => new Promise(done => setTimeout(done, ms));
 const step = text => console.log('  ' + text);
@@ -219,6 +221,11 @@ async function change(page, admin, { source, component }, now) {
   // The first publish in a folder without setup also says that a hosted version is coming. The link is looked at, never opened.
   await dialog.getByText('npx pagemancer setup').waitFor();
   assert.equal(await dialog.getByRole('link', { name: 'Get one email when it opens' }).getAttribute('href'), 'https://pagemancer.com/?from=local-publish#hosted');
+  // And a note on GitHub that says it worked. Also only looked at.
+  const note = new URL(await dialog.getByRole('link', { name: 'Tell us it worked' }).getAttribute('href'));
+  assert.equal(note.origin + note.pathname, 'https://github.com/crashlattice57/pagemancer/issues/new');
+  assert.match(note.searchParams.get('title'), /^It worked: [\w. ]+ on (macOS|Windows|Linux)$/);
+  assert.doesNotMatch(note.href, /jane|example\.com|My(%20|\+| )site|localhost/i);
   await picture(page, 'published');
 }
 
@@ -228,6 +235,7 @@ function check(dir, file, before, now, commits) {
   const lines = git(dir, 'show', '--numstat', '--format=', 'HEAD').split('\n');
   assert.deepEqual(lines, [`1\t1\t${file}`], 'one line of one file');
   assert.equal(git(dir, 'log', '-1', '--format=%an <%ae>|%(trailers:key=Site-Admin,separator=%x2C)'), 'Jane Doe <jane@example.com>|Site-Admin: jane@example.com');
+  assert.equal(madeWith(dir), MADE_WITH);
   assert.equal(readFileSync(join(dir, file), 'utf8'), before.replace(WAS, now), 'the rest of the file, line endings included');
   assert.equal(git(dir, 'status', '--porcelain', '--', file), '', 'nothing left to commit');
 }
@@ -316,6 +324,7 @@ try {
 
     const undone = await page.evaluate(async ([api, id]) => (await fetch(api, { method: 'POST', headers: { 'x-site-admin': '1' }, body: JSON.stringify({ id }) })).status, [admin + '/api/revert', git(dir, 'rev-parse', 'HEAD')]);
     assert.equal(undone, 200, 'Undo');
+    assert.equal(madeWith(dir), MADE_WITH, 'the Undo commit names Pagemancer too');
     assert.equal(readFileSync(join(dir, site.file), 'utf8'), before, 'after Undo the file is what it was, to the byte');
     step('Undo put the file back to the byte');
     await page.close();

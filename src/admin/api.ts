@@ -1,5 +1,6 @@
 /** Talks to the admin server. Works same-origin (cookie) and from a statically hosted page (token). */
 
+import type { About } from '../server/types.ts';
 import { publicAddress } from './lib.ts';
 
 export interface Me {
@@ -32,6 +33,8 @@ export interface Boot {
   local?: boolean;
   /** Only with `local`: the folder has no settings file, so setup has not been run there. */
   fresh?: boolean;
+  /** Only with `fresh`, and only for the owner: what the link "Tell us it worked" fills in. */
+  about?: About;
   /** Only with `local`, and only for a page open on that same computer: the command for a new password, and the one account there is. */
   reset?: { command: string; email: string };
   liveUrl: string;

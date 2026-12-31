@@ -104,8 +104,8 @@ export function loadSite(dirIn: string, overrides: Record<string, unknown> = {},
     throw new Error('Set SITE_ADMIN_GITHUB_TOKEN so the admin can save to GitHub.');
   }
   storage ??= g.type === 'github'
-    ? createGitHubStorage({ repo: g.repo, branch: g.branch, root: sourceMode ? '' : config.root, token: env.githubToken, apiUrl: g.apiUrl })
-    : createLocalStorage({ dir: sourceMode ? dir : siteDir, remote: g.remote, branch: g.branch, pushCodeUpdates: config.git.pushCodeUpdates });
+    ? createGitHubStorage({ repo: g.repo, branch: g.branch, root: sourceMode ? '' : config.root, token: env.githubToken, apiUrl: g.apiUrl, publishedWith: config.git.publishedWith })
+    : createLocalStorage({ dir: sourceMode ? dir : siteDir, remote: g.remote, branch: g.branch, pushCodeUpdates: config.git.pushCodeUpdates, publishedWith: config.git.publishedWith });
   if (!state && config.state.type === 'branch') {
     if (g.type !== 'github') throw new Error('state.type "branch" needs GitHub storage.');
     state = createBranchState({ repo: g.repo, branch: config.state.branch || 'site-admin-state', token: env.githubToken, apiUrl: g.apiUrl });

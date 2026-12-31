@@ -9,7 +9,7 @@ People have automations and live sites built on these. They are a public interfa
 - **The install command.** `npx pagemancer`, the older `npx https://pagemancer.com/get`, `setup` after either one, and the package name `pagemancer` with its commands `pagemancer` and `site-admin`.
 - **The settings file.** The name `site-admin.config.json`, every setting in [docs/settings.md](docs/settings.md), what each one does when left out, and the environment variables.
 - **The command line.** Every command and option, the exit statuses 0, 1 and 2, and the field names in `--json` output.
-- **The commits a publish makes.** One commit per publish, by the person who published, a blank line and a last line `Site-Admin: <email>`. An undo starts with `Undo: `. History reads these lines, so old commits have to stay readable too.
+- **The commits a publish makes.** One commit per publish, by the person who published, a blank line and the line `Site-Admin: <email>`. From 0.9.0 the line `Published-with: Pagemancer <version>` follows it, unless `git.publishedWith` is `false`. An undo starts with `Undo: `. History reads these lines, so old commits have to stay readable too.
 - **The package imports.** Every entry under `exports` in `package.json` and the interfaces in [docs/modules.md](docs/modules.md).
 
 ## Version numbers

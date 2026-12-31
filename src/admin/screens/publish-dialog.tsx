@@ -291,7 +291,7 @@ export function PublishDialog({ onClose }: { onClose: () => void }) {
         }
       >
         {done.live === 'local' ? (
-          <LocalDone hosted={!!done.hosted} />
+          <LocalDone hosted={!!done.hosted} about={boot.about} />
         ) : done.live === 'waiting' ? (
           <div class="row">
             <span class="spin" />

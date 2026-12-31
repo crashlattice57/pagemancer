@@ -7,7 +7,9 @@ import { join, resolve, sep } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { EMAIL, resetFor, word } from '../admin/reset-command.ts';
 import { sameComputer } from '../admin/setup-link.ts';
+import type { About } from '../server/types.ts';
 import { CONFIG_FILE, startServer } from '../adapters/node.ts';
+import { RELEASE } from '../server/trailers.ts';
 import { BUILT_PAGES, builtPages, detect } from './detect.ts';
 import { self } from './self.ts';
 import { settingsFor } from './setup.ts';
@@ -214,6 +216,12 @@ function git(dir: string, args: string[]): string | null {
   }
 }
 
+/** What the link "Tell us it worked" fills in. Only these four facts: nothing about the site, its folder or the person. */
+export function about(framework: string, platform: string = process.platform, node: string = process.versions.node): About {
+  const system = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' }[platform] || 'another system';
+  return { version: RELEASE, framework, system, node: node.split('.')[0] };
+}
+
 export async function runStart(args: string[], flags: Flags): Promise<void> {
   checkOptions('start', args, flags);
   // Everything typed on the command line is checked before the site is started.
@@ -233,6 +241,8 @@ export async function runStart(args: string[], flags: Flags): Promise<void> {
   overrides.local = true;
   // No settings file: this folder is being tried out, and nobody has run setup in it.
   overrides.fresh = !saved;
+  overrides.about = about(site.label);
+  if (flags['no-published-with']) overrides.git = { ...(raw?.git as object), publishedWith: false };
 
   console.log(`\nPagemancer\n\n  Site      ${site.label}${saved ? `, with the settings in ${CONFIG_FILE}` : ''}`);
   // The pages that are edited: the folder the settings name when there are settings, the one found otherwise.

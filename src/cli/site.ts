@@ -118,13 +118,13 @@ export function packagesInstalled(dir: string): boolean {
 
 /** The options each command accepts: the ones that take a value, and the ones that are just switched on. */
 export const OPTIONS: Record<string, { value: string[]; on: string[]; folders: number }> = {
-  start: { value: ['port', 'host', 'proxy'], on: ['open', 'no-open'], folders: 1 },
+  start: { value: ['port', 'host', 'proxy'], on: ['open', 'no-open', 'no-published-with'], folders: 1 },
   setup: { value: ['mode', 'storage', 'host', 'repo', 'branch', 'url'], on: ['yes', 'json', 'dry-run'], folders: 1 },
   doctor: { value: ['mode', 'storage', 'host', 'repo', 'branch', 'url'], on: ['yes', 'json', 'dry-run'], folders: 1 },
   init: { value: ['url', 'branch'], on: ['force'], folders: 1 },
   shell: { value: ['hub', 'out'], on: [], folders: 1 },
   hub: { value: ['port', 'host'], on: [], folders: 1 },
-  serve: { value: ['port', 'host', 'proxy', 'live-url', 'root'], on: ['serve-site'], folders: 1 },
+  serve: { value: ['port', 'host', 'proxy', 'live-url', 'root'], on: ['serve-site', 'no-published-with'], folders: 1 },
   check: { value: [], on: [], folders: 1 },
   invite: { value: ['url', 'name'], on: ['owner'], folders: 2 },
   reset: { value: ['url'], on: [], folders: 2 },
