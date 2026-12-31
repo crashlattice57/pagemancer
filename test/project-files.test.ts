@@ -147,6 +147,7 @@ test('hosting updates stop on a changed home page, missing picture, hidden folde
   for (const extra of ['site/app/page.tsx', 'site/package.json', 'site/index.php']) {
     const app = await fromZip(zipSync({ ...folder, [extra]: html }));
     assert.equal(webRoot(app), undefined);
+    assert.throws(() => delivery(original, edits, app), /server code or a build step/);
     assert.throws(() => hostingPaths(app, edits), /plain HTML/);
   }
 });

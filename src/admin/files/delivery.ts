@@ -34,7 +34,12 @@ export function delivery(site: Site, edits: Files, latest: Site) {
   const paths = hostingPaths(site, edits);
   const root = webRoot(site)!;
   const other = webRoot(latest);
-  if (other === undefined || !identical(site.files.get(root + 'index.html')!, latest.files.get(other + 'index.html'))) {
+  if (other === undefined) {
+    throw Error(
+      'Choose a ZIP with index.html at the top of a plain HTML site. For projects with server code or a build step, download a working copy and publish it as usual.',
+    );
+  }
+  if (!identical(site.files.get(root + 'index.html')!, latest.files.get(other + 'index.html'))) {
     throw Error('The home page doesn’t match. Open the latest website copy and make your changes there.');
   }
   const originals: Files = new Map(),

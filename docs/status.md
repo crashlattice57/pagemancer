@@ -2,6 +2,16 @@
 
 What Pagemancer has been run on, how each part was tested, and what it can't do yet.
 
+## Free browser editor
+
+Open the [browser editor](https://pagemancer.com/file/) with a website folder, ZIP or single page. You can also try the sample. A website address alone won’t work. Your edits stay on this device. Download them before closing the tab.
+
+We checked the browser editor in Chrome on Linux at phone, tablet and desktop widths. We haven’t tested it on physical phones, Safari or Firefox. Plain HTML pages can show a preview with local pictures and styles. Scripts stay off. For components and Markdown, you’ll see the content without the full layout.
+
+You need access to your host to [put changes online](setup.md#update-a-plain-html-site-with-a-hosting-file-manager). For plain HTML sites, you can prepare separate update and restore ZIPs. You still replace the files yourself.
+
+The sections below cover the installed Git editor.
+
 ## Frameworks
 
 | The site is built with | What you can edit |

@@ -27,7 +27,7 @@ const FAQ = [
   ['Does my content move into a database?', 'No. The words and pictures stay in your site’s own files, and each publish from the installed editor is a Git commit. If you remove Pagemancer, the site and its content stay as they are.'],
   ['Does the person editing need a GitHub account?', 'No. They sign in at /pagemancer on your site with an email and password. You invite them with a link.'],
   ['What can’t it edit?', 'Sentences that code assembles from several values, and content that comes from a database or another service. The editor tells you when you click one and offers to send the developer a note.'],
-  ['Does it work on a phone?', 'Yes. The editor has a phone layout for changing words and pictures.'],
+  ['Does it work on a phone?', 'The browser editor has a phone layout. We tested it at phone width in Chrome on Linux. We haven’t checked it on a physical phone yet.'],
 ];
 
 const posts = readPosts(path.join(here, 'posts'));
