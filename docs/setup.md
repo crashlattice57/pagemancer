@@ -2,6 +2,17 @@
 
 If someone sent you an invitation, open that link and choose your password. On the overview, choose **Edit the home page**. Click the words, make your edit, then press **Publish** to review it. Confirm only the changes you want. Open **History** to see what changed or undo an edit.
 
+## Edit a website without installing anything
+
+1. Open the [browser editor](https://pagemancer.com/file/). Choose **Open website folder** or **Open ZIP**. The files stay on your device, even if your browser calls the folder picker an upload.
+2. Select a page or search for words anywhere in the site. Select the words you want to change, then choose **Apply edit**. For HTML pages, **Preview page** shows local pictures and basic styles without running scripts. Sites built with a framework show editable content in file order.
+3. To replace a picture, open **Pictures**. Choose a PNG, JPEG, GIF or WebP of the same type, up to 8 MB. Check the image description on each page that uses it.
+4. Choose **Review & save** to compare changes, revert individual edits or download a ZIP. The edited copy and the original backup are separate downloads. You can reopen either ZIP here. Download your changes before closing the tab.
+
+Keep the original folder. Both downloads omit common private files and development folders, including .env, .git, node_modules and local Pagemancer accounts. Other files may still contain private information. Check the contents before sharing. Folders and ZIPs can contain up to 2,500 included files and 60 MB after extraction. Editable pages can be up to 1.5 MB each.
+
+Downloading keeps the live site unchanged. To publish a plain HTML site, replace only the edited files at the same paths in your hosting account. For a site built from code, use your usual build and deployment process. If someone else publishes your site, send them the changed files or use a wording sheet.
+
 ## Edit one page file without installing anything
 
 Open the [file editor](https://pagemancer.com/file/) and choose an HTML, JSX, TSX, Astro, Vue, Svelte, Markdown or MDX file. You can also save the editor as an HTML file and open it offline. It lists text in page markup and Markdown, plus labels such as image descriptions. It skips words stored in scripts, data lists and other files. It doesn’t run the site.

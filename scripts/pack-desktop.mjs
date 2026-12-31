@@ -9,6 +9,7 @@ try {
   cpSync('scripts/desktop', app, { recursive: true });
   const win = join(app, 'Open Pagemancer.cmd');
   writeFileSync(win, readFileSync(win, 'utf8').replace(/\r?\n/g, '\r\n'));
+  cpSync('website/out/file/index.html', join(app, 'Edit offline.html'));
   for (const f of ['LICENSE', 'dist/THIRD_PARTY_NOTICES.txt', 'dist/cli.mjs']) cpSync(f, join(app, f));
   for (const file of ['index.html', 'parks.html', 'visit.html', 'css', 'images']) {
     cpSync(join('fixtures/static-html/site', file), join(app, 'Three Parks', file), { recursive: true });

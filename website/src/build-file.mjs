@@ -23,9 +23,9 @@ export async function buildFile(root, out, mark) {
     .replaceAll('&','&amp;').replaceAll('<','&lt;');
   const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${digest}'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; connect-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${digest}'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'; connect-src 'none'">
 <meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="icon" href="data:,"><title>Edit a page file | Pagemancer</title>
+<link rel="icon" href="data:,"><title>Edit your website | Pagemancer</title>
 <style>${css}</style></head><body>
 <header><div class="brand">${mark} Pagemancer<small>On this device</small></div></header>
 <div id="app"></div><noscript>Open this file in a browser with JavaScript enabled to edit your page.</noscript>

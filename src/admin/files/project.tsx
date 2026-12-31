@@ -1,0 +1,567 @@
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { preview } from './preview.ts';
+import { indexFile } from '../../engine/live-index.ts';
+import { exportPage, type Document } from './document.ts';
+import { loadPage, pack, type Site, type Files } from './archive.ts';
+
+type Edit = { path: string; index: number; text: string } | { path: string; bytes: Uint8Array };
+type Props = { site: Site; close: () => void; save: (name: string, data: BlobPart) => void };
+function format(path: string) {
+  return path.split('.').pop()!.toLowerCase().replace(/^jpg$/, 'jpeg');
+}
+function Photo({ bytes, path }: { bytes: Uint8Array; path: string }) {
+  const [url, setUrl] = useState('');
+  useEffect(() => {
+    const url = URL.createObjectURL(new Blob([bytes.slice()], { type: 'image/' + format(path) }));
+    setUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [bytes, path]);
+  return (
+    <>
+      {url && <img src={url} alt="" loading="lazy" />}
+      <span>{path}</span>
+    </>
+  );
+}
+function references(doc: Document, path: string, site: Site) {
+  const refs = new Map<number, string>();
+  for (const e of indexFile({ path, content: doc.source!.content })) {
+    if (e.attr !== 'src' || !e.text || /^(?:[a-z]+:|\/\/)/i.test(e.text)) continue;
+    try {
+      const target = decodeURIComponent(new URL(e.text, 'https://local.invalid/' + path).pathname.slice(1));
+      const matches = site.photos.filter((p) => p === target || p.endsWith('/' + target));
+      if (matches.length === 1) refs.set(e.start, matches[0]);
+    } catch {
+      /* Computed paths remain available in Pictures. */
+    }
+  }
+  return refs;
+}
+export function Project({ site, close, save }: Props) {
+  const [path, setPath] = useState(site.pages[0]);
+  const [docs, setDocs] = useState(new Map<string, Document>());
+  const [history, setHistory] = useState<Edit[]>([]);
+  const [pos, setPos] = useState(0);
+  const [saved, setSaved] = useState<Edit>();
+  const [step, setStep] = useState<'page' | 'pictures' | 'review'>('page');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [search, setSearch] = useState('');
+  const [matches, setMatches] = useState<string[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [index, setIndex] = useState<number>();
+  const [draft, setDraft] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [layout, setLayout] = useState('');
+  const [count, setCount] = useState(40);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const picture = useRef('');
+  const doc = docs.get(path);
+  const refs = useMemo(() => (doc ? references(doc, path, site) : new Map<number, string>()), [doc, path, site]);
+  const changes = new Map<string, Edit>();
+  for (const change of history.slice(0, pos)) {
+    const key = JSON.stringify([change.path, 'index' in change ? change.index : null]);
+    if (
+      'index' in change
+        ? docs.get(change.path)!.values[change.index] === change.text
+        : change.bytes === site.files.get(change.path)
+    )
+      changes.delete(key);
+    else changes.set(key, change);
+  }
+  const changed = [...changes.values()];
+  const dirty = history[pos - 1] !== saved || (index !== undefined && draft !== values(path)[index]);
+  function values(p: string) {
+    const list = [...docs.get(p)!.values];
+    for (const c of changed) if ('index' in c && c.path === p) list[c.index] = c.text;
+    return list;
+  }
+  function updated() {
+    const updates: Files = new Map();
+    for (const c of changed)
+      if (!updates.has(c.path)) {
+        updates.set(
+          c.path,
+          'bytes' in c ? c.bytes : new TextEncoder().encode(exportPage(docs.get(c.path)!, values(c.path))),
+        );
+      }
+    return updates;
+  }
+  const words = doc ? values(path) : [];
+  useEffect(() => {
+    if (doc) return;
+    let current = true;
+    loadPage(site, path)
+      .then((next) => {
+        if (current) setDocs((d) => new Map(d).set(path, next));
+      })
+      .catch(() => {
+        if (current) setError('No editable wording on this page. Choose another page or open Pictures.');
+      });
+    return () => {
+      current = false;
+    };
+  }, [path, doc]);
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+  useEffect(() => {
+    if (index !== undefined) {
+      dialog.current?.showModal();
+      dialog.current?.querySelector('textarea')?.focus();
+    }
+  }, [index]);
+  async function showLayout() {
+    setBusy(true);
+    reset();
+    try {
+      setLayout(await preview(site, path, exportPage(doc!, words), updated()));
+      window.scrollTo(0, 0);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Preview unavailable.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  function reset() {
+    setError('');
+    setNotice('');
+  }
+  function jump(view: typeof step) {
+    reset();
+    setStep(view);
+    setSearch('');
+    setCount(40);
+    window.scrollTo(0, 0);
+  }
+  function edit(change: Edit) {
+    reset();
+    setHistory([...history.slice(0, pos), change]);
+    setPos(pos + 1);
+  }
+  function replace(p: string) {
+    picture.current = p;
+    input.current!.accept = 'image/' + format(p);
+    input.current!.value = '';
+    input.current!.click();
+  }
+  async function readPhoto(file: File) {
+    const p = picture.current;
+    reset();
+    setBusy(true);
+    try {
+      if (format(file.name) !== format(p) || file.size > 8 * 1024 * 1024 || file.type !== 'image/' + format(p)) {
+        throw Error(
+          'Choose a ' + format(p).toUpperCase() + ' image up to 8 MB. The file type needs to match the original.',
+        );
+      }
+      const image = await createImageBitmap(file, { resizeWidth: 100 });
+      image.close();
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (
+        history.slice(0, pos).reduce((n, c) => n + ('bytes' in c ? c.bytes.length : 0), 0) + bytes.length >
+        64 * 1024 * 1024
+      )
+        throw Error('Download your edits and open the new ZIP before replacing more pictures.');
+      edit({ path: p, bytes });
+      setNotice('Picture replaced everywhere this file is used. Check its image description on each page.');
+    } catch (e) {
+      setError(
+        e instanceof Error && !(e instanceof DOMException)
+          ? e.message
+          : 'That image couldn’t be read. Choose another picture.',
+      );
+    } finally {
+      setBusy(false);
+      window.scrollTo(0, 0);
+    }
+  }
+  function download(original: boolean) {
+    reset();
+    try {
+      const data = pack(site, original ? new Map() : updated());
+      save(original ? 'original-site.zip' : 'edited-site.zip', data.slice().buffer);
+      if (!original) setSaved(history[pos - 1]);
+      setNotice(
+        original
+          ? 'Check Downloads for original-site.zip. Open it here to start again.'
+          : 'Check Downloads for edited-site.zip. Open it here to check your changes. Your live website hasn’t changed.',
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Check the edits and try again.');
+    }
+    window.scrollTo(0, 0);
+  }
+  function tile(p: string) {
+    const change = changes.get(JSON.stringify([p, null]));
+    return (
+      <button class="photo" disabled={busy} onClick={() => replace(p)}>
+        <Photo path={p} bytes={change && 'bytes' in change ? change.bytes : site.files.get(p)!} />
+        <b>Replace picture</b>
+      </button>
+    );
+  }
+  const match = (s: string) => s.toLowerCase().includes(search.trim().toLowerCase());
+  const rows = [
+    ...(doc?.lines || []).map((l, i) => ({ at: doc!.source!.entries[i].start, i, p: '', label: l.label })),
+    ...[...refs].map(([at, p]) => ({ at, p, i: -1, label: 'Picture' })),
+  ]
+    .sort((a, b) => a.at - b.at)
+    .filter((r) => match(r.label + ' ' + (r.p || words[r.i])));
+  const photos = site.photos.filter(match);
+  const title = (p: string) => (/^(?:[^/]+\/)?index\.html?$/i.test(p) ? 'Home · ' + p : p);
+  useEffect(() => {
+    setMatches([]);
+    if (!search.trim() || step !== 'page') {
+      setSearching(false);
+      return;
+    }
+    let active = true;
+    setSearching(true);
+    const timer = setTimeout(async () => {
+      const found: string[] = [];
+      let tick = performance.now();
+      for (const p of site.pages) {
+        if (!active) return;
+        if (p === path) continue;
+        try {
+          const list = docs.has(p) ? values(p) : (await loadPage(site, p)).values;
+          if (list.some(match)) found.push(p);
+        } catch {
+          /* A page can have no editable text. */
+        }
+        if (performance.now() - tick > 35) {
+          await new Promise((done) => setTimeout(done, 0));
+          tick = performance.now();
+        }
+      }
+      if (active) {
+        setMatches(found);
+        setSearching(false);
+      }
+    }, 200);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [path, step, search, history, pos, docs]);
+  if (layout)
+    return (
+      <main class="project">
+        <div class="name">
+          <h1>Page preview</h1>
+          <button class="primary" onClick={() => setLayout('')}>
+            Back to editing
+          </button>
+        </div>
+        <p>
+          {path} · Local text, pictures and basic styles. Scripts, links and external content are off. Some styles may
+          look different on your site.
+        </p>
+        <iframe sandbox="" title="Edited page preview" srcDoc={layout} />
+      </main>
+    );
+  return (
+    <main class="project">
+      <div class="name">
+        <div>
+          <div class="eyebrow">
+            {site.kind} · {site.pages.length} {site.pages.length === 1 ? 'page' : 'pages'} · {site.photos.length}{' '}
+            {site.photos.length === 1 ? 'picture' : 'pictures'}
+          </div>
+          <h1>
+            {step === 'review' ? 'Review your changes' : step === 'pictures' ? 'Choose a picture' : 'Edit your website'}
+          </h1>
+        </div>
+        <button
+          disabled={busy}
+          onClick={() => {
+            if (!dirty || confirm('Close without downloading the latest edits?')) close();
+          }}
+        >
+          Close site
+        </button>
+      </div>
+      <div class="tools">
+        <button
+          disabled={busy || !pos}
+          onClick={() => {
+            setPos(pos - 1);
+            reset();
+            setNotice('Edit undone.');
+          }}
+        >
+          Undo
+        </button>
+        <button
+          disabled={busy || pos === history.length}
+          onClick={() => {
+            setPos(pos + 1);
+            reset();
+            setNotice('Edit restored.');
+          }}
+        >
+          Redo
+        </button>
+        <button class="primary" disabled={busy} onClick={() => jump(step === 'review' ? 'page' : 'review')}>
+          {step === 'review' ? 'Keep editing' : 'Review & save (' + changed.length + ')'}
+        </button>
+        {notice.startsWith('Edit ') && (
+          <span class="feedback" role="status">
+            {notice}
+          </span>
+        )}
+      </div>
+      {error && (
+        <p class="error" role="alert">
+          {error}
+        </p>
+      )}
+      {((notice && !notice.startsWith('Edit ')) || busy) && (
+        <p role="status" class="message">
+          {busy ? 'Opening…' : notice}
+        </p>
+      )}
+      {site.ignored > 0 && (
+        <p class="caution">
+          We left out {site.ignored} files from both downloads, including local settings, dependency folders or private
+          keys. Keep your original folder.
+        </p>
+      )}
+      <input
+        type="file"
+        hidden
+        ref={input}
+        aria-label="Choose replacement picture"
+        onChange={(e) => {
+          const f = e.currentTarget.files?.[0];
+          if (f) void readPhoto(f);
+        }}
+      />
+      {step === 'review' ? (
+        <>
+          <p>
+            Check the changes below. Download a ZIP to keep all the pages and pictures together. The original files stay
+            on your device.
+          </p>
+          <div class="actions">
+            <button class="primary" disabled={!changed.length} onClick={() => download(false)}>
+              Download edited website
+            </button>
+            <button onClick={() => download(true)}>Download original backup</button>
+          </div>
+          <details>
+            <summary>How do I put this online?</summary>
+            <p>
+              On a phone, open Downloads in your Files app. Select edited-site.zip and extract it. If you need to switch
+              to a computer, move the ZIP privately and open it there.
+            </p>
+            <p>
+              Keep your original folder. Extract the new ZIP in a separate folder and check the pages. If a developer
+              manages your site, send them only the changed files listed below. A ZIP may contain private files.
+            </p>
+            <p>
+              {site.kind === 'HTML'
+                ? 'For a plain HTML site, replace the changed files at the same paths in your hosting account. Check your site in a new tab.'
+                : 'For a site built from code, use the same build and publishing steps you used for the original site.'}{' '}
+              To undo a published change, put back the originals and publish again.
+            </p>
+          </details>
+          <div class="lines">
+            {!changed.length && <p>No changes yet. Choose Keep editing to change text or pictures.</p>}
+            {changed.map((c) => (
+              <article class="change">
+                <div>
+                  <small>{c.path}</small>
+                  {'text' in c ? (
+                    <>
+                      <del>{docs.get(c.path)!.values[c.index]}</del>
+                      {c.text}
+                    </>
+                  ) : (
+                    <div class="images">
+                      <div>
+                        Before
+                        <Photo bytes={site.files.get(c.path)!} path={c.path} />
+                      </div>
+                      <div>
+                        After
+                        <Photo bytes={c.bytes} path={c.path} />
+                      </div>
+                    </div>
+                  )}
+                </div>
+                <button
+                  onClick={() =>
+                    edit(
+                      'text' in c
+                        ? { ...c, text: docs.get(c.path)!.values[c.index] }
+                        : { path: c.path, bytes: site.files.get(c.path)! },
+                    )
+                  }
+                >
+                  Revert
+                </button>
+              </article>
+            ))}
+          </div>
+        </>
+      ) : (
+        <>
+          <div class="switch">
+            <button disabled={busy} aria-pressed={step === 'page'} onClick={() => jump('page')}>
+              Pages
+            </button>
+            <button disabled={busy} aria-pressed={step === 'pictures'} onClick={() => jump('pictures')}>
+              Pictures
+            </button>
+            {step === 'page' && doc && /\.html?$/i.test(path) && (
+              <button disabled={busy} onClick={showLayout}>
+                Preview page
+              </button>
+            )}
+          </div>
+          {step === 'page' ? (
+            <>
+              <label>
+                Choose a page
+                <select
+                  value={path}
+                  onChange={(e) => {
+                    setPath(e.currentTarget.value);
+                    jump('page');
+                  }}
+                >
+                  {site.pages.map((p) => (
+                    <option value={p}>{title(p)}</option>
+                  ))}
+                </select>
+              </label>
+              <p>
+                Select the words or a picture to change them. You’ll see the content in file order. Scripts and words
+                from other files stay out of this list. Choose Review &amp; save to download your website.
+              </p>
+            </>
+          ) : (
+            <p>
+              Choose a replacement of the same type, up to 8 MB. Every page that uses the picture will show the new one.
+              PNG, JPEG, GIF and WebP are supported.
+            </p>
+          )}
+          <input
+            type="search"
+            aria-label={step === 'pictures' ? 'Find a picture' : 'Find words across pages'}
+            placeholder={step === 'pictures' ? 'Find a picture' : 'Find words across pages'}
+            value={search}
+            onInput={(e) => {
+              setSearch(e.currentTarget.value);
+              setCount(40);
+            }}
+          />
+          {searching && <p role="status">Searching other pages…</p>}
+          {!!matches.length && (
+            <div class="more">
+              <p>Also found on</p>
+              {matches.slice(0, count).map((p) => (
+                <button
+                  key={p}
+                  onClick={() => {
+                    reset();
+                    setPath(p);
+                    setCount(40);
+                  }}
+                >
+                  {title(p)}
+                </button>
+              ))}
+              {matches.length > count && <button onClick={() => setCount(count + 40)}>More results</button>}
+            </div>
+          )}
+          {step === 'page' ? (
+            <div class="lines outline">
+              {rows.slice(0, count).map(({ i, p, label }) =>
+                p ? (
+                  tile(p)
+                ) : (
+                  <button
+                    class="word"
+                    disabled={busy}
+                    data-label={label}
+                    onClick={() => {
+                      setDraft(words[i]);
+                      setIndex(i);
+                    }}
+                  >
+                    <small>
+                      {label}
+                      {doc!.values[i] !== words[i] ? ' · Edited' : ''}
+                    </small>
+                    {words[i]}
+                  </button>
+                ),
+              )}
+              {!rows.length && (
+                <p>
+                  {doc
+                    ? 'No matches on this page. Try another page or a shorter search.'
+                    : error
+                      ? 'Try another page.'
+                      : 'Opening your page…'}
+                </p>
+              )}
+            </div>
+          ) : (
+            <div class="images">
+              {photos.slice(0, count).map(tile)}
+              {!photos.length && (
+                <p>{site.photos.length ? 'No matching pictures.' : 'No supported pictures in this folder.'}</p>
+              )}
+            </div>
+          )}
+          {(step === 'page' ? rows : photos).length > count && (
+            <button onClick={() => setCount(count + 40)}>Show more</button>
+          )}
+        </>
+      )}
+      <dialog ref={dialog} aria-labelledby="edit-title" onCancel={() => setIndex(undefined)}>
+        {index !== undefined && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (words[index] !== draft.trim()) edit({ path, index, text: draft.trim() });
+              dialog.current?.close();
+              setIndex(undefined);
+            }}
+          >
+            <h2 id="edit-title">Edit wording</h2>
+            <label>
+              New wording
+              <textarea maxLength={12000} rows={4} value={draft} onInput={(e) => setDraft(e.currentTarget.value)} />
+            </label>
+            <div class="actions">
+              <button class="primary" disabled={!draft.trim()}>
+                Apply edit
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  dialog.current?.close();
+                  setIndex(undefined);
+                }}
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        )}
+      </dialog>
+    </main>
+  );
+}

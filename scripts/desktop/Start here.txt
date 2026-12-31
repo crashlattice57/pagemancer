@@ -1,6 +1,10 @@
 Pagemancer for your computer
 
-You need Git and Node.js 20 or newer. Extract the whole ZIP outside your website folder.
+Extract the whole ZIP outside your website folder.
+
+To edit a copy without installing anything, open “Edit offline.html” in your browser. Choose your website folder or ZIP and select the wording or picture you want to change. Choose “Review & save” to download your edited site. The original stays as it is.
+
+For a running preview that saves to Git, install Git and Node.js 20 or newer.
 
 On Windows, open “Open Pagemancer.cmd”. On a Mac, open “Open Pagemancer.command”. On Linux, run the .command file in a terminal with Tk installed. These launchers are unsigned. If your computer blocks one, use the regular installation guide at https://pagemancer.com/docs/setup/.
 

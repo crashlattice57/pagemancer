@@ -60,7 +60,7 @@ try {
   assert.equal(output.name,path);
   assert.deepEqual(output.data,Buffer.from(input.toString().replace(before, after)));
   await button(publisher,'Close file').click();
-  assert.equal(await publisher.locator('input[type=file]').evaluate(el => el.files.length),0);
+  assert.equal(await publisher.locator('input[type=file]').evaluateAll(els => els.reduce((n, el) => n + el.files.length, 0)),0);
   assert.equal(await publisher.getByText(after,{exact:true}).count(),0);
   await choose(publisher,'Open a file',returned.name,returned.data);
   await choose(publisher,'Match with original file',path,Buffer.concat([input,Buffer.from(' ')]));

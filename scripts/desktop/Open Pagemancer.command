@@ -3,7 +3,7 @@ cd "$(dirname "$0")" || exit 1
 PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
 export PATH
 if ! command -v node >/dev/null 2>&1; then
-  echo "Install Node.js 20 or newer and Git, then open Pagemancer again."
+  echo "Open Edit offline.html to work without installing anything. For Git history, install Node.js 20 or newer and Git."
 elif node ./open.mjs; then
   exit 0
 fi

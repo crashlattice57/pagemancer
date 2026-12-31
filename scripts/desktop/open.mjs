@@ -24,5 +24,6 @@ try {
   await import(cli.href);
 } catch (e) {
   console.error(e.code === 'ENOENT' ? 'Check that the folder still exists. On Linux, install Tk for the folder picker.' : e.message);
+  console.error('You can also open Edit offline.html in this folder to edit a copy.');
   process.exitCode = 1;
 }

@@ -1,3 +1,5 @@
+import { Project } from './project.tsx';
+import { fromFolder, fromZip, type Site } from './archive.ts';
 import { render } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { applySheet, decode, exportPage, EXTENSIONS, LIMIT, openSource, readSheet, SHEET, writeSheet, type Document } from './document.ts';
@@ -7,7 +9,7 @@ type Pick = 'open' | 'match';
 type Change = { index: number; was: string; now: string };
 const size = 40;
 
-function save(name: string, data: string) {
+function save(name: string, data: BlobPart) {
   const url = URL.createObjectURL(new Blob([data], { type: 'application/octet-stream' }));
   const a = document.createElement('a');
   a.href = url;
@@ -19,6 +21,18 @@ function save(name: string, data: string) {
 }
 
 function App() {
+  const [site,setSite]=useState<Site>();
+  const folder=useRef<HTMLInputElement>(null);
+  const zip=useRef<HTMLInputElement>(null);
+  async function project(files:File[], zipped:boolean) {
+    if(!files.length) return;
+    reset();setBusy(true);
+    try {
+      if(zipped && files[0].size>64*1024*1024) throw Error('Choose a ZIP smaller than 64 MB.');
+      setSite(zipped ? await fromZip(new Uint8Array(await files[0].arrayBuffer())) : await fromFolder(files));
+    }catch(e){setError(e instanceof Error ? e.message:'Choose another site.');}
+    finally{setBusy(false);top();}
+  }
   const [doc, setDoc] = useState<Document>();
   const [values, setValues] = useState<string[]>([]);
   const [past, setPast] = useState<Change[]>([]);
@@ -111,27 +125,34 @@ function App() {
   const reports = <>{busy && <p role="status">Reading the file…</p>}{error && <p class="error" role="alert">{error}</p>}{notice && <p class="message" role="status">{notice}</p>}</>;
   const filtered = doc?.lines.flatMap((l,i) => (review ? values[i] !== l.text :
     (values[i] + ' ' + l.label + ' ' + l.text).toLowerCase().includes(query.trim().toLowerCase())) ? [i] : []) || [];
+  if(site) return <Project site={site} save={save} close={()=>{reset();setSite(undefined);top();}}/>;
   return <>
+    <input type="file" hidden ref={folder} aria-label="Website folder" multiple {...{webkitdirectory:true}} onChange={e=>{void project(Array.from(e.currentTarget.files||[]),false);e.currentTarget.value='';}} />
+    <input type="file" hidden ref={zip} aria-label="Website ZIP" accept=".zip" onChange={e=>{void project(Array.from(e.currentTarget.files||[]),true);e.currentTarget.value='';}} />
     <input type="file" disabled={busy} ref={choose} aria-label="Page or wording sheet" hidden onChange={e => { const f = e.currentTarget.files?.[0]; if (f) void read(f); }} />
-    {!doc ? <section class="intro">
+    {!doc ? <main class="intro">
       <div class="lead">
         <div class="eyebrow">File editor</div>
-        <h1>Change the words on a page.</h1>
-        <p>Open a page file or a wording sheet. Click the words you want to change, review your edits and download a copy.</p>
+        <h1>Edit your website here.</h1>
+        <p>Choose your website folder or ZIP. Change the words and pictures, review your edits and download a new copy.</p>
         <div class="actions">
-          <button class="primary" disabled={busy} onClick={() => pick('open')}>Open a file</button>
+          <button class="primary" disabled={busy} onClick={()=>folder.current?.click()}>Open website folder</button>
+          <button disabled={busy} onClick={()=>zip.current?.click()}>Open ZIP</button>
+        </div>
+        <div class="actions secondary">
+          <button disabled={busy} onClick={() => pick('open')}>Open a file</button>
           <button disabled={busy} onClick={async () => { try { open(await openSource('index.html', SAMPLE)); } catch { setError('Couldn’t open the sample. Try a page file.'); } }}>Try a sample page</button>
         </div>
         {reports}
-        <p class="muted">HTML, JSX, TSX, Astro, Vue, Svelte, Markdown, MDX or .pagemancer</p>
+        <p class="muted">Use Open a file for one page or a .pagemancer wording sheet.</p>
       </div>
       <aside class="privacy">
         <div class="hat" aria-hidden="true"></div>
         <h2>Your files stay on your device.</h2>
-        <p>This editor reads the words in one file. It doesn’t run the page, upload anything or change your website. Close the tab to clear your work.</p>
+        <p>Your browser may say “Upload” when you pick a folder. Nothing leaves this device. The editor keeps your original files untouched and never publishes to your live site.</p>
         {location.protocol === 'https:' && <a href="/file/index.html" download="Pagemancer.html">Save this editor for offline use</a>}
       </aside>
-    </section> : <main>
+    </main> : <main>
       <div class="name"><div><div class="eyebrow">{sheet ? 'Wording sheet' : 'Page file'}</div><h1>{doc.name}</h1></div>
         <button disabled={busy} onClick={closeFile}>Close file</button>
       </div>

@@ -424,3 +424,19 @@ test('Vercel fills in a missing editor route and leaves conflicting routing alon
   assert.deepEqual(routes, [{ source: '/pagemancer/:path*', destination: '/api/site-admin?__path=:path*' }, home]);
   assert.deepEqual(applySetup(await planSetup(dir, options)), []);
 });
+
+test('setup diagnoses a missing local runtime without running or installing project packages', async t => {
+  const dir = nextSite(t);
+  const pkg = join(dir,'package.json');
+  const original = JSON.parse(readFileSync(pkg,'utf8'));
+  writeFileSync(pkg, JSON.stringify({...original,packageManager:'pnpm@10'}));
+  const first = await planSetup(dir);
+  assert.ok(first.warnings.some(s => s.includes('pnpm install') && s.includes('pagemancer.com/file/')));
+  assert.ok(first.warnings.some(s => s.includes('--proxy')));
+  assert.equal(existsSync(join(dir,'node_modules')),false);
+  mkdirSync(join(dir,'node_modules'));
+  writeFileSync(pkg,JSON.stringify({...original,scripts:{dev:'next dev'}}));
+  const ready = await planSetup(dir);
+  assert.ok(!ready.warnings.some(s => s.includes('--proxy') || s.includes('pagemancer.com/file/')));
+  assert.equal(existsSync(join(dir,settings)),false);
+});
