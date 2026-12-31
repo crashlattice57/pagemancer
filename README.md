@@ -121,7 +121,7 @@ Some text cannot be changed by clicking: sentences the code assembles from sever
 | Netlify Functions, Cloudflare Pages | A function using `pagemancer/web`. `npx pagemancer setup` writes it | GitHub |
 | Deno, Bun | `pagemancer/web` (untested) | GitHub |
 
-A hosted Next.js sample saved changes to GitHub, rebuilt after a publish and undid a heading change while preserving a later edit to another page. The static Vercel integration used a local stand-in. Netlify and Cloudflare checks used local runtimes with test storage. The static shell and hub ran on separate local servers. A site with its own Node server, rebuilt from Git on a hosting server, published a heading change and took it back. The Docker container runs beside a live site on a server, saving to a Git folder and pushing each publish.
+A hosted Next.js sample saved changes to GitHub, rebuilt after a publish and undid a heading change while preserving a later edit to another page. The static Vercel integration used a local stand-in. Netlify and Cloudflare Pages each ran a plain HTML site on a real deployment that saved to GitHub: owner setup, a published heading and an undo. The static shell and hub ran on separate local servers. A site with its own Node server, rebuilt from Git on a hosting server, published a heading change and took it back. The Docker container runs beside a live site on a server, saving to a Git folder and pushing each publish.
 
 [What works today](docs/status.md) lists how each framework and host was tested, the known limits and where to get help.
 

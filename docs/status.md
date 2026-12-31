@@ -38,12 +38,14 @@ Nuxt, Remix and Gatsby use the same way of finding text. Automated tests cover t
 | Next.js, with one route | Run on a real deployment |
 | A site with its own Node server | Run on a real deployment |
 | Vercel, static site | Run against a local stand-in |
-| Netlify | Run on this machine with the host's own local tool |
-| Cloudflare Pages | Run on this machine with the host's own local tool |
+| Netlify | Run on a real deployment, with a plain HTML site |
+| Cloudflare Pages | Run on a real deployment, with a plain HTML site |
 | Static hosting, with the hub on a server | Run against a local stand-in |
 | Deno and Bun | Not run |
 
-"This machine" is the Linux computer Pagemancer is developed on. A local stand-in is a server on that computer that behaves the way the host does. With Netlify Dev and Cloudflare’s Wrangler running locally, we installed the editor twice, created an owner, checked the sign-in page, published an edit, read History and undid the change. Both required sign-in for private pages. Netlify used regular functions with edge functions off. For Vercel we ran the same checks using the generated routing rules and a local Node server. All three used a simulated GitHub repository. These checks don’t cover a deployment on the providers’ servers.
+"This machine" is the Linux computer Pagemancer is developed on. A local stand-in is a server on that computer that behaves the way the host does. With Netlify Dev and Cloudflare’s Wrangler running locally, we installed the editor twice, created an owner, checked the sign-in page, published an edit, read History and undid the change. Both required sign-in for private pages. Netlify used regular functions with edge functions off. For Vercel we ran the same checks using the generated routing rules and a local Node server. All three used a simulated GitHub repository. These local checks don’t cover a deployment on the providers’ servers.
+
+With 0.10.0 we also deployed a plain HTML site to Netlify and to Cloudflare Pages, using the files setup writes and a real GitHub repository. On each we created the owner with the setup code, published a heading as one commit with one changed line, saw it on the live address after the next deploy and undid it from History. We started each deploy from the command line. We haven’t tested a site that the host rebuilds from its repository by itself, or a site built from source. Vercel still has the local check only.
 
 The [install guide](install.md) has the steps for each host.
 
@@ -63,7 +65,7 @@ The account you make stays on your computer. If you forget its password, run `np
 ## Known limits
 
 - Sentences the code puts together from several values can't be changed by clicking. Neither can content that comes from a database or another service. The editor says so when you click one and offers **Ask for a change**.
-- Real deployments on Vercel, Netlify and Cloudflare have not been run yet.
+- A real deployment on Vercel has not been run yet. Netlify and Cloudflare Pages were run with one plain HTML site each.
 - With a Git `remote`, a publish is pushed only when everything it would send is the editor's own. If the site folder holds a developer's changes or commits that are not on the remote, the publish is saved and waits, and the owner is told it is waiting for a developer. It goes out once the developer has pushed. The setting `"git": { "pushCodeUpdates": true }` pushes such work along with each publish instead. See [settings](settings.md).
 - If a developer pushes a change within about three lines of wording that is being published at the same moment, the editor can no longer prove the commit is its own, and the publish waits for a developer's push.
 - `editor.structure: false` stops an editor from moving sections on HTML pages. On a site built from code, swapping the words of two sections still counts as two wording changes.

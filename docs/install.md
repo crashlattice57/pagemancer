@@ -277,7 +277,9 @@ export { onRequest } from '../pagemancer.js';
 
 **What we checked**
 
-We ran Netlify CLI 27.29.0 with `netlify dev --offline` and Wrangler 4.173.1 with `wrangler pages dev site --compatibility-date 2026-06-01 --compatibility-flag nodejs_compat`. In both local runtimes the admin page and JavaScript loaded, the first visit asked for setup, the setup code created an owner, and the signed-in owner could list all three pages. We passed test storage as the third argument to `web(settings, vars, stores)` for these checks. We did not deploy, connect to GitHub or publish through either function.
+We ran Netlify CLI 27.29.0 with `netlify dev --offline` and Wrangler 4.173.1 with `wrangler pages dev site --compatibility-date 2026-06-01 --compatibility-flag nodejs_compat`. In both local runtimes the admin page and JavaScript loaded, the first visit asked for setup, the setup code created an owner, and the signed-in owner could list all three pages. We passed test storage as the third argument to `web(settings, vars, stores)` for these checks. We did not deploy, connect to GitHub or publish through either function in those local runs.
+
+With 0.10.0 we deployed the files setup writes to both hosts, with a plain HTML site and a real GitHub repository. On each, the setup code created the owner, a changed heading was saved as one commit with one changed line, the live address showed it after the next deploy, and **Undo** in History put the file back. We started the deploys from the command line. A site the host rebuilds from its repository by itself wasn’t tested.
 
 ## Inviting people
 

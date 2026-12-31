@@ -428,6 +428,7 @@ test('a busy default port does not become a preview of another project', async t
   t.after(() => { other.close(); });
   const busy = (other.address() as { port: number }).port;
   const { dir, data, port } = await project(t, `
+    require('fs').writeFileSync('pid', String(process.pid));
     console.log('Local: http://127.0.0.1:' + busyPort() + ' is already taken');
     function busyPort() { return process.argv.at(-1); }
     setTimeout(() => require('http').createServer((_,res)=>res.end('Current site')).listen(0,'127.0.0.1',function(){
@@ -438,6 +439,6 @@ test('a busy default port does not become a preview of another project', async t
   await until(() => cli.out.includes('Ctrl+C to stop'), () => cli.out);
   assert.doesNotMatch(cli.out, /already started/);
   assert.equal(await (await fetch('http://127.0.0.1:' + port)).text(), 'Current site');
-  cli.cli.kill('SIGINT');
+  interrupt(cli.cli);
   await cli.done;
 });
