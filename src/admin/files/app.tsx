@@ -149,7 +149,7 @@ function App() {
       <aside class="privacy">
         <div class="hat" aria-hidden="true"></div>
         <h2>Your files stay on your device.</h2>
-        <p>Your browser may say “Upload” when you pick a folder. Nothing leaves this device. The editor keeps your original files untouched and never publishes to your live site.</p>
+        <p>Your browser may say “Upload” when you pick a folder. Nothing leaves this device. Your original files and website stay unchanged.</p>
         {location.protocol === 'https:' && <a href="/file/index.html" download="Pagemancer.html">Save this editor for offline use</a>}
       </aside>
     </main> : <main>

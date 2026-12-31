@@ -20,9 +20,30 @@ function local(site: Site, path: string, src: string) {
   }
 }
 export async function preview(site: Site, path: string, body: string, updates: Files) {
-  const template = document.createElement('template');
-  template.innerHTML = body;
-  const result = document.createElement('div');
+  const inert = document.implementation.createHTMLDocument('');
+  inert.documentElement.innerHTML = body;
+  const result = document.createElement('body');
+  function cleanStyle(style: CSSStyleDeclaration) {
+    for (const property of Array.from(style)) {
+      if (/url\s*\(|image-set\s*\(/i.test(style.getPropertyValue(property))) style.removeProperty(property);
+    }
+    return style.cssText;
+  }
+  function presentation(node: Element, el: HTMLElement) {
+    for (const a of attrs) if (node.hasAttribute(a)) el.setAttribute(a, node.getAttribute(a)!);
+    if (node.hasAttribute('style')) {
+      const temp = inert.createElement('span');
+      temp.style.cssText = node.getAttribute('style')!;
+      el.style.cssText = cleanStyle(temp.style);
+    }
+  }
+  presentation(inert.body, result);
+  function rules(list: CSSRuleList) {
+    for (const rule of Array.from(list)) {
+      if ('style' in rule && rule.style instanceof CSSStyleDeclaration) cleanStyle(rule.style);
+      if ('cssRules' in rule && rule.cssRules instanceof CSSRuleList) rules(rule.cssRules);
+    }
+  }
   let remaining = 16 * 1024 * 1024;
   let nodes = 0;
   async function append(node: Node, parent: HTMLElement, level: number) {
@@ -42,15 +63,22 @@ export async function preview(site: Site, path: string, body: string, updates: F
           : file?.endsWith('.css')
             ? new TextDecoder().decode(site.files.get(file))
             : '';
-      if (css.length > 500000 || /<\/style|@import|url\s*\(/i.test(css)) return;
+      if (!css || css.length > 500000) return;
+      // Constructed stylesheets ignore imports. Strip resource declarations
+      // while retaining the remaining typography, layout and colours.
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(css);
+      rules(sheet.cssRules);
+      const cleaned = Array.from(sheet.cssRules, (r) => r.cssText).join('\n');
+      if (/<\/style/i.test(cleaned)) return;
       const style = document.createElement('style');
-      style.textContent = css;
+      style.textContent = cleaned;
       parent.append(style);
       return;
     }
     if (!allowed.has(tag)) return;
     const el = document.createElement(tag);
-    for (const a of attrs) if (node.hasAttribute(a)) el.setAttribute(a, node.getAttribute(a)!);
+    presentation(node, el);
     if (tag === 'img') {
       const file = local(site, path, node.getAttribute('src') || '');
       if (file && photo.test(file)) {
@@ -73,9 +101,10 @@ export async function preview(site: Site, path: string, body: string, updates: F
     parent.append(el);
     for (const child of node.childNodes) await append(child, el, level + 1);
   }
-  for (const node of template.content.childNodes) await append(node, result, 0);
+  for (const node of inert.head.querySelectorAll('style,link')) await append(node, result, 0);
+  for (const node of inert.body.childNodes) await append(node, result, 0);
   return (
     "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'\"><style>body{overflow-wrap:anywhere}img{max-width:100%}</style>" +
-    result.innerHTML
+    result.outerHTML
   );
 }

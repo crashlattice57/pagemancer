@@ -19,7 +19,17 @@ const parts = Object.fromEntries(
     ),
   ]),
 );
-parts['css/style.css'] = new Uint8Array(readFileSync('fixtures/static-html/site/css/style.css'));
+parts['css/style.css'] = new Uint8Array(
+  Buffer.from(
+    '@import "https://outside.invalid/missing"; body.demo{background-image:url("https://outside.invalid/pic");color:rgb(6,7,8)!important}' +
+      readFileSync('fixtures/static-html/site/css/style.css', 'utf8'),
+  ),
+);
+parts['index.html'] = new Uint8Array(
+  Buffer.from(
+    Buffer.from(parts['index.html']).toString().replace('<body>', '<body class="demo" style="padding-top:11px">'),
+  ),
+);
 parts['index.html'] = new Uint8Array(
   Buffer.concat([
     parts['index.html'],
@@ -90,7 +100,7 @@ try {
     await page.getByLabel('New wording').fill('A guide to the parks');
     await inspect('edit');
     await btn('Apply edit').click();
-    assert.equal(await page.getByLabel('Find words across pages').inputValue(),'');
+    assert.equal(await page.getByLabel('Find words across pages').inputValue(), '');
     await page.getByText('Edit applied.').waitFor();
     await btn('Undo').click();
     await btn('Redo').click();
@@ -107,6 +117,16 @@ try {
     assert.equal(
       await preview.locator('body').evaluate((el) => getComputedStyle(el).backgroundColor),
       'rgb(250, 247, 237)',
+    );
+    assert.deepEqual(
+      await preview
+        .locator('body')
+        .evaluate((el) => [
+          getComputedStyle(el).color,
+          getComputedStyle(el).paddingTop,
+          getComputedStyle(el).backgroundImage,
+        ]),
+      ['rgb(6, 7, 8)', '11px', 'none'],
     );
     await btn('Back to editing').click();
     await page.getByLabel('Find words across pages').fill('Before you go');

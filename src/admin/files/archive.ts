@@ -8,12 +8,15 @@ const broken = 'This ZIP is damaged or uses an unsupported format. Extract it on
 const excluded =
   /(^|\/)(?:\.git|node_modules|\.site-admin-data|\.env(?:\.[^/]*)?|\.ssh|\.npmrc|\.netrc|__MACOSX|\.DS_Store|[^/]+\.(?:pem|key|p12|pfx))(?:\/|$)/i;
 export const photo = /\.(?:jpe?g|png|webp|gif)$/i;
+export const generated = /(^|\/)(dist|build|_site|out|\.next)(\/|$)/i;
 export type Files = Map<string, Uint8Array>;
 export interface Site {
   files: Files;
   pages: string[];
   photos: string[];
   ignored: number;
+  generatedCount: number;
+  originalFolderIsBuild: boolean;
   kind: string;
 }
 export function safePath(path: string) {
@@ -129,19 +132,30 @@ export async function fromZip(bytes: Uint8Array) {
   }
 }
 export async function fromFolder(files: File[]) {
+  const originalFolderIsBuild = generated.test(files[0]?.webkitRelativePath.split('/')[0] || '');
   return collect(
     files.map((file) => ({
       path: file.webkitRelativePath.replace(/^[^/]+\//, '') || file.name,
       size: file.size,
       read: async () => new Uint8Array(await file.arrayBuffer()),
     })),
+    originalFolderIsBuild,
   );
 }
-async function collect(parts: Part[]): Promise<Site> {
+async function collect(parts: Part[], originalFolderIsBuild = false): Promise<Site> {
   const files: Files = new Map(),
     names = new Set<string>(),
     folders = new Set<string>();
-  const keep = parts.filter((f) => !excluded.test(f.path));
+  const included = parts.filter((f) => !excluded.test(f.path));
+  const isPage = (path: string) => EXTENSIONS.split(',').some((ext) => path.toLowerCase().endsWith(ext));
+  const generatedCount = included.filter((f) => generated.test(f.path)).length;
+  const notes = /(^|\/)(readme|changelog|license|contributing|agents|claude)\.md$/i;
+  const hasSource = included.some(
+    (f) => !generated.test(f.path) && !notes.test(f.path) && isPage(f.path) && f.size <= LIMIT,
+  );
+  // Keep a standalone export editable. In a mixed project omit generated
+  // copies so they cannot outrank source pages or exhaust the file limit.
+  const keep = hasSource ? included.filter((f) => !generated.test(f.path)) : included;
   let total = 0;
   if (keep.length > maxCount) throw Error(tooBig);
   for (const { path, size } of keep) {
@@ -162,9 +176,11 @@ async function collect(parts: Part[]): Promise<Site> {
   for (const f of keep) files.set(f.path, await f.read());
   const paths = [...files.keys()];
   const rank = (p: string) =>
-    (/^(.*\/)?(?:index\.html?|page\.[jt]sx|index\.astro|\+page\.svelte)$/i.test(p) ? 0 : 10) + p.split('/').length;
+    (notes.test(p) ? 100 : 0) +
+    (/^(.*\/)?(?:index\.html?|page\.[jt]sx|index\.astro|\+page\.svelte)$/i.test(p) ? 0 : 10) +
+    p.split('/').length;
   const pages = paths
-    .filter((p) => EXTENSIONS.split(',').some((ext) => p.toLowerCase().endsWith(ext)) && files.get(p)!.length <= LIMIT)
+    .filter((p) => isPage(p) && files.get(p)!.length <= LIMIT)
     .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
   const photos = paths.filter((p) => photo.test(p));
   if (!pages.length)
@@ -182,7 +198,15 @@ async function collect(parts: Part[]): Promise<Site> {
           : pages.some((p) => /\.html?$/i.test(p))
             ? 'HTML'
             : 'Markdown';
-  return { files, pages, photos, kind, ignored: parts.length - keep.length };
+  return {
+    files,
+    pages,
+    photos,
+    kind,
+    ignored: parts.length - included.length,
+    generatedCount: hasSource ? generatedCount : 0,
+    originalFolderIsBuild: originalFolderIsBuild || (!hasSource && !!generatedCount),
+  };
 }
 export function loadPage(site: Site, path: string): Promise<Document> {
   return openSource(path.split('/').pop()!, decode(site.files.get(path)!.slice().buffer));

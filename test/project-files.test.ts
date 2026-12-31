@@ -63,3 +63,29 @@ test('bounds apply before decompressing untrusted content', async () => {
   view.setUint32(central + 38, 0xa0000000, true);
   await assert.rejects(fromZip(data), /damaged/);
 });
+
+test('source pages win over generated copies, including large build trees', async () => {
+  const generated = Object.fromEntries(Array.from({ length: 2501 }, (_, i) => ['sample/dist/' + i + '.js', html]));
+  const site = await fromZip(
+    zipSync(
+      {
+        ...generated,
+        'sample/dist/index.html': html,
+        'sample/src/pages/index.astro': html,
+        'sample/.next/routes.js': html,
+      },
+      { level: 0 },
+    ),
+  );
+  assert.deepEqual(site.pages, ['sample/src/pages/index.astro']);
+  assert.equal(site.generatedCount, 2503);
+  assert.equal(site.originalFolderIsBuild, false);
+  assert.deepEqual(Object.keys(unzipSync(pack(site, new Map()))), site.pages);
+  const standalone = await fromZip(zipSync({ 'dist/index.html': html, 'README.md': html }));
+  assert.equal(standalone.originalFolderIsBuild, true);
+  assert.equal(standalone.generatedCount, 0);
+  const folder = await fromFolder([
+    Object.assign(new File([html.slice()], 'index.html'), { webkitRelativePath: 'dist/index.html' }),
+  ]);
+  assert.equal(folder.originalFolderIsBuild, true);
+});

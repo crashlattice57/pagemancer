@@ -330,6 +330,18 @@ export function Project({ site, close, save }: Props) {
           {busy ? 'Opening…' : notice}
         </p>
       )}
+      {site.generatedCount > 0 && (
+        <p class="caution">
+          We opened the source pages and left {site.generatedCount} files in build folders out of both downloads. Keep
+          your full original. Use your usual build and publishing steps to put the edits online.
+        </p>
+      )}
+      {site.originalFolderIsBuild && (
+        <p class="caution">
+          This looks like a generated copy. The next build could erase your edits. Open the original project folder if
+          you have it.
+        </p>
+      )}
       {site.ignored > 0 && (
         <p class="caution">
           We left out {site.ignored} files from both downloads, including local settings, dependency folders or private
@@ -352,8 +364,11 @@ export function Project({ site, close, save }: Props) {
             Check the changes below. Download a ZIP to keep all the pages and pictures together. The original files stay
             on your device.
           </p>
-          {changed.some(c => 'bytes' in c) && (
-            <p class="caution">Replacing a picture keeps its old description. Check the Image description on each page that uses it before you publish.</p>
+          {changed.some((c) => 'bytes' in c) && (
+            <p class="caution">
+              Replacing a picture keeps its old description. Check the Image description on each page that uses it
+              before you publish.
+            </p>
           )}
           <div class="actions">
             <button class="primary" disabled={!changed.length} onClick={() => download(false)}>
@@ -547,8 +562,8 @@ export function Project({ site, close, save }: Props) {
                 setNotice('Edit applied.');
                 requestAnimationFrame(() => {
                   const row = document.querySelector<HTMLButtonElement>('[data-word="' + index + '"]');
-                  row?.focus({preventScroll:true});
-                  row?.scrollIntoView({block:'nearest'});
+                  row?.focus({ preventScroll: true });
+                  row?.scrollIntoView({ block: 'nearest' });
                 });
               }
               dialog.current?.close();
