@@ -114,3 +114,39 @@ test('nested routes with build folder names survive both downloads', async () =>
   assert.equal(picked.pages.length, 2);
   assert.equal(picked.generatedCount, 0);
 });
+
+import { delivery, hostingPaths, webRoot } from '../src/admin/files/delivery.ts';
+
+test('hosting ZIP uses the public root, includes only changes and saves exact restore bytes', async () => {
+  const original = await fromZip(
+    zipSync({ ...folder, 'site/records.csv': strToU8('private'), 'site/.env.local': strToU8('private') }),
+  );
+  const latest = await fromZip(
+    zipSync({ 'index.html': html, 'pic.jpg': folder['site/pic.jpg'], 'note.txt': strToU8('other work') }),
+  );
+  const edit = strToU8('<h1>Updated</h1>');
+  const image = new Uint8Array([5, 4, 3]);
+  const files = new Map([
+    ['site/index.html', edit],
+    ['site/pic.jpg', image],
+  ]);
+  const result = delivery(original, files, latest);
+  assert.deepEqual({ ...unzipSync(result.update) }, { 'index.html': edit, 'pic.jpg': image });
+  assert.deepEqual({ ...unzipSync(result.restore) }, { 'index.html': html, 'pic.jpg': folder['site/pic.jpg'] });
+  assert.throws(() => hostingPaths(original, new Map([['site/records.csv', html]])), /original project/);
+});
+
+test('hosting updates stop on a changed home page, missing picture, hidden folder or project needing a build', async () => {
+  const original = await fromZip(zipSync({ ...folder, 'site/.private/draft.html': html }));
+  const edits = new Map([['site/pic.jpg', html]]);
+  const moved = await fromZip(zipSync({ ...folder, 'site/index.html': strToU8('new') }));
+  assert.throws(() => delivery(original, edits, moved), /doesn’t match/);
+  const missing = await fromZip(zipSync({ 'index.html': html }));
+  assert.throws(() => delivery(original, edits, missing), /missing/);
+  assert.throws(() => hostingPaths(original, new Map([['site/.private/draft.html', html]])), /original project/);
+  for (const extra of ['site/app/page.tsx', 'site/package.json', 'site/index.php']) {
+    const app = await fromZip(zipSync({ ...folder, [extra]: html }));
+    assert.equal(webRoot(app), undefined);
+    assert.throws(() => hostingPaths(app, edits), /plain HTML/);
+  }
+});

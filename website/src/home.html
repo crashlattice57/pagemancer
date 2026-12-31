@@ -2,30 +2,34 @@
   <div class="sky" aria-hidden="true"><img src="/static/art/sky.webp" alt="" width="1672" height="941"></div>
   <div class="wrap hero-grid">
     <div class="hero-copy">
-      <h1 data-e>Let clients edit the site you coded.</h1>
-      <p class="lead" data-e>Pagemancer is a free, open source editor for sites built with Next.js, Astro, SvelteKit, Vite or plain HTML. Clients click the words and change them, with no GitHub account. Every publish is a commit in your repo.</p>
+      <h1 data-e>Edit your website without touching code.</h1>
+      <p class="lead" data-e>Open your website folder or ZIP, change words and pictures, and download an edited copy. It’s free. Your files stay on your device. Publishing to your host is a separate step.</p>
       <div class="cta">
-        <button class="btn gold" data-edit-toggle type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-5L16 4l4 4L9 19z"/></svg><span>Try it on this page</span></button>
-        <a class="btn line" href="/docs/setup/">See the setup</a>
+        <a class="btn gold" href="/file/">Open the free editor</a>
+        <button class="btn line" data-edit-toggle type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-5L16 4l4 4L9 19z"/></svg><span>Try it on this page</span></button>
       </div>
+      <p class="fine">Have an invitation? Use the private link you received.</p>
+      <details class="fine"><summary>Developers · Install the Git editor</summary>
+      <p>Run this in your site’s folder with Git and Node.js 20 or newer. Stop other local sites first. Check the preview before editing.</p>
       <div class="cmd"><code data-command>npx pagemancer</code><button data-copy type="button"><span>Copy</span><span class="sr"> the command</span></button><span class="sr" role="status"></span></div>
-      <p class="cmd-note">Run it in your site’s folder with Node.js 20+ and Git. Publish saves a local commit.</p>
-      <p class="fine"><a href="/file/">Edit a folder or ZIP without installing anything</a>. The code is on <a href="https://github.com/crashlattice57/pagemancer">GitHub</a>.</p>
+      <p class="cmd-note">Publish saves a local commit. <a href="/docs/setup/">Read the setup guide</a>.</p></details>
+      <p class="fine"><a href="/docs/status/#getting-help">Get help</a> · View the code on <a href="https://github.com/crashlattice57/pagemancer">GitHub</a>.</p>
     </div>
-    <div class="demo" id="demo" role="img" aria-label="A client rewrites a heading on a park guide website. Publishing it changes one line in index.html.">
+    <div class="demo" id="demo" role="img" aria-label="Installed Git editor demo. A client rewrites a heading and publishes one line in index.html.">
       <img class="hat" src="/static/art/hat.webp" alt="" width="720" height="640">
       <div class="win" aria-hidden="true">
-        <div class="win-bar"><span>yoursite.com</span><em id="d-state" class="live">Published</em><b id="d-pub">Publish</b></div>
+        <div class="win-bar"><span>Git editor demo</span><em id="d-state" class="live">Published</em><b id="d-pub">Publish</b></div>
         <div class="win-page"><small>Three Parks</small><div class="sel"><i>Heading</i><strong id="d-text">Geysers, granite and red rock</strong></div><img src="/static/art/valley.svg" alt="" width="1200" height="600"></div>
       </div>
       <div class="git" id="d-git" aria-hidden="true"><p><b>index.html</b><span>1 line changed</span></p><code><del>- &lt;h1&gt;Geysers, granite and sandstone&lt;/h1&gt;</del><ins>+ &lt;h1&gt;Geysers, granite and red rock&lt;/h1&gt;</ins></code></div>
+      <p class="fine">Installed Git editor demo. The browser editor saves downloads.</p>
     </div>
   </div>
 </section>
 
 <section class="tour" id="how">
   <div class="wrap">
-    <div class="head"><h2 data-e>Follow one edit from the page to the commit</h2>
+    <div class="head"><h2 data-e>How the installed Git editor works</h2>
     <p data-e>A heading on a sample park guide, changed and published with Pagemancer.</p></div>
     <div class="stage">
       <div class="tabs" role="tablist" aria-label="Steps">
@@ -91,7 +95,7 @@ Author: Site owner
     <dl>
       <div><dt>Frameworks</dt><dd data-e>Plain HTML, Next.js, Vite with React or Vue, Astro and SvelteKit. Sites exported from Lovable and Bolt work as Vite with React.</dd><!--posts-->
         <dd style="margin-top:12px">Still choosing? Read <a href="/blog/nextjs-cms/">how to choose a CMS for Next.js</a> or <a href="/blog/react-cms/">which kind of CMS fits a Vite and React site</a>.</dd><!--/posts--></div>
-      <div><dt>Hosting</dt><dd data-e>Your own server, Docker, Vercel, Netlify or Cloudflare Pages. A static host with no functions can use a small server somewhere else.</dd></div>
+      <div><dt>Hosting</dt><dd data-e>Use your own server or Docker. The Vercel, Netlify and Cloudflare Pages guides cover local tests. We haven’t verified those three services in production.</dd></div>
       <div><dt>Where edits go</dt><dd data-e>A GitHub repository, or a Git folder on your own disk.</dd></div>
     </dl>
     <a class="btn line" href="/docs/install/">See the install steps</a>
@@ -119,8 +123,8 @@ Author: Site owner
 <section class="setup" id="setup">
   <div class="wrap setup-grid">
     <div>
-      <h2 data-e>One command opens it on your site</h2>
-      <p data-e>Open a terminal in the folder with your site’s files. Run the command, choose a password and click Edit the home page. Change a word and press Publish to review it.</p>
+      <h2 data-e>Install the Git editor for your team</h2>
+      <p data-e>Stop other local sites first. Run the command in your site’s folder, choose a password and click Edit the home page. Check you’re on the right site. Change a word and press Publish to review it.</p>
       <p data-e>That first edit stays on your computer. To give a client access on their own site, run <code>npx pagemancer setup</code> and follow the steps for your host.</p>
       <details class="invited"><summary>Want to edit a copy without installing anything?</summary>
         <p><a href="/file/">Open the file editor</a> and choose your website folder or ZIP. Change the words or pictures, then choose Review &amp; save to download a copy. To share wording from a single page, choose Open a file, then Work with someone else and download a wording sheet. Only the full editor publishes to Git.</p>
@@ -163,8 +167,8 @@ Your browser is opening.</code></pre><button data-copy type="button"><span>Copy<
 <section class="hosted" id="hosted">
   <div class="wrap hosted-grid">
     <div>
-      <h2 data-e>Skip the setup. We’ll run it for you.</h2>
-      <p data-e>Hosted Pagemancer is on the way. Connect your GitHub repository, merge one pull request, and your client has an editor at yoursite.com/pagemancer.</p>
+      <h2 data-e>Hosted Pagemancer is in private testing.</h2>
+      <p data-e>Signups are closed. You can request one email when access opens. A developer connects your GitHub repository and merges the setup changes.</p>
       <p data-e>There’s no function to deploy, no token to create and no server to keep running. The open source version stays free.</p>
       <form class="join" data-site="pagemancer" data-source="home-hosted" action="https://list.pagemancer.com/join/subscribe" method="post">
         <label for="join-email">Get one email when it opens</label>

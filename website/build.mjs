@@ -21,10 +21,10 @@ const DOCS = [
   ['for-coding-agents', 'Notes for coding agents', 'What a coding agent should know on a site that uses Pagemancer, with notes to paste into AGENTS.md or CLAUDE.md and the exit codes.'],
 ];
 const FAQ = [
-  ['How do I install it?', 'Run the command in the setup guide from your site’s folder. It starts your site and opens the editor. Version ' + version + ' is out now on GitHub.'],
+  ['How do I install it?', 'The browser editor needs no installation. For Git publishing, run the command in the setup guide from your site’s folder. It starts your site and opens the editor. Version ' + version + ' is out now on GitHub.'],
   ['Is there a hosted version?', 'It’s on the way. You’ll connect a GitHub repository, merge one pull request, and we run the editor for you. Leave your email in the hosted section of the home page and you’ll get one message when it opens. The open source version stays free.'],
   ['Is it free?', 'Yes. The code is under the MIT license, so you can use it, change it and put it on client sites.'],
-  ['Does my content move into a database?', 'No. The words and pictures stay in your site’s own files, and each publish is a Git commit. If you remove Pagemancer, the site and its content stay as they are.'],
+  ['Does my content move into a database?', 'No. The words and pictures stay in your site’s own files, and each publish from the installed editor is a Git commit. If you remove Pagemancer, the site and its content stay as they are.'],
   ['Does the person editing need a GitHub account?', 'No. They sign in at /pagemancer on your site with an email and password. You invite them with a link.'],
   ['What can’t it edit?', 'Sentences that code assembles from several values, and content that comes from a database or another service. The editor tells you when you click one and offers to send the developer a note.'],
   ['Does it work on a phone?', 'Yes. The editor has a phone layout for changing words and pictures.'],
@@ -110,10 +110,10 @@ const save = (url, html) => {
 };
 const maker = { '@type': 'Organization', name: 'Pagemancer', url: SITE + '/' };
 
-const homeText = 'A free, open source editor for Next.js, Astro, SvelteKit, Vite and HTML sites. Clients change words and pictures on the page, and every publish is a Git commit.';
+const homeText = 'Edit a website folder or ZIP in your browser and download a copy. No account needed. Developers can install the open source editor for Git publishing.';
 // A part of the home page between <!--posts--> marks shows only while every post it links to exists.
 const withPosts = html => html.replace(/<!--posts-->([\s\S]*?)<!--\/posts-->/g, (_, part) => [...part.matchAll(/href="(\/blog\/[^"]+)"/g)].every(m => posts.some(p => p.url === m[1])) ? part : '');
-save('/', page({ url: '/', title: 'Pagemancer | Let clients edit the site you coded', description: homeText,
+save('/', page({ url: '/', title: 'Pagemancer | Edit your website without touching code', description: homeText,
   body: withPosts(read('src/home.html')).replace('<!--FAQ-->', FAQ.map(([q, a]) => `<details><summary>${esc(q)}</summary><p>${esc(a)}</p></details>`).join('\n')),
   extra: read('src/panel.html') + `<script type="module" src="${js}"></script>`,
   ld: { '@context': 'https://schema.org', '@graph': [{ '@type': 'WebSite', name: 'Pagemancer', url: SITE + '/' }, { '@type': 'SoftwareApplication', name: 'Pagemancer', applicationCategory: 'DeveloperApplication', operatingSystem: 'Linux, macOS, Windows', softwareVersion: version, downloadUrl: REPO + '/releases', description: homeText, url: SITE + '/', image: SITE + '/static/og.png', license: 'https://opensource.org/license/mit', offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, author: maker }, { '@type': 'VideoObject', name: 'Watch a client change one word', description: 'A client asks for one word on their website, changes it on a phone with Pagemancer, and the developer’s repository gets one commit.', thumbnailUrl: SITE + '/static/video/one-word.jpg', uploadDate: '2026-12-25T12:00:00-07:00', duration: 'PT25S', contentUrl: SITE + '/static/video/one-word.mp4', inLanguage: 'en', publisher: maker }] } }));

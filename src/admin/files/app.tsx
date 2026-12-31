@@ -144,13 +144,14 @@ function App() {
           <button disabled={busy} onClick={async () => { try { open(await openSource('index.html', SAMPLE)); } catch { setError('Couldn’t open the sample. Try a page file.'); } }}>Try a sample page</button>
         </div>
         {reports}
-        <p class="muted">Use Open a file for one page or a .pagemancer wording sheet.</p>
+        <p class="muted">Use Open a file for one page or a .pagemancer wording sheet. You can edit a copy without signing in. Publishing requires access to your host.</p>
       </div>
       <aside class="privacy">
         <div class="hat" aria-hidden="true"></div>
         <h2>Your files stay on your device.</h2>
         <p>Your browser may say “Upload” when you pick a folder. Nothing leaves this device. Your original files and website stay unchanged.</p>
         {location.protocol === 'https:' && <a href="/file/index.html" download="Pagemancer.html">Save this editor for offline use</a>}
+        <p><a href="https://pagemancer.com/docs/setup/" target="_blank" rel="noreferrer">Setup and publishing help</a></p>
       </aside>
     </main> : <main>
       <div class="name"><div><div class="eyebrow">{sheet ? 'Wording sheet' : 'Page file'}</div><h1>{doc.name}</h1></div>

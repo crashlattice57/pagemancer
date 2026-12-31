@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { Hosting } from './hosting.tsx';
+import { hostingPaths, webRoot } from './delivery.ts';
 import { preview } from './preview.ts';
 import { indexFile } from '../../engine/live-index.ts';
 import { exportPage, type Document } from './document.ts';
@@ -52,6 +54,7 @@ export function Project({ site, close, save }: Props) {
   const [index, setIndex] = useState<number>();
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
+  const [hosting, setHosting] = useState<Files>();
   const [layout, setLayout] = useState('');
   const [count, setCount] = useState(40);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -253,6 +256,30 @@ export function Project({ site, close, save }: Props) {
       clearTimeout(timer);
     };
   }, [path, step, search, history, pos, docs]);
+  function prepare() {
+    reset();
+    try {
+      const edits = updated();
+      hostingPaths(site, edits);
+      setHosting(edits);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Check your edits and try again.');
+    }
+    window.scrollTo(0, 0);
+  }
+  if (hosting)
+    return (
+      <Hosting
+        site={site}
+        edits={hosting}
+        save={save}
+        back={() => {
+          setHosting(undefined);
+          window.scrollTo(0, 0);
+        }}
+        done={() => setSaved(history[pos - 1])}
+      />
+    );
   if (layout)
     return (
       <main class="project">
@@ -361,8 +388,8 @@ export function Project({ site, close, save }: Props) {
       {step === 'review' ? (
         <>
           <p>
-            Check the changes below. Download a ZIP to keep all the pages and pictures together. The original files stay
-            on your device.
+            Check each change below. A website download is a working copy. It can include private files. Keep it off
+            public servers and share only the files you intend to share.
           </p>
           {changed.some((c) => 'bytes' in c) && (
             <p class="caution">
@@ -376,6 +403,13 @@ export function Project({ site, close, save }: Props) {
             </button>
             <button onClick={() => download(true)}>Download original backup</button>
           </div>
+          {changed.length > 0 && webRoot(site) !== undefined && (
+            <div class="message">
+              <h2>Already have a hosting file manager?</h2>
+              <p>Check for newer edits and get just the files you need to replace, plus a way to undo the change.</p>
+              <button onClick={prepare}>Prepare hosting update</button>
+            </div>
+          )}
           <details>
             <summary>How do I put this online?</summary>
             <p>

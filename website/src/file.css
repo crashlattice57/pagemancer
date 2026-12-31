@@ -90,3 +90,11 @@ button,input,select,summary{scroll-margin-top:106px}
 
 .project iframe{display:block;background:white;width:100%;height:70vh;border:1px solid var(--border);border-radius:12px}
 @media(max-width:480px){.switch{gap:6px}.switch button{padding:8px 10px;font-size:14px}}
+
+.project h2{margin:22px 0 10px}
+.project .message p{margin:8px 0 12px}
+.project .message h2{margin-top:0}
+.project label input[type=checkbox]{width:20px;height:20px;vertical-align:middle;accent-color:var(--purple)}
+.project ul{padding-left:24px}
+.project ul code{font-size:14px}
+.project .name button{flex-shrink:0}

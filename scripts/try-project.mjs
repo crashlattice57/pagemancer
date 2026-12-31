@@ -137,6 +137,27 @@ try {
     await btn('Review & save (2)').click();
     await page.getByText(/keeps its old description/).waitFor();
     await inspect('review');
+    await btn('Prepare hosting update').click();
+    const currentZip = (data) =>
+      file(btn('Check current ZIP'), {
+        name: 'current.zip',
+        mimeType: 'application/zip',
+        buffer: Buffer.from(zipSync(data)),
+      });
+    await currentZip({ ...parts, 'index.html': new Uint8Array([48]) });
+    await page.getByRole('alert').waitFor();
+    assert.equal(await btn('Download update files').count(), 0);
+    await currentZip({ ...parts, 'private.csv': new Uint8Array([12, 13]) });
+    await page.getByText(/The files match/).waitFor();
+    assert.equal(await btn('Download update files').isEnabled(), false);
+    const restore = await save('Download restore files');
+    assert.deepEqual(restore, { 'index.html': parts['index.html'], 'images/valley.webp': parts['images/valley.webp'] });
+    await page.getByRole('checkbox').check();
+    await inspect('hosting');
+    const patch = await save('Download update files');
+    assert.deepEqual(Object.keys(patch).sort(), ['images/valley.webp', 'index.html']);
+    assert.deepEqual({ ...parts, ...patch, ...restore }, parts);
+    await btn('Back to review').click();
     const original = await save('Download original backup');
     assert.deepEqual(original, parts);
     const result = await save('Download edited website');
@@ -149,13 +170,14 @@ try {
       ),
       'images/valley.webp': other,
     });
+    assert.deepEqual({ ...parts, ...patch }, result);
     await btn('Close site').click();
     await btn('Open ZIP').waitFor();
     await page.close();
   }
   assert.deepEqual(failures, []);
   console.log(
-    'PASS 3 widths, 12 automated accessibility scans, recovery, undo/redo, selective changes, exact backup and zero HTTP requests.',
+    'PASS 3 widths, 15 automated accessibility scans, changed files only, stale site rejected, restore, undo/redo, selective changes, exact backup and zero HTTP requests.',
   );
 } finally {
   await browser.close();

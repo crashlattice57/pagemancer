@@ -13,6 +13,17 @@ Keep the original folder. Both downloads omit common private files and developme
 
 Downloading keeps the live site unchanged. To publish a plain HTML site, replace only the edited files at the same paths in your hosting account. For a site built from code, use your usual build and deployment process. If someone else publishes your site, send them the changed files or use a wording sheet.
 
+## Update a plain HTML site with a hosting file manager
+
+If your website already has an **index.html** home page and your host lets you replace individual files, choose **Prepare hosting update** in **Review & save**. Keep your full project ZIP private. If your host replaces the entire website on each upload, use your normal deployment process instead.
+
+1. Download a fresh ZIP of your website from the host. Choose **Check current ZIP**. The editor compares your starting home page and every changed file with that ZIP. If any differ, open the fresh ZIP and reapply your edits. The editor can’t check changes made after the ZIP was created.
+2. Download **restore-files.zip** and keep it somewhere private. Check the listed paths, then download **update-files.zip**. Both ZIPs contain only the files you changed.
+3. Extract the update on your device. In the hosting file manager, replace just those files in the folder containing index.html. Leave the rest of the website in place. Open the changed pages in a private tab and check them.
+4. To undo an update, first check that nobody has changed those files since. Extract the restore ZIP and put the originals back in the same places.
+
+For sites with a build step or server code, download the working copy and use your project’s normal publishing process. The browser editor never asks for your hosting password.
+
 ## Edit one page file without installing anything
 
 Open the [file editor](https://pagemancer.com/file/) and choose an HTML, JSX, TSX, Astro, Vue, Svelte, Markdown or MDX file. You can also save the editor as an HTML file and open it offline. It lists text in page markup and Markdown, plus labels such as image descriptions. It skips words stored in scripts, data lists and other files. It doesn’t run the site.
