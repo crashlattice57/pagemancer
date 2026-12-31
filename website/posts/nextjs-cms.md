@@ -80,7 +80,7 @@ Three files changed by one line each, and the code around them stayed the same. 
 
 ### What your client can change
 
-On Next.js, your client can edit text, links, pictures and page names. They can copy, move and remove cards, list items and sections, add a page from a copy, and delete a page. Any publish can be taken back from History.
+On Next.js, your client can edit text, links, pictures and page names. They can copy, move and remove cards, list items and sections, add a page from a copy, and delete a page. A publish can be taken back from History. If later changes build on it, the editor says so and you change it back by hand.
 
 ### What a click can't change
 

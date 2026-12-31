@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { freePort } from './free-port.ts';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -88,9 +89,10 @@ test('one command starts the site and the editor, writes nothing to the site, an
   mkdirSync(join(dir, 'node_modules'));
   writeFileSync(join(dir, 'src/a.tsx'), 'export default () => <p>Hello there</p>;');
   writeFileSync(join(dir, 'server.js'), "require('http').createServer((q,r)=>r.end('site here')).listen(0,'127.0.0.1',function(){console.log('Local: http://127.0.0.1:'+this.address().port+'/')})");
-  writeFileSync(join(dir, 'package.json'), '{"scripts":{"dev":"node server.js --port 59873"},"devDependencies":{"vite":"*"}}');
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ scripts: { dev: `node server.js --port ${await freePort()}` }, devDependencies: { vite: '*' } }));
   const before = readdirSync(dir);
-  const cli = start([dir, '--no-open', '--port', '59874'], { SITE_ADMIN_DATA_DIR: data });
+  const port = await freePort();
+  const cli = start([dir, '--no-open', '--port', String(port)], { SITE_ADMIN_DATA_DIR: data });
   let out = '';
   cli.stdout!.on('data', c => (out += c));
   cli.stderr!.on('data', c => (out += c));
@@ -100,8 +102,8 @@ test('one command starts the site and the editor, writes nothing to the site, an
   const code = /#\/setup\/(\w+)\?/.exec(out)?.[1];
   assert.ok(code, out);
   const site = /Running\s+(\S+)/.exec(out)![1];
-  assert.equal(await (await fetch('http://127.0.0.1:59874/')).text(), 'site here');
-  const made = await fetch('http://127.0.0.1:59874/pagemancer/api/setup', { method: 'POST', headers: { 'x-site-admin': '1' }, body: JSON.stringify({ code, name: 'A', email: 'a@example.invalid', password: 'long-enough-1' }) });
+  assert.equal(await (await fetch(`http://127.0.0.1:${port}/`)).text(), 'site here');
+  const made = await fetch(`http://127.0.0.1:${port}/pagemancer/api/setup`, { method: 'POST', headers: { 'x-site-admin': '1' }, body: JSON.stringify({ code, name: 'A', email: 'a@example.invalid', password: 'long-enough-1' }) });
   assert.equal(made.status, 200);
   assert.deepEqual(readdirSync(dir), before);
   assert.equal(existsSync(join(dir, 'site-admin.config.json')), false);
@@ -123,14 +125,6 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 const pidIn = (file: string) => () => (existsSync(file) ? Number(readFileSync(file, 'utf8')) || 0 : 0);
 
 /** A port nothing is using right now. */
-async function freePort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>(ok => probe.listen(0, '127.0.0.1', ok));
-  const port = (probe.address() as { port: number }).port;
-  await new Promise(ok => probe.close(ok));
-  return port;
-}
-
 /** A project whose "dev" script runs the given program in place of a real dev server. */
 async function project(t: test.TestContext, program: string, pkg: Record<string, unknown> = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'pm-stop-'));

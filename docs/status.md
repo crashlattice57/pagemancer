@@ -49,7 +49,7 @@ Nuxt, Remix and Gatsby use the same way of finding text. Automated tests cover t
 
 With 0.10.0 we also deployed a plain HTML site to Netlify and to Cloudflare Pages, using the files setup writes and a real GitHub repository. On each we created the owner with the setup code, published a heading as one commit with one changed line, saw it on the live address after the next deploy and undid it from History. We started each deploy from the command line. We haven’t tested a site that the host rebuilds from its repository by itself, or a site built from source. Vercel still has the local check only.
 
-The real deployments ran on different versions. Docker and the Next.js route last ran on 0.8.3, each with a published change and an undo. The site with its own Node server ran on December 15, 2026, with an early version: a heading published as a one line commit and undone from History. It has had only the automated tests since. Netlify and Cloudflare Pages ran on 0.10.0.
+The real deployments ran on different versions. Docker and the Next.js route last ran on 0.8.3, each with a published change and an undo. The site with its own Node server ran on December 15, 2026, with an early version: a heading published as a one line commit and undone from History. We haven’t repeated the publish and undo there since. Netlify and Cloudflare Pages ran on 0.10.0.
 
 The [install guide](install.md) has the steps for each host.
 

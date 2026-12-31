@@ -1,5 +1,12 @@
 # Changes
 
+## 0.10.2
+
+No change to the editor. This release corrects the guides and the page npm shows.
+
+- The README and the "What works today" page say only what was run. Text written over several source lines is saved on one line. A publish that later changes build on is changed back by hand. The phone layout was tested at phone width in Chrome, not on a physical phone. Each real deployment names the version it ran on.
+- The automated checks also run on Node.js 20, the oldest version the guides name.
+
 ## 0.10.1
 
 Fixes found by running the editor on real projects exported from Lovable and Bolt.

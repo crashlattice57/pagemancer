@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { get as httpGet } from 'node:http';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
+import { freePort } from './free-port.ts';
 import { isValidElement, toChildArray } from 'preact';
 import { resetFor, word } from '../src/admin/reset-command.ts';
 import { folderWord } from '../src/cli/start.ts';
@@ -64,14 +64,6 @@ test('nothing in an email or a folder name is read by the terminal as something 
   assert.equal(resetFor('reset <email>', '$(id)@example.com'), "reset '$(id)@example.com'");
   assert.equal(resetFor('reset <email>', "o'neil$&@example.com"), "reset 'o'\\''neil$&@example.com'");
 });
-
-async function freePort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>(ok => probe.listen(0, '127.0.0.1', ok));
-  const port = (probe.address() as { port: number }).port;
-  await new Promise(ok => probe.close(ok));
-  return port;
-}
 
 /** A site folder and what is needed to run the command line on it. Accounts go to a home folder of its own. */
 function folder(t: test.TestContext, settings?: Record<string, unknown>) {
