@@ -92,7 +92,7 @@ Notes for coding agents that work on a site with this installed are in [docs/for
 | --- | --- | --- |
 | Plain HTML files | Full editor: text, pictures, sections, pages | Two real sites and the sample in `fixtures/static-html` |
 | Next.js | Click to edit on the running page. Finds the text in components, data files, JSON, Markdown and MDX | `fixtures/next-app` and a 170 page production site |
-| Vite with React (what Lovable, Bolt and v0 export) | Same | `fixtures/vite-react` |
+| Vite with React (what Lovable and Bolt export) | Same | `fixtures/vite-react` and seven public projects made with Lovable and Bolt |
 | Astro | Same, including front matter and content files | `fixtures/astro` |
 | Vite with Vue | Same, including text passed to a child component and lists written in the page | `fixtures/vite-vue` |
 | SvelteKit | Same | `fixtures/sveltekit` |

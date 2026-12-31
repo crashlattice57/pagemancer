@@ -18,13 +18,13 @@ export type ImpactMap = Record<string, {
   listed?: boolean;
 }>;
 
-function routeFor(file: string) {
+function routeFor(file: string, router: boolean) {
   // Let the existing framework parser handle route groups, indexes and private folders.
   // Mask dynamic segments only while asking it for the route.
   const path = file.replace(/\[\[\.\.\.[^\]]+\]\]/g, 'pmCatchOptional')
     .replace(/\[\.\.\.[^\]]+\]/g, 'pmCatchAll')
     .replace(/\[\[?[^\]]+\]\]?|\$[\w]+/g, 'pmRouteParam');
-  return routesFromFiles([path])[0]?.url.replaceAll('pmCatchOptional', '**')
+  return routesFromFiles([path], router)[0]?.url.replaceAll('pmCatchOptional', '**')
     .replaceAll('pmCatchAll', '+').replaceAll('pmRouteParam', ':');
 }
 
@@ -63,9 +63,10 @@ export function pathIndex(files: string[]): Map<string, Set<string>> {
 
 /**
  * Pass the links collected by buildIndex to reuse its parser pass. `made` is for a site whose folders do not
- * follow the usual names, such as Eleventy: the page each file makes, as its own settings say it.
+ * follow the usual names, such as Eleventy: the page each file makes, as its own settings say it. `router` is for
+ * a site that names its pages in its own code: the files in a folder called pages are not pages by their names there.
  */
-export function buildImpact(files: SourceFile[], links?: Map<string, string[]>, made?: { routes: Route[]; listed: boolean }): ImpactMap {
+export function buildImpact(files: SourceFile[], links?: Map<string, string[]>, made?: { routes: Route[]; listed: boolean }, router = false): ImpactMap {
   if (!links) {
     links = new Map();
     buildIndex(files, links);
@@ -80,7 +81,7 @@ export function buildImpact(files: SourceFile[], links?: Map<string, string[]>, 
       layouts.set(dir, [...(layouts.get(dir) || []), path]);
       graph[path] = { layout: true };
     } else {
-      const route = routeFor(path);
+      const route = routeFor(path, router);
       if (route) graph[path] = { route };
     }
   }

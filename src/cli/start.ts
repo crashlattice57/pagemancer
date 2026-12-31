@@ -13,7 +13,7 @@ import { RELEASE } from '../server/trailers.ts';
 import { BUILT_PAGES, builtPages, detect } from './detect.ts';
 import { self } from './self.ts';
 import { settingsFor } from './setup.ts';
-import { checkOptions, listenProblem, noSiteMessage, packagesInstalled, portFrom, proxyFrom, readSettings, siteFolder, type Flags } from './site.ts';
+import { checkOptions, installed, listenProblem, noSiteMessage, packageManager, packagesInstalled, portFrom, proxyFrom, readSettings, siteFolder, type Flags } from './site.ts';
 
 const PATIENCE = 120_000;
 /** How long the site's own server gets to stop when asked, before it is ended outright. */
@@ -69,7 +69,7 @@ export function addressIn(line: string): { url: string; sure: boolean } | null {
 }
 
 /** How this project starts its own dev server. */
-export function devCommand(dir: string): { cmd: string; args: string[]; script: string } | null {
+export function devCommand(dir: string, has: (cmd: string) => boolean = installed): { cmd: string; args: string[]; script: string } | null {
   let scripts: Record<string, unknown> = {};
   let manager = '';
   try {
@@ -81,10 +81,7 @@ export function devCommand(dir: string): { cmd: string; args: string[]; script: 
   }
   const script = ['dev', 'develop', 'start'].find((s) => typeof scripts[s] === 'string');
   if (!script) return null;
-  if (!['npm', 'pnpm', 'yarn', 'bun'].includes(manager)) {
-    manager = existsSync(join(dir, 'pnpm-lock.yaml')) ? 'pnpm' : existsSync(join(dir, 'yarn.lock')) ? 'yarn' : existsSync(join(dir, 'bun.lock')) || existsSync(join(dir, 'bun.lockb')) ? 'bun' : 'npm';
-  }
-  return { cmd: manager, args: ['run', script], script };
+  return { cmd: packageManager(dir, manager, has), args: ['run', script], script };
 }
 
 /**
@@ -135,11 +132,21 @@ function onPath(cmd: string, cwd: string): boolean {
   }
 }
 
+/** The addresses of this computer itself, old style and new, that answer on the port of this address. */
+async function loopbacks(url: string): Promise<string[]> {
+  const { protocol, port } = new URL(url);
+  const all = ['127.0.0.1', '[::1]'].map((host) => `${protocol}//${host}${port ? ':' + port : ''}`);
+  const up = await Promise.all(all.map((u) => answers(u)));
+  return all.filter((_, i) => up[i]);
+}
+
 /** Start the site and wait until it answers. */
 async function startSite(dir: string, fallback: string, busy: boolean, run: { cmd: string; args: string[] }, started: (child: ChildProcess) => void): Promise<{ url: string; child: ChildProcess }> {
   const windows = process.platform === 'win32';
   const absent = () => new Error(`${run.cmd} is not installed. Install it, or start the site yourself and add --proxy with its address.`);
   if (windows && !onPath(run.cmd, dir)) throw absent();
+  // Which of this computer's two own addresses already answer on the usual port, before the site is started.
+  const before = busy ? await loopbacks(fallback) : [];
   // On Windows the package managers are scripts that only a shell can start. Both words come from a fixed list.
   const [cmd, args] = windows ? [[run.cmd, ...run.args].join(' '), []] : [run.cmd, run.args];
   const child = spawn(cmd, args, {
@@ -154,6 +161,7 @@ async function startSite(dir: string, fallback: string, busy: boolean, run: { cm
   let missing = false;
   let guess = '';
   let over = '';
+  let same = false;
   for (const stream of [child.stdout!, child.stderr!]) {
     let rest = '';
     stream.on('data', (chunk) => {
@@ -162,7 +170,10 @@ async function startSite(dir: string, fallback: string, busy: boolean, run: { cm
       for (const line of [...lines, rest]) {
         const a = addressIn(line);
         // A warning can mention the occupied port before printing the new one.
-        if (a && busy && new URL(a.url).port === new URL(fallback).port) continue;
+        if (a && busy && new URL(a.url).port === new URL(fallback).port) {
+          same ||= a.sure;
+          continue;
+        }
         if (a?.sure) found ||= a.url;
         else if (a) guess ||= a.url;
       }
@@ -183,6 +194,11 @@ async function startSite(dir: string, fallback: string, busy: boolean, run: { cm
     // Prefer the line that says "Local". After a moment, any address it printed, then the usual one.
     const url = found || (turn > 8 ? guess || (busy ? '' : fallback) : '');
     if (url && (await answers(url))) return { url, child };
+    // The site says it is on the usual port after all: the other program holds only one of this computer's two own addresses.
+    if (!url && same && turn > 8) {
+      const mine = (await loopbacks(fallback)).find((u) => !before.includes(u));
+      if (mine) return { url: mine, child };
+    }
     await new Promise((r) => setTimeout(r, 300));
   }
   throw ended('It did not answer within two minutes.');

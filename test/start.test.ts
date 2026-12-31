@@ -7,6 +7,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { asks, setupLink } from '../src/admin/setup-link.ts';
+import { installed, packageManager } from '../src/cli/site.ts';
 import { addressIn, devCommand, networkWarning } from '../src/cli/start.ts';
 
 // The command line as a person runs it. PAGEMANCER_CLI points these tests at another copy of it, built or source.
@@ -45,6 +46,38 @@ test('the project\'s own package manager and script start the site', t => {
   assert.equal(devCommand(dir)!.cmd, 'pnpm');
   writeFileSync(join(dir, 'package.json'), '{"packageManager":"evil; rm","scripts":{"start":"node ."}}');
   assert.deepEqual(devCommand(dir), { cmd: 'pnpm', args: ['run', 'start'], script: 'start' });
+});
+
+test('a project with two lock files starts with the package manager this computer has', t => {
+  // What Lovable exports: a lock file for Bun and one for npm, and a README that says npm.
+  const dir = mkdtempSync(join(tmpdir(), 'pm-start-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'package.json'), '{"scripts":{"dev":"vite"}}');
+  writeFileSync(join(dir, 'bun.lockb'), '');
+  writeFileSync(join(dir, 'package-lock.json'), '{}');
+  assert.equal(devCommand(dir, (cmd) => cmd !== 'bun')!.cmd, 'npm', 'no Bun here, and the npm lock file is there too');
+  assert.equal(devCommand(dir, () => true)!.cmd, 'bun', 'with Bun here it stays the first choice');
+  // The real check, by the folders this computer looks for programs in.
+  const bin = join(dir, 'bin');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'npm'), '');
+  writeFileSync(join(bin, 'npm.cmd'), '');
+  assert.equal(packageManager(dir, '', (cmd) => installed(cmd, { PATH: bin })), 'npm');
+  const path = process.env.PATH;
+  process.env.PATH = bin;
+  try {
+    assert.equal(devCommand(dir)!.cmd, 'npm', 'the plain call asks this computer the same way');
+  } finally {
+    process.env.PATH = path;
+  }
+  writeFileSync(join(bin, 'bun'), '');
+  writeFileSync(join(bin, 'bun.exe'), '');
+  assert.equal(packageManager(dir, '', (cmd) => installed(cmd, { PATH: bin })), 'bun');
+  rmSync(join(dir, 'package-lock.json'));
+  assert.equal(devCommand(dir, () => false)!.cmd, 'bun', 'the only lock file still decides, so the message can name what is missing');
+  writeFileSync(join(dir, 'package.json'), '{"packageManager":"bun@1.2.0","scripts":{"dev":"vite"}}');
+  writeFileSync(join(dir, 'package-lock.json'), '{}');
+  assert.equal(devCommand(dir, () => false)!.cmd, 'bun', 'what package.json names is never second-guessed');
 });
 
 test('one command starts the site and the editor, writes nothing to the site, and stops both', async t => {
@@ -420,6 +453,31 @@ test('the start command, serve and hub all say when the network can reach the ed
       await cli.done;
     }
   }
+});
+
+test('the site is found on its usual port when another program holds that port on the other address of this computer', async t => {
+  // Another program listens on 127.0.0.1 only. The site starts on the same port at ::1, as Vite does for "localhost".
+  const other = createHttpServer((_, res) => res.end('A different project'));
+  await new Promise<void>(ok => other.listen(0, '127.0.0.1', ok));
+  t.after(() => { other.close(); });
+  const busy = (other.address() as { port: number }).port;
+  const probe = createHttpServer();
+  const free = await new Promise<boolean>(ok => probe.once('error', () => ok(false)).listen(busy, '::1', () => probe.close(() => ok(true))));
+  if (!free) return t.skip('this computer has no ::1 address to start a site on');
+  const { dir, data, port } = await project(t, `
+    require('fs').writeFileSync('pid', String(process.pid));
+    const port = Number(process.argv.at(-1));
+    require('http').createServer((_,res)=>res.end('Current site')).listen(port,'::1',function(){
+      console.log('  Local:   http://localhost:'+port+'/')
+    });
+  `, { scripts: { dev: 'node site.js --port ' + busy } });
+  const cli = run(t, [dir, '--no-open', '--port', String(port)], { SITE_ADMIN_DATA_DIR: data });
+  await until(() => cli.out.includes('Ctrl+C to stop'), () => cli.out);
+  assert.doesNotMatch(cli.out, /already started/);
+  assert.match(cli.out, new RegExp('Running\\s+http://\\[::1\\]:' + busy));
+  assert.equal(await (await fetch('http://127.0.0.1:' + port)).text(), 'Current site');
+  interrupt(cli.cli);
+  await cli.done;
 });
 
 test('a busy default port does not become a preview of another project', async t => {

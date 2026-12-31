@@ -105,7 +105,7 @@ export function loadSite(dirIn: string, overrides: Record<string, unknown> = {},
   }
   storage ??= g.type === 'github'
     ? createGitHubStorage({ repo: g.repo, branch: g.branch, root: sourceMode ? '' : config.root, token: env.githubToken, apiUrl: g.apiUrl, publishedWith: config.git.publishedWith })
-    : createLocalStorage({ dir: sourceMode ? dir : siteDir, remote: g.remote, branch: g.branch, pushCodeUpdates: config.git.pushCodeUpdates, publishedWith: config.git.publishedWith });
+    : createLocalStorage({ dir: sourceMode ? dir : siteDir, remote: g.remote, branch: g.branch, pushCodeUpdates: config.git.pushCodeUpdates, publishedWith: config.git.publishedWith, wholeProject: sourceMode });
   if (!state && config.state.type === 'branch') {
     if (g.type !== 'github') throw new Error('state.type "branch" needs GitHub storage.');
     state = createBranchState({ repo: g.repo, branch: config.state.branch || 'site-admin-state', token: env.githubToken, apiUrl: g.apiUrl });
@@ -206,7 +206,7 @@ export async function startServer(o: ServeOptions): Promise<{ server: http.Serve
     // Live connections (a dev server pushing fresh code to the page) are passed straight through.
     const t = new URL(o.proxy);
     server.on('upgrade', (req, socket, head) => {
-      const up = net.connect(Number(t.port) || 80, t.hostname, () => {
+      const up = net.connect(Number(t.port) || 80, bare(t.hostname), () => {
         const lines = [`${req.method} ${req.url} HTTP/${req.httpVersion}`];
         // The other server sees the request as its own, the way it would without this one in front.
         for (let i = 0; i < req.rawHeaders.length; i += 2) lines.push(`${req.rawHeaders[i]}: ${/^host$/i.test(req.rawHeaders[i]) ? t.host : /^origin$/i.test(req.rawHeaders[i]) ? t.origin : req.rawHeaders[i + 1]}`);
@@ -226,12 +226,15 @@ export async function startServer(o: ServeOptions): Promise<{ server: http.Serve
   return { server, loaded };
 }
 
+/** An address as a connection wants it: http://[::1]:5173 is written with brackets, and the computer is called ::1. */
+const bare = (hostname: string): string => hostname.replace(/^\[|\]$/g, '');
+
 function proxy(req: http.IncomingMessage, res: http.ServerResponse, target: string): Promise<void> {
   return new Promise((done) => {
     const t = new URL(target);
     const secure = t.protocol === 'https:';
     const up = (secure ? https : http).request(
-      { host: t.hostname, servername: secure ? t.hostname : undefined, port: t.port || (secure ? 443 : 80), path: req.url, method: req.method, headers: { ...req.headers, host: t.host, ...(req.headers.origin ? { origin: t.origin } : {}), 'x-forwarded-host': req.headers.host || t.host } },
+      { host: bare(t.hostname), servername: secure ? t.hostname : undefined, port: t.port || (secure ? 443 : 80), path: req.url, method: req.method, headers: { ...req.headers, host: t.host, ...(req.headers.origin ? { origin: t.origin } : {}), 'x-forwarded-host': req.headers.host || t.host } },
       (r) => {
         const headers = { ...r.headers };
         // The page is shown inside the admin on this address, so rules written for the site's own address are dropped.

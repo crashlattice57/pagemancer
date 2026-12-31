@@ -5,7 +5,7 @@ import { needsSharedNotice, otherPages, scopeFor, shownScope } from '../src/engi
 import { buildIndex } from '../src/engine/live-index.ts';
 import { matchPage } from '../src/engine/live-match.ts';
 import { routesFromFiles } from '../src/engine/routes.ts';
-import { fileLabel } from '../src/admin/lib.ts';
+import { fileLabel, whereLabel } from '../src/admin/lib.ts';
 
 test('review and history name a template without showing route parameters', () => {
   assert.equal(fileLabel('app/parks/[park]/page.tsx'), 'Parks template');
@@ -156,4 +156,11 @@ test('a second page that arrives late from the sitemap is asked about, and nothi
   store.setState({ site: first, findingPages: true });
   store.setState({ findingPages: false });
   assert.equal(needsSharedNotice(app, known()), false);
+});
+
+test('a picture description and the text beside it get different names when a person has to choose', () => {
+  // <h1>Hi, I'm <span>Ada</span></h1> and <img alt="Ada" /> in the same file.
+  assert.equal(whereLabel('span', 'src/components/Hero.tsx'), 'Hero');
+  assert.equal(whereLabel('img', 'src/components/Hero.tsx', 'alt'), 'Picture description · Hero');
+  assert.equal(whereLabel('h1', 'src/components/Hero.tsx'), 'Main heading · Hero');
 });

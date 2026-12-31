@@ -1,5 +1,16 @@
 # Changes
 
+## 0.10.1
+
+Fixes found by running the editor on real projects exported from Lovable and Bolt.
+
+- `npx pagemancer` starts a project that has two lock files with the package manager your computer has. A Lovable export has one for Bun and one for npm. Before, the command stopped with "bun is not installed" on a computer without Bun.
+- The site's address is read from a Vite settings file written as a function, which is how Lovable writes it. Its sites use port 8080.
+- On a Vite site with React Router, **Pages** lists the pages the router names. Before, it also listed a page for each file in `src/pages`, such as `/Index` and `/AboutPage`, and every edit on the home page asked you to confirm a change to shared content.
+- In a project with no Git history, such as a ZIP downloaded from Bolt or Lovable, the first commit holds the whole project. Before, it left out the source files you hadn't edited. Build folders, `.env` files, key files and anything `.gitignore` names stay out.
+- When the same words are a heading and a picture's description, the choice calls the second one "Picture description". Before, both had the same name.
+- `npx pagemancer` finds your site when another program holds the usual port on one of your computer's two local addresses and your site starts on the other. `--proxy` also takes an address like `http://[::1]:5173`.
+
 ## 0.10.0
 
 - `npx pagemancer` starts your own site when another project already answers at the usual local address. Before, the editor could open on that other project. The terminal shows the address it started. If the running site is yours, add `--proxy` with its address.

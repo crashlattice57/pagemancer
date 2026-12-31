@@ -743,7 +743,7 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
       return found.kind === 'page' && graph?.[e.file]?.post !== undefined && !found.pages.includes(pathOf(cur)) ? { ...found, kind: 'unknown' as const } : found;
     };
   }, [impact.current, cur, addresses, pagesKnown.finding, pagesKnown.count]);
-  const where = (e: SourceEntry | null) => (e ? whereLabel(e.hint, e.file) : '');
+  const where = (e: SourceEntry | null) => (e ? whereLabel(e.hint, e.file, e.attr) : '');
   const sameOrigin = (a: HTMLAnchorElement) => {
     try {
       return new URL(a.href).origin === location.origin;
@@ -928,7 +928,7 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
                       return (
                         <div class="item" key={c} style="padding:10px">
                           <div class="grow" style="min-width:0">
-                            <b class="clip" style="display:block">{whereLabel(e.hint, e.file)}</b>
+                            <b class="clip" style="display:block">{whereLabel(e.hint, e.file, e.attr)}</b>
                             <ScopeNotice scope={scope(e)} />
                           </div>
                           <Btn size="sm" onClick={() => {

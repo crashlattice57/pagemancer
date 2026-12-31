@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BUILT_PAGES, builtPages, detect, type Detected } from './detect.ts';
 import { self } from './self.ts';
-import { packagesInstalled, readSettingsFile, workspaceSites } from './site.ts';
+import { packageManager, packagesInstalled, readSettingsFile, workspaceSites } from './site.ts';
 import { checkOrigin, inspectSiteFiles, siteOrigin } from './compatibility.ts';
 
 export const DEFAULT_ADMIN_PATH = '/pagemancer';
@@ -241,10 +241,7 @@ export async function planSetup(folder: string, options: SetupOptions = {}): Pro
     noSite.add(plan);
   }
   if (site.kind === 'source') {
-    const manager = String(pkg.packageManager || '').split('@')[0];
-    const command = ['bun','pnpm','yarn','npm'].includes(manager) ? manager :
-      existsSync(join(dir,'pnpm-lock.yaml')) ? 'pnpm' : existsSync(join(dir,'yarn.lock')) ? 'yarn' :
-      ['bun.lock','bun.lockb'].some(f => existsSync(join(dir,f))) ? 'bun' : 'npm';
+    const command = packageManager(dir, String(pkg.packageManager || '').split('@')[0]);
     if (!packagesInstalled(dir))
       warnings.push('Before opening the local preview, run "' + command + ' install" in this project. To edit a copy without installing packages, open https://pagemancer.com/file/.');
     if (!['dev','develop','start'].some(name => typeof pkg.scripts?.[name] === 'string'))

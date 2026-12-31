@@ -17,7 +17,7 @@ import type { FileEntry, Storage } from './types.ts';
 const BIGGEST = 1_500_000;
 
 export function createSourceReader(storage: Storage, dirs?: string[]): SourceReader {
-  let cached: { key: string; entries: SourceEntry[]; impact: ImpactMap; files: SourceFile[]; made?: EleventyPages; eleventy?: { files: SourceFile[]; site: EleventyFolders } } | null = null;
+  let cached: { key: string; entries: SourceEntry[]; impact: ImpactMap; files: SourceFile[]; made?: EleventyPages; eleventy?: { files: SourceFile[]; site: EleventyFolders }; router?: boolean } | null = null;
   let listed = 0;
   const inDirs = (p: string) => {
     // The static admin can live next to the site's own source files.
@@ -82,8 +82,10 @@ export function createSourceReader(storage: Storage, dirs?: string[]): SourceRea
       }
       const imports = new Map<string, string[]>();
       const entries = buildIndex(out, imports);
-      const impact = buildImpact(out, imports, made);
-      cached = { key, entries, impact, files: out, made, eleventy: templates };
+      // A single-page app whose own code lists its pages, as React Router does. Its home page file sits at the top.
+      const router = !made && out.some((f) => f.path === 'index.html') && routerPages(blockSite(out), out).size > 0;
+      const impact = buildImpact(out, imports, made, router);
+      cached = { key, entries, impact, files: out, made, eleventy: templates, router };
       return { head, entries, impact, ...(templates ? { templates: true } : {}) };
     },
     async files(recent?: boolean) {
@@ -135,7 +137,7 @@ export function createSourceReader(storage: Storage, dirs?: string[]): SourceRea
       // An Eleventy site names its folders itself. An index that cannot be read leaves the names to go by, as below.
       const index = await this.index().catch(() => null);
       const made = index ? cached?.made : undefined;
-      const out = made ? [...made.routes] : routesFromFiles(paths);
+      const out = made ? [...made.routes] : routesFromFiles(paths, !!index && !!cached?.router);
       // Posts an Astro template makes from a content folder have no page file of their own.
       for (const r of made ? [] : collectionRoutes(paths)) if (!out.some((o) => o.url === r.url)) out.push(r);
       // Sites that decide their pages in code (React Router and the like) still link to them: follow those links.

@@ -24,3 +24,18 @@ test('Vue and SvelteKit use the Vite server port unless the dev command override
     assert.equal(detect(dir).dev, 'http://localhost:5173');
   }
 });
+
+test('a Vite port is read from settings written as a function, as Lovable writes them', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'vite-port-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: { react: '*' }, devDependencies: { vite: '*' }, scripts: { dev: 'vite' } }));
+  const config = (body: string) => writeFileSync(join(dir, 'vite.config.ts'), `import { defineConfig } from "vite";\nexport default defineConfig(${body});`);
+  config('({ mode }) => ({ server: { host: "::", port: 8080 }, plugins: [mode === "development" && tagger()].filter(Boolean) })');
+  assert.equal(detect(dir).dev, 'http://localhost:8080');
+  config('({ mode }) => { const dev = mode === "development"; return { server: { port: 8081 }, define: { dev } }; }');
+  assert.equal(detect(dir).dev, 'http://localhost:8081');
+  config('function () { return { server: { port: 8082 } }; }');
+  assert.equal(detect(dir).dev, 'http://localhost:8082');
+  config('({ mode }) => ({ server: { port: mode === "development" ? 8080 : 80 } })');
+  assert.equal(detect(dir).dev, 'http://localhost:5173', 'a port worked out while running keeps the usual one');
+});

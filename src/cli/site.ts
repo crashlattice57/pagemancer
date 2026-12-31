@@ -1,6 +1,6 @@
 /** Checks every command shares: the folder it was given, the settings file in it, and the options it accepts. */
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { nearest, validateConfig } from '../server/config.ts';
 import { detect } from './detect.ts';
 import { self } from './self.ts';
@@ -109,6 +109,23 @@ export function readSettings(dir: string): Record<string, unknown> | undefined {
 }
 
 /** True when the project's packages are installed here or in a folder above it, as in a workspace. */
+/** Whether this computer has the program, by the folders it looks for programs in. */
+export function installed(cmd: string, env: NodeJS.ProcessEnv = process.env, windows = process.platform === 'win32'): boolean {
+  const names = windows ? (env.PATHEXT || '.EXE;.CMD;.BAT').split(';').filter(Boolean).map((e) => cmd + e.toLowerCase()).concat(cmd) : [cmd];
+  return (env.PATH || env.Path || '').split(delimiter).some((folder) => folder && names.some((n) => existsSync(join(folder, n))));
+}
+
+/**
+ * The package manager a project uses: the one its package.json names, or the one its lock file belongs to.
+ * A project can carry two lock files (Lovable ships one for Bun and one for npm). Then the first whose program is on this computer.
+ */
+export function packageManager(dir: string, named = '', has: (cmd: string) => boolean = installed): string {
+  if (['npm', 'pnpm', 'yarn', 'bun'].includes(named)) return named;
+  const locks: [string, string[]][] = [['pnpm', ['pnpm-lock.yaml']], ['yarn', ['yarn.lock']], ['bun', ['bun.lock', 'bun.lockb']], ['npm', ['package-lock.json']]];
+  const found = locks.filter(([, files]) => files.some((f) => existsSync(join(dir, f)))).map(([name]) => name);
+  return found.find((name) => has(name)) || found[0] || 'npm';
+}
+
 export function packagesInstalled(dir: string): boolean {
   for (let at = resolve(dir); ; at = dirname(at)) {
     if (existsSync(join(at, 'node_modules')) || existsSync(join(at, '.pnp.cjs'))) return true;

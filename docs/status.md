@@ -26,6 +26,8 @@ The sections below cover the installed Git editor.
 
 Each of these has been edited and published on a [sample site](https://github.com/crashlattice57/pagemancer/blob/main/fixtures/README.md).
 
+Lovable and Bolt export Vite with React. On December 30, 2026, we ran the editor on seven public projects made with them, four from Lovable and three from Bolt, on Linux. On each one we published a heading and one more piece of text, such as a paragraph, a button, a list item or a heading on a second page. Each publish changed one line, and undo put the file back exactly. Those runs found the problems fixed in 0.10.1, and we ran three of the projects again on that version. The projects came from GitHub, not from a fresh download, and none of them needs a sign-in or a database to show its pages.
+
 Eleventy was tested on December 24, 2026, with Eleventy 3.1.8 and a fresh copy of its own starter, [eleventy-base-blog](https://github.com/11ty/eleventy-base-blog). **Pages** listed all 13 pages by their own titles: the home page, About, the archive, five posts, the tags page and four tag pages. Editing a paragraph of a post opened from that list published one commit that changed one line of `content/blog/secondpost.md`. Changing the site's name in the header published one line of `_data/metadata.js`. Clicking the footer named the template it is in, `_includes/layouts/base.njk`.
 
 Nuxt, Remix and Gatsby use the same way of finding text. Automated tests cover them, and a full site has not been tried yet.
@@ -65,6 +67,8 @@ The account you make stays on your computer. If you forget its password, run `np
 ## Known limits
 
 - Sentences the code puts together from several values can't be changed by clicking. Neither can content that comes from a database or another service. The editor says so when you click one and offers **Ask for a change**.
+- A publish also saves other website files that changed in the folder outside the editor, as a separate commit named "Code update". In a project that has never committed its `package-lock.json`, the first publish adds that file this way. Undo takes back your edit and leaves that commit.
+- `setup` doesn't recognize a site that deploys to GitHub Pages. It plans a server of your own, which GitHub Pages can't run. Follow [the steps for a host that can't run code](install.md#a-site-on-a-host-that-cannot-run-code) for those sites.
 - A real deployment on Vercel has not been run yet. Netlify and Cloudflare Pages were run with one plain HTML site each.
 - With a Git `remote`, a publish is pushed only when everything it would send is the editor's own. If the site folder holds a developer's changes or commits that are not on the remote, the publish is saved and waits, and the owner is told it is waiting for a developer. It goes out once the developer has pushed. The setting `"git": { "pushCodeUpdates": true }` pushes such work along with each publish instead. See [settings](settings.md).
 - If a developer pushes a change within about three lines of wording that is being published at the same moment, the editor can no longer prove the commit is its own, and the publish waits for a developer's push.

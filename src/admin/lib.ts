@@ -191,8 +191,10 @@ export function publicAddress(path: string): string | null {
 const TAG_NAMES: Record<string, string> = { h1: 'Main heading', h2: 'Heading', h3: 'Heading', h4: 'Small heading', h5: 'Small heading', h6: 'Small heading', p: 'Paragraph', a: 'Link', button: 'Button', li: 'List item', label: 'Label', blockquote: 'Quote', figcaption: 'Caption', th: 'Table heading', td: 'Table cell', title: 'Page name', summary: 'Heading', option: 'Choice' };
 
 /** Where a piece of text lives, in words a person who does not read code can use. */
-export function whereLabel(hint: string | undefined, file: string): string {
+export function whereLabel(hint: string | undefined, file: string, attr?: string): string {
   const part = fileLabel(file);
+  // The words that describe a picture sit in the same file as the text beside it, so they get a name of their own.
+  if (attr === 'alt') return `Picture description · ${part}`;
   if (!hint) return part;
   const tag = TAG_NAMES[hint.toLowerCase()];
   if (tag) return `${tag} · ${part}`;

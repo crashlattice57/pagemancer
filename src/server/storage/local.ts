@@ -22,12 +22,20 @@ export interface LocalOptions {
   pushCodeUpdates?: boolean;
   /** Add the line `Published-with: Pagemancer <version>` to each publish and undo. The hosts turn it on unless the settings say otherwise. */
   publishedWith?: boolean;
+  /**
+   * The folder is a project that is built from source. When it has no history yet, the first commit then holds the whole
+   * project and not only the kinds of file a finished website is made of, so the history can rebuild the site.
+   */
+  wholeProject?: boolean;
 }
 
 const SITE_FILE = /\.(html?|css|js|mjs|json|xml|txt|md|png|jpe?g|webp|gif|avif|svg|ico|pdf|mp3|mp4|webm|wav|ogg|woff2?|ttf|otf)$/i;
 /** Notes for coding agents that `next dev` writes between these marks, on every start since Next.js 16.5. */
 const NEXT_NOTES = /<!-- BEGIN:(nextjs-agent-[\w-]+) -->[\s\S]*?<!-- END:\1 -->/g;
 const SKIP_DIRS = new Set(['node_modules', '.git', '.next', 'dist', '.vercel', '.site-admin-data']);
+/** Left out of the first commit of a whole project: what a build makes, and files that hold passwords or keys. */
+const BUILT_DIRS = new Set([...SKIP_DIRS, 'build', 'out', '.nuxt', '.output', '.svelte-kit', '.astro', '.cache', '.turbo', '.netlify', '.wrangler']);
+const PRIVATE_FILE = /^(?:\.env(?:\..*)?|\.npmrc|\.yarnrc\.yml|\.DS_Store|Thumbs\.db|.*\.(?:pem|key|p12|pfx))$/i;
 /** The name on commits the admin makes for changes that came from outside it, and on its own pulls. */
 const CODE: Author = { name: 'Code', email: 'code@localhost' };
 const STAGED = "This site's files have changes a developer has staged but not finished. Nothing was undone. Ask your developer to commit or unstage them.";
@@ -479,6 +487,13 @@ export function createLocalStorage(opts: LocalOptions): Storage {
     return found.filter((_, i) => !notes[i]);
   }
 
+  /** Every file of a project that has no history yet, but for what a build makes, what Git ignores and files that hold secrets. */
+  async function projectFiles(): Promise<string[]> {
+    return (await git(['ls-files', '--others', '--exclude-standard', '-z', '--', '.']))
+      .split('\0')
+      .filter((f) => f && !f.split('/').some((part) => BUILT_DIRS.has(part)) && !PRIVATE_FILE.test(f.split('/').pop()!));
+  }
+
   /** True while the repository holds changes nobody has committed. New files the admin never commits do not count. */
   async function uncommitted(): Promise<boolean> {
     return (await git(['status', '--porcelain', '--untracked-files=no'], { cwd: await ensureRepo() })).trim() !== '' || (await newFiles()).length > 0;
@@ -510,7 +525,8 @@ export function createLocalStorage(opts: LocalOptions): Storage {
     if (!dirty) return;
     // Tracked files that changed or went away. Newer Git versions fail here when nothing is tracked yet.
     if ((await git(['ls-files', '-z', '--', '.'])) !== '') await git(['add', '-u', '--', '.']);
-    const fresh = await newFiles(about);
+    const usual = await newFiles(about);
+    const fresh = opts.wholeProject && !(await hasCommits()) ? [...new Set([...(await projectFiles()), ...usual.filter((f) => about.includes(f))])] : usual;
     for (let i = 0; i < fresh.length; i += 200) await git(['add', '--', ...fresh.slice(i, i + 200)]);
     const staged = (await git(['diff', '--cached', '--name-only', '--', '.'])).trim();
     if (!staged) return;

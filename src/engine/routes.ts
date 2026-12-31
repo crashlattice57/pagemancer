@@ -29,7 +29,11 @@ function clean(segments: string[]): string | null {
   return '/' + out.join('/');
 }
 
-export function routesFromFiles(files: string[]): Route[] {
+/**
+ * `router` says the site names its pages in its own code, as a Vite site with React Router does. There a folder
+ * called pages is only a habit, and the file names in it are not addresses.
+ */
+export function routesFromFiles(files: string[], router = false): Route[] {
   const found = new Map<string, string>();
   const add = (url: string | null, file: string) => {
     if (url === null) return;
@@ -65,6 +69,7 @@ export function routesFromFiles(files: string[]): Route[] {
     }
     // Pages folders: Next.js pages router, Astro, Nuxt, Gatsby
     if ((m = /^(?:src\/|app\/)?pages\/(.+)\.(tsx|jsx|ts|js|mdx|md|astro|vue|html)$/.exec(file))) {
+      if (router) continue;
       const parts = m[1].split('/');
       if (parts[0] === 'api') continue;
       const last = parts[parts.length - 1];

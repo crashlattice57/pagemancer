@@ -79,8 +79,13 @@ function vitePort(dir: string): number | undefined {
       const body = parse(readFileSync(file, 'utf8'), { sourceType: 'module', plugins: ['typescript'] }).program.body;
       const exp = body.find((node) => node.type === 'ExportDefaultDeclaration');
       const value = exp?.declaration;
-      const config = value?.type === 'CallExpression' && value.callee.type === 'Identifier' && value.callee.name === 'defineConfig'
+      let config = value?.type === 'CallExpression' && value.callee.type === 'Identifier' && value.callee.name === 'defineConfig'
         ? value.arguments[0] : value;
+      // defineConfig(({ mode }) => ({ ... })), as Lovable writes it: the object the function hands back.
+      if (config?.type === 'ArrowFunctionExpression' || config?.type === 'FunctionExpression') {
+        const body = config.body;
+        config = body.type === 'BlockStatement' ? body.body.flatMap((s) => (s.type === 'ReturnStatement' && s.argument ? [s.argument] : [])).pop() : body;
+      }
       if (config?.type !== 'ObjectExpression') return;
       const server = property(config, 'server');
       if (server?.type !== 'ObjectExpression') return;

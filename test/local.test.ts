@@ -140,3 +140,51 @@ test('a file another program holds for a moment is tried again on Windows, and n
     assert.equal(job.tries(), 1);
   }
 });
+
+test('local: the first commit of a project built from source holds the whole project, but for builds and secrets', async () => {
+  // What a ZIP downloaded from Bolt or Lovable is: source files and no Git history.
+  const files: Record<string, string> = {
+    'package.json': '{"scripts":{"dev":"vite"}}',
+    'index.html': '<div id="root"></div>',
+    'vite.config.ts': 'export default {}',
+    '.gitignore': 'node_modules\n',
+    '.env': 'KEY=secret\n',
+    '.env.local': 'KEY=secret\n',
+    '.bolt/config.json': '{"template":"vite-react"}',
+    'src/main.tsx': 'import "./App";',
+    'src/App.tsx': 'export default () => <h1>Hello</h1>;\n',
+    'src/components/Hero.tsx': 'export default () => <p>Hero</p>;\n',
+    'public/photo.jpg': 'jpg',
+    'node_modules/vite/index.js': 'module.exports = 1',
+    'dist/index.html': '<h1>Built</h1>',
+  };
+  const make = async () => {
+    const dir = await fs.mkdtemp(join(tmpdir(), 'sa-local-'));
+    for (const [path, content] of Object.entries(files)) {
+      await fs.mkdir(join(dir, path, '..'), { recursive: true });
+      await fs.writeFile(join(dir, path), content);
+    }
+    return dir;
+  };
+  const tracked = (dir: string) => execFileSync('git', ['ls-files'], { cwd: dir, encoding: 'utf8' }).trim().split('\n').sort();
+  const change = { message: 'Edit the home page', author, changes: [{ path: 'src/App.tsx', content: 'export default () => <h1>Hello there</h1>;\n' }] };
+  const whole = await make();
+  const usual = await make();
+  try {
+    const site = createLocalStorage({ dir: whole, wholeProject: true });
+    const done = await site.commit({ ...change, changes: [{ ...change.changes[0], baseSha: (await site.read('src/App.tsx'))!.sha }] });
+    assert.deepEqual(tracked(whole), ['.bolt/config.json', '.gitignore', 'index.html', 'package.json', 'public/photo.jpg', 'src/App.tsx', 'src/components/Hero.tsx', 'src/main.tsx', 'vite.config.ts']);
+    assert.equal(execFileSync('git', ['status', '--porcelain'], { cwd: whole, encoding: 'utf8' }).trim().split('\n').sort().join(' '), '?? .env ?? .env.local ?? dist/', 'only the secrets and the build stay outside the history');
+    assert.equal(execFileSync('git', ['show', '--format=', '--name-only', done.commit!], { cwd: whole, encoding: 'utf8' }).trim(), 'src/App.tsx', 'the publish itself is still one file');
+    await site.revert(done.commit!, author);
+    assert.equal(await fs.readFile(join(whole, 'src/App.tsx'), 'utf8'), files['src/App.tsx']);
+
+    // A folder of finished pages keeps the first commit it always had: the kinds of file a website is made of.
+    const pages = createLocalStorage({ dir: usual });
+    await pages.commit({ ...change, changes: [{ ...change.changes[0], baseSha: (await pages.read('src/App.tsx'))!.sha }] });
+    assert.deepEqual(tracked(usual), ['dist/index.html', 'index.html', 'package.json', 'public/photo.jpg', 'src/App.tsx']);
+  } finally {
+    await fs.rm(whole, { recursive: true, force: true });
+    await fs.rm(usual, { recursive: true, force: true });
+  }
+});

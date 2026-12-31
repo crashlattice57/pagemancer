@@ -1,6 +1,6 @@
 {
   "name": "pagemancer",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "description": "Free, open source CMS for websites built with Next.js, Astro, SvelteKit, Vite, Eleventy or plain HTML. Click the words on the real page, change them and publish to Git.",
   "license": "MIT",
   "author": "Moore IQ (https://mooreiq.ai)",
