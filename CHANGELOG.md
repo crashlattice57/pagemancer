@@ -1,5 +1,21 @@
 # Changes
 
+## 0.9.0
+
+- Every publish and undo adds one line to its commit message, `Published-with: Pagemancer <version>`, after the `Site-Admin: <email>` line. The `Site-Admin` line is the same as before, and History doesn't show either one.
+
+  ```text
+  Edit home
+
+  Site-Admin: ada@example.com
+  Published-with: Pagemancer 0.9.0
+  ```
+
+  - To leave it out, put `"git": { "publishedWith": false }` in `site-admin.config.json`, or add `--no-published-with` to `npx pagemancer` or `npx pagemancer serve`. The commits are then the same as in 0.8.19.
+  - If a script of yours reads the last line of the message to get the email, have it look for the `Site-Admin` line, for example with `git log -1 --format='%(trailers:key=Site-Admin,valueonly)'`, or turn the new line off. Until this release `Site-Admin` was the last line.
+  - Code that makes its own storage with `createLocalStorage` or `createGitHubStorage` gets the same commits as before. Pass `publishedWith: true` to add the line.
+- After your first publish on your own computer, the window has a small link, **Tell us it worked**. It opens a note on GitHub with the Pagemancer version, what the site is built with, your system and the Node.js version filled in. Nothing about your site is in it, the editor sends nothing by itself, and nobody sees the note until you post it.
+
 ## 0.8.19
 
 - After your first publish on your own computer, the window also says that hosted Pagemancer is on the way, with a link to get one email when it opens. It is a plain link: the editor still sends nothing from your computer. A site where you have run setup, a live site and people you invited don't see it.

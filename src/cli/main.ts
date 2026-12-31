@@ -28,7 +28,8 @@ const HELP: Record<string, string> = {
   pagemancer start [folder]                 The same, with the command spelled out
       --port 4700  --no-open          Choose the port, or keep the browser closed
       --host 127.0.0.1                Choose the address the editor listens on
-      --proxy http://localhost:3000   Use a site that is already running`,
+      --proxy http://localhost:3000   Use a site that is already running
+      --no-published-with             Leave the line "Published-with: Pagemancer" out of the commits`,
   setup: `  pagemancer setup [folder]                 Put the editor on your live site
       --mode next|function|standalone    Add a Next.js route, a function on your host, or run a separate server
       --host server|vercel|netlify|cloudflare    Confirm where the site runs
@@ -54,7 +55,8 @@ const HELP: Record<string, string> = {
       --proxy http://localhost:3000   Pass visitors on to a running site or dev server
       --port 4700  --host 127.0.0.1
       --live-url https://example.com  The site's public address, used for links and previews
-      --root site                     The folder that holds the pages, for HTML sites`,
+      --root site                     The folder that holds the pages, for HTML sites
+      --no-published-with             Leave the line "Published-with: Pagemancer" out of the commits`,
   check: `  pagemancer check [folder]                 Check that every page can be edited without changing anything else`,
   invite: `  pagemancer invite <email> [folder]        Make a sign-in link for someone
       --url https://example.com       The site's address     --owner   Give them full rights
@@ -92,7 +94,7 @@ function parse(argv: string[]): { args: string[]; flags: Record<string, string |
     if (a.startsWith('--')) {
       const eq = a.indexOf('=');
       if (eq > 0) flags[a.slice(2, eq)] = a.slice(eq + 1);
-      else if (argv[i + 1] && !argv[i + 1].startsWith('--') && !['serve-site', 'owner', 'force', 'help', 'yes', 'dry-run', 'json', 'open', 'no-open'].includes(a.slice(2))) flags[a.slice(2)] = argv[++i];
+      else if (argv[i + 1] && !argv[i + 1].startsWith('--') && !['serve-site', 'owner', 'force', 'help', 'yes', 'dry-run', 'json', 'open', 'no-open', 'no-published-with'].includes(a.slice(2))) flags[a.slice(2)] = argv[++i];
       else flags[a.slice(2)] = true;
     } else args.push(a);
   }
@@ -297,8 +299,9 @@ async function main(): Promise<void> {
     const host = String(flags.host || '127.0.0.1');
     const proxy = proxyFrom(flags.proxy);
     const dir = siteFolder(args[0], { needSite: true });
-    readSettings(dir);
+    const saved = readSettings(dir);
     const overrides: Record<string, unknown> = defaults(dir);
+    if (flags['no-published-with']) overrides.git = { ...(saved?.git as object), publishedWith: false };
     if (typeof flags['live-url'] === 'string') overrides.liveUrl = flags['live-url'];
     if (typeof flags.root === 'string') overrides.root = flags.root;
     const { server, loaded } = await startServer({ dir, port, host, serveSite: !!flags['serve-site'], proxy: proxy || undefined, overrides }).catch((e) => {

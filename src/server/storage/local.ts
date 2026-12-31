@@ -9,6 +9,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import { HttpError } from '../errors.ts';
 import { patient } from '../patient.ts';
 import { cleanName, cleanNote } from '../text.ts';
+import { isTrailer, TRAILER, trailers, viaEditor } from '../trailers.ts';
 import type { Author, Change, CommitInfo, CommitResult, FileEntry, NotSent, Storage } from '../types.ts';
 
 export interface LocalOptions {
@@ -19,9 +20,10 @@ export interface LocalOptions {
   branch?: string;
   /** Push a developer's own unpushed work in this folder along with a publish. Left out, such a publish waits for them instead. */
   pushCodeUpdates?: boolean;
+  /** Add the line `Published-with: Pagemancer <version>` to each publish and undo. The hosts turn it on unless the settings say otherwise. */
+  publishedWith?: boolean;
 }
 
-const TRAILER = 'Site-Admin:';
 const SITE_FILE = /\.(html?|css|js|mjs|json|xml|txt|md|png|jpe?g|webp|gif|avif|svg|ico|pdf|mp3|mp4|webm|wav|ogg|woff2?|ttf|otf)$/i;
 /** Notes for coding agents that `next dev` writes between these marks, on every start since Next.js 16.5. */
 const NEXT_NOTES = /<!-- BEGIN:(nextjs-agent-[\w-]+) -->[\s\S]*?<!-- END:\1 -->/g;
@@ -753,7 +755,7 @@ export function createLocalStorage(opts: LocalOptions): Storage {
             const staged = (await git(['diff', '--cached', '--name-only', '--', ...touched])).trim();
             if (staged) {
               const plan = await planned(touched);
-              await record(['-m', `${cleanNote(message)}\n\n${TRAILER} ${cleanName(author.email)}`, '--', ...touched], author);
+              await record(['-m', cleanNote(message) + trailers(author.email, opts.publishedWith), '--', ...touched], author);
               made = true;
               own = await madeAs(plan);
               await noteOwn(own);
@@ -814,8 +816,8 @@ export function createLocalStorage(opts: LocalOptions): Storage {
           const lines = body.split('\n');
           commits.push({
             id, author, email, date, files,
-            message: lines.filter((l) => !l.startsWith(TRAILER)).join('\n').trim(),
-            viaEditor: lines.some((l) => l.startsWith(TRAILER)),
+            message: lines.filter((l) => !isTrailer(l)).join('\n').trim(),
+            viaEditor: lines.some(viaEditor),
           });
         }
         return commits;
@@ -885,7 +887,7 @@ export function createLocalStorage(opts: LocalOptions): Storage {
         }
         const plan = await planned();
         try {
-          await record(['-m', `Undo: ${cleanNote(subject)}\n\n${TRAILER} ${cleanName(author.email)}`], author);
+          await record(['-m', `Undo: ${cleanNote(subject)}` + trailers(author.email, opts.publishedWith)], author);
         } catch (e) {
           // Git did not take the undo, so the files it had already put back go to how they were and a second try starts clean.
           await putBack();

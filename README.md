@@ -79,7 +79,7 @@ Plain HTML supports all the tools below. On framework sites, use the [page finde
 The site's files in Git are the only copy of the content.
 
 - A visual edit changes only the characters that were edited. Formatting, comments and everything around them stay byte for byte the same.
-- Every publish is one Git commit under the name of the person who made it.
+- Every publish is one Git commit under the name of the person who made it. The message ends with two lines, `Site-Admin: <email>` and, from 0.9.0, `Published-with: Pagemancer <version>`. To leave the second one out, set `"git": { "publishedWith": false }` in the settings file or start with `--no-published-with`.
 - When a publish is saved but can't reach the Git remote, the editor says so and sends it again by itself. If a developer changed the same lines in the meantime, the owner's change is kept and the editor asks for a developer to bring the two together.
 - A code change shows up in the editor the next time a page is opened. If someone was in the middle of editing that file, their changes are carried over to the new version. If both changed the same words, the editor shows both and asks which to keep.
 - History lists code changes and visual edits in one timeline.

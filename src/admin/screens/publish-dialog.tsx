@@ -292,7 +292,7 @@ export function PublishDialog({ onClose }: { onClose: () => void }) {
         }
       >
         {done.live === 'local' ? (
-          <LocalDone hosted={!!done.hosted} commit={done.commit} />
+          <LocalDone hosted={!!done.hosted} commit={done.commit} about={boot.about} />
         ) : done.live === 'waiting' ? (
           <div class="row">
             <span class="spin" />

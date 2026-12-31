@@ -23,7 +23,7 @@ Settings live in `site-admin.config.json` at the top of the project. On a static
 | `brand` | Your name, link, logo, accent colour and support email, shown in the admin | None |
 | `blockInEditor` | Script addresses that are switched off inside the editor, so editing is not counted as visits | Common analytics tools |
 | `webhook` | An address to call after every publish, for hosts that need a nudge to rebuild. A publish that is saved but has not reached the Git remote yet calls it once it has been sent | None |
-| `git` | For a site folder with a Git `remote`: `{ "pushCodeUpdates": true }` pushes a developer's own unpushed work in that folder along with the next publish. Left out, such a publish is saved and waits until the developer has pushed | Waits for the developer |
+| `git` | `{ "publishedWith": false }` leaves the line `Published-with: Pagemancer <version>` out of the commits. For one run, start with `--no-published-with` instead. For a site folder with a Git `remote`: `{ "pushCodeUpdates": true }` pushes a developer's own unpushed work in that folder along with the next publish. Left out, such a publish is saved and waits until the developer has pushed | Adds the line. Waits for the developer |
 | `allowedOrigins` | Other addresses the admin may be opened from | Only the site's own |
 
 ## How the file is checked

@@ -15,6 +15,7 @@ export const DEFAULT_BLOCKED = [
 export function normalizeConfig(raw: Partial<SiteConfig> & Record<string, unknown>): SiteConfig {
   const brand = (raw.brand || {}) as Partial<SiteConfig['brand']>;
   const editor = (raw.editor || {}) as Partial<SiteConfig['editor']>;
+  const git = (raw.git || {}) as Partial<SiteConfig['git']>;
   const root = cleanDir(String(raw.root ?? '.'));
   const cfg: SiteConfig = {
     siteName: String(raw.siteName || 'Website'),
@@ -46,7 +47,7 @@ export function normalizeConfig(raw: Partial<SiteConfig> & Record<string, unknow
     },
     blockInEditor: arr(raw.blockInEditor, DEFAULT_BLOCKED),
     webhook: String(raw.webhook || ''),
-    git: { pushCodeUpdates: (raw.git as Partial<SiteConfig['git']> | undefined)?.pushCodeUpdates === true },
+    git: { pushCodeUpdates: git.pushCodeUpdates === true, publishedWith: git.publishedWith !== false },
     collections: Array.isArray(raw.collections)
       ? (raw.collections as any[]).map((c) => ({ name: String(c.name || c.dir), dir: cleanDir(String(c.dir || '')), template: String(c.template || '') }))
       : [],
@@ -92,7 +93,7 @@ const TOP: Record<string, Check | 'storage' | 'state' | 'editor' | 'brand' | 'gi
 };
 const HUB: Record<string, Check> = { origins: 'strings', tokenEnv: 'string', setupCodeEnv: 'string' };
 const EDITOR: Record<string, Check> = { structure: 'boolean', pages: 'boolean', seo: 'boolean', media: 'boolean' };
-const GIT: Record<string, Check> = { pushCodeUpdates: 'boolean' };
+const GIT: Record<string, Check> = { pushCodeUpdates: 'boolean', publishedWith: 'boolean' };
 const BRAND: Record<string, Check> = { name: 'string', url: 'string', logo: 'string', accent: 'string', supportEmail: 'string' };
 
 function plain(v: unknown): v is Record<string, unknown> {

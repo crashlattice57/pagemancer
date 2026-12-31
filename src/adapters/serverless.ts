@@ -23,7 +23,7 @@ export function fromConfig(raw: Record<string, unknown>, vars: EnvVars = process
   if (!storage || !accounts) {
     if (g.type !== 'github') throw new Error('For a hosted function, choose GitHub storage or supply both stores.');
     const github = { repo: g.repo, token: vars.SITE_ADMIN_GITHUB_TOKEN!, apiUrl: g.apiUrl };
-    storage ??= createGitHubStorage({ ...github, branch: g.branch, root: raw.kind === 'source' || modules.framework ? '' : config.root });
+    storage ??= createGitHubStorage({ ...github, branch: g.branch, root: raw.kind === 'source' || modules.framework ? '' : config.root, publishedWith: config.git.publishedWith });
     accounts ??= createBranchState({ ...github, branch: (state.type === 'branch' && state.branch) || 'site-admin-state' });
   }
   return createAdmin(raw, { secret: vars.SITE_ADMIN_SECRET!, setupCode: vars.SITE_ADMIN_SETUP_CODE! },

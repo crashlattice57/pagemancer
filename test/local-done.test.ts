@@ -7,11 +7,12 @@ import test from 'node:test';
 import { isValidElement, toChildArray } from 'preact';
 import { createFileState, createLocalStorage } from '../src/local.ts';
 import { createAdmin } from '../src/index.ts';
+import type { About } from '../src/server/types.ts';
 
 Object.assign(globalThis, { window: globalThis, location: { href: 'http://localhost:4700/pagemancer', origin: 'http://localhost:4700', hash: '' } });
-const { firstTry, HOSTED, LocalDone } = await import('../src/admin/screens/local-done.tsx');
+const { firstTry, HOSTED, LocalDone, workedLink } = await import('../src/admin/screens/local-done.tsx');
 
-function screen(hosted: boolean) {
+function screen(hosted: boolean, about?: About) {
   let words = '';
   const links: Record<string, unknown>[] = [];
   const walk = (node: unknown): void => {
@@ -24,7 +25,7 @@ function screen(hosted: boolean) {
       }
     }
   };
-  walk(LocalDone({ hosted }));
+  walk(LocalDone({ hosted, about }));
   return { words, links };
 }
 
@@ -37,6 +38,36 @@ test('the hosted line comes after the setup line, with one link in a new tab', (
   const { href, target, rel } = links[0];
   assert.deepEqual({ href, target, rel }, { href: HOSTED, target: '_blank', rel: 'noopener noreferrer' });
   assert.equal(HOSTED, 'https://pagemancer.com/?from=local-publish#hosted');
+});
+
+const ABOUT = { version: '0.9.0', framework: 'Next.js', system: 'macOS', node: '22' };
+
+test('under the hosted line, a link opens a note on GitHub with everything but the person\'s words filled in', () => {
+  const { words, links } = screen(true, ABOUT);
+  assert.ok(words.includes('Get one email when it opens\nTell us it worked. A short note opens on GitHub, and you read it before you post it.\n'), words);
+  assert.deepEqual(links.map(l => l.href), [HOSTED, workedLink(ABOUT)]);
+  assert.deepEqual([links[1].target, links[1].rel], ['_blank', 'noopener noreferrer']);
+  const note = new URL(workedLink(ABOUT));
+  assert.equal(note.origin + note.pathname, 'https://github.com/crashlattice57/pagemancer/issues/new');
+  assert.deepEqual([...note.searchParams.keys()], ['title', 'body']);
+  assert.equal(note.searchParams.get('title'), 'It worked: Next.js on macOS');
+  assert.equal(note.searchParams.get('body'), '**What did you change?**\n\n\n**Anything that was hard?**\n\n\n---\nPagemancer 0.9.0\nSite: Next.js\nComputer: macOS\nNode.js: 22\n');
+  assert.equal(screen(false, ABOUT).links.length, 0, 'only together with the hosted line');
+});
+
+test('only the signed-in owner of a folder without setup is given what the note says', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'pm-about-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
+  writeFileSync(join(dir, 'index.html'), '<h1>Three Parks</h1>');
+  for (const [settings, seen] of [[{ local: true, fresh: true }, ABOUT], [{ local: true }, undefined], [{}, undefined]] as [object, unknown][]) {
+    const app = createAdmin({ basePath: '/pagemancer', about: ABOUT, ...settings }, { secret: 's'.repeat(32), setupCode: 'c'.repeat(16) }, { storage: createLocalStorage({ dir }), state: createFileState(mkdtempSync(join(dir, '.data-'))) });
+    const ask = (op: string, init: RequestInit = {}) => app.fetch(new Request('http://localhost:4700/pagemancer/api/' + op, { ...init, headers: { 'x-site-admin': '1', ...init.headers } }));
+    assert.equal((await (await ask('boot')).json() as { about?: unknown }).about, undefined, 'before signing in');
+    const made = await ask('setup', { method: 'POST', body: JSON.stringify({ code: 'c'.repeat(16), name: 'Ada Park', email: 'ada@example.com', password: 'long-enough-1' }) });
+    assert.equal(made.status, 200);
+    const cookie = made.headers.get('set-cookie')!.split(';')[0];
+    assert.deepEqual((await (await ask('boot', { headers: { cookie } })).json() as { about?: unknown }).about, seen);
+  }
 });
 
 test('without it the window says what it said before', () => {

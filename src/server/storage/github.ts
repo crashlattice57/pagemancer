@@ -2,6 +2,7 @@ import { Buffer } from 'node:buffer';
 import { gunzipSync } from 'node:zlib';
 import { GitHubError } from '../errors.ts';
 import { cleanName, cleanNote } from '../text.ts';
+import { isTrailer, trailers, viaEditor } from '../trailers.ts';
 import type { Author, Change, CommitInfo, CommitResult, Storage } from '../types.ts';
 
 type Options = {
@@ -170,7 +171,11 @@ export function githubClient(opts: Options) {
   return { request, head, tree, blob, upload, publish, archive, isPublic };
 }
 
-export function createGitHubStorage(opts: Options & { root: string }): Storage {
+export function createGitHubStorage(opts: Options & {
+  root: string;
+  /** Add the line `Published-with: Pagemancer <version>` to each publish and undo. The hosts turn it on unless the settings say otherwise. */
+  publishedWith?: boolean;
+}): Storage {
   const api = githubClient(opts);
   const root = opts.root.replace(/^\.\//, '').replace(/^\/+|\/+$/g, '');
   const prefix = root && root !== '.' ? root + '/' : '';
@@ -249,7 +254,7 @@ export function createGitHubStorage(opts: Options & { root: string }): Storage {
         );
         return { path: prefix + change.path, type: 'blob', mode, sha };
       });
-      const result = await api.publish(parent, tree, cleanNote(message).trimEnd() + '\n\nSite-Admin: ' + author.email, author);
+      const result = await api.publish(parent, tree, cleanNote(message).trimEnd() + trailers(author.email, opts.publishedWith), author);
       if (typeof result === 'string') {
         current = Promise.resolve(result);
         return { commit: result };
@@ -272,7 +277,6 @@ export function createGitHubStorage(opts: Options & { root: string }): Storage {
   async function info({ sha }: Id): Promise<CommitInfo> {
     const { files, commit } = await details(sha);
     const lines = commit.message.split(/\r?\n/);
-    const trailer = (line: string) => line.startsWith('Site-Admin:');
     const changes: CommitInfo['files'] = [];
     for (const { filename, previous_filename, status } of files) {
       const path = filename.startsWith(prefix) ? filename : previous_filename;
@@ -284,8 +288,8 @@ export function createGitHubStorage(opts: Options & { root: string }): Storage {
     }
     return {
       id: sha, author: commit.author.name, email: commit.author.email, date: commit.author.date,
-      message: lines.filter(line => !trailer(line)).join('\n').trimEnd(),
-      viaEditor: lines.some(trailer), files: changes,
+      message: lines.filter(line => !isTrailer(line)).join('\n').trimEnd(),
+      viaEditor: lines.some(viaEditor), files: changes,
     };
   }
 

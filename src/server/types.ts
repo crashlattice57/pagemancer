@@ -36,10 +36,12 @@ export interface SiteConfig {
   blockInEditor: string[];
   /** Called with a JSON body when something happens (publish, invite, change request). */
   webhook: string;
-  /** How a site folder with a Git remote is pushed. */
+  /** How the commits are made and pushed. */
   git: {
     /** True to push a developer's own unpushed work in the folder along with the next publish. */
     pushCodeUpdates: boolean;
+    /** False to leave the line `Published-with: Pagemancer <version>` out of the commits. */
+    publishedWith?: boolean;
   };
   /** Groups of pages made from a template, such as blog posts. */
   collections: CollectionConfig[];
@@ -168,6 +170,16 @@ export interface ChangeRequest {
   text: string;
   createdAt: string;
   status: 'open' | 'done';
+}
+
+/** What the editor knows about its own copy, for a note somebody chooses to write. Never anything about the site or the person. */
+export interface About {
+  version: string;
+  /** What the site is built with, in plain words. */
+  framework: string;
+  system: string;
+  /** The first number of the Node.js version. */
+  node: string;
 }
 
 export interface Env {

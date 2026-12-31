@@ -1,10 +1,19 @@
 /** What the publish window says on a developer's own computer, where a publish is a commit in the folder. */
 import { useState } from 'preact/hooks';
 import { Btn, copyText } from '../ui.tsx';
+import type { About } from '../../server/types.ts';
 import type { Boot } from '../api.ts';
 
 /** Where the hosted link goes. It is a plain link: nothing is sent until somebody opens it. */
 export const HOSTED = 'https://pagemancer.com/?from=local-publish#hosted';
+
+const ISSUES = 'https://github.com/crashlattice57/pagemancer/issues/new';
+
+/** A note on GitHub with everything but the person's own words filled in. Opening it posts nothing: the person reads it there first. */
+export function workedLink({ version, framework, system, node }: About): string {
+  const body = `**What did you change?**\n\n\n**Anything that was hard?**\n\n\n---\nPagemancer ${version}\nSite: ${framework}\nComputer: ${system}\nNode.js: ${node}\n`;
+  return `${ISSUES}?title=${encodeURIComponent(`It worked: ${framework} on ${system}`)}&body=${encodeURIComponent(body)}`;
+}
 
 let said = false;
 
@@ -36,7 +45,7 @@ function ChangeId({ commit }: { commit: string }) {
   );
 }
 
-export function LocalDone({ hosted, commit }: { hosted: boolean; commit?: string }) {
+export function LocalDone({ hosted, commit, about }: { hosted: boolean; commit?: string; about?: About }) {
   return (
     <div>
       <b>Saved as a Git commit in this folder. Your website hasn’t changed yet.</b>
@@ -45,6 +54,7 @@ export function LocalDone({ hosted, commit }: { hosted: boolean; commit?: string
       <div class="muted small">If you publish the website yourself, push or deploy this commit.</div>
       <div class="muted small">To let people edit the live site themselves, run <code>npx pagemancer setup</code></div>
       {hosted ? <div class="muted small">Or skip the setup: hosted Pagemancer is on the way. <a href={HOSTED} target="_blank" rel="noopener noreferrer">Get one email when it opens</a></div> : null}
+      {hosted && about ? <div class="muted small" style="margin-top:12px"><a href={workedLink(about)} target="_blank" rel="noopener noreferrer" style="color:inherit">Tell us it worked</a>. A short note opens on GitHub, and you read it before you post it.</div> : null}
     </div>
   );
 }
