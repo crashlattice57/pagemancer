@@ -73,7 +73,7 @@ Author: Site owner
   <img class="art" data-pic src="/static/art/letter.webp" width="1254" height="1254" alt="A wall of dark blocks with a single glowing block being swapped in by a wand" loading="lazy">
   <div class="plate-copy">
     <h2 data-e>It changes the words you changed</h2>
-    <p data-e>Pagemancer finds your sentence in the source and replaces those characters. Formatting, comments and the code around them stay exactly as they were.</p>
+    <p data-e>Pagemancer finds your sentence in the source and replaces those characters. Comments and the code around them stay exactly as they were. A sentence written over several lines is saved on one line.</p>
     <p data-e>Your files in Git are the only copy of the content, so developers and editors always work from the same version. If both change the same words, the editor shows the two versions and asks which to keep.</p>
     <a href="/docs/shared-content/">How shared content is handled</a>
   </div>
@@ -82,8 +82,8 @@ Author: Site owner
 <section class="plate flip">
   <img class="art" data-pic src="/static/art/book.webp" width="1254" height="1254" alt="A giant open book on a hill at night, its pages turning back beside an hourglass" loading="lazy">
   <div class="plate-copy">
-    <h2 data-e>Take back any publish</h2>
-    <p data-e>Edits from code and edits from the page share one timeline. Open any of them to see what changed, then press Undo to reverse that one and keep the rest.</p>
+    <h2 data-e>Take back a publish</h2>
+    <p data-e>Edits from code and edits from the page share one timeline. Open any of them to see what changed, then press Undo to reverse that one and keep the rest. If later changes build on it, the editor says so and you change it back by hand.</p>
     <p data-e>Nothing goes live until someone reviews it and presses Publish. Anything that isn’t ready can be switched off and saved for later.</p>
   </div>
 </section>
@@ -183,7 +183,7 @@ Your browser is opening.</code></pre><button data-copy type="button"><span>Copy<
       </form>
     </div>
     <ol class="hosted-steps">
-      <li><b>Connect your repository</b><span>Pick the repo on GitHub. We only get access to that one.</span></li>
+      <li><b>Connect your repository</b><span>Pick the repos on GitHub. We only get access to the ones you pick.</span></li>
       <li><b>Merge one pull request</b><span>It adds three small files, or four on a Next.js site. Nothing else in your code changes.</span></li>
       <li><b>Hand it to your client</b><span>They sign in on your site, and every publish is a commit in your repo.</span></li>
     </ol>

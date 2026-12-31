@@ -26,7 +26,7 @@ The sections below cover the installed Git editor.
 
 Each of these has been edited and published on a [sample site](https://github.com/crashlattice57/pagemancer/blob/main/fixtures/README.md).
 
-Lovable and Bolt export Vite with React. On December 30, 2026, we ran the editor on seven public projects made with them, four from Lovable and three from Bolt, on Linux. On each one we published a heading and one more piece of text, such as a paragraph, a button, a list item or a heading on a second page. Each publish changed one line, and undo put the file back exactly. Those runs found the problems fixed in 0.10.1, and we ran three of the projects again on that version. The projects came from GitHub, not from a fresh download, and none of them needs a sign-in or a database to show its pages.
+Lovable and Bolt export Vite with React. On December 30, 2026, we ran the editor on seven public projects made with them, four from Lovable and three from Bolt, on Linux. On each one we published a heading and one more piece of text, such as a paragraph, a button, a list item or a heading on a second page. Each edit was saved as a commit that changed only that text, and undo put the file back exactly. A paragraph written over two source lines was saved on one. On one project the first publish also saved a `package-lock.json` that had never been committed (see Known limits). Those runs found the problems fixed in 0.10.1, and we ran three of the projects again on that version. The projects came from GitHub, not from a fresh download, and none of them needs a sign-in or a database to show its pages.
 
 Eleventy was tested on December 24, 2026, with Eleventy 3.1.8 and a fresh copy of its own starter, [eleventy-base-blog](https://github.com/11ty/eleventy-base-blog). **Pages** listed all 13 pages by their own titles: the home page, About, the archive, five posts, the tags page and four tag pages. Editing a paragraph of a post opened from that list published one commit that changed one line of `content/blog/secondpost.md`. Changing the site's name in the header published one line of `_data/metadata.js`. Clicking the footer named the template it is in, `_includes/layouts/base.njk`.
 
@@ -60,7 +60,7 @@ The checks below cover the published release. The desktop preview was tested on 
 - macOS: supported. The full check passed there for 0.10.1. It runs once before each release, not on every change.
 - Windows: supported. The full check passed there for 0.10.1. In Command Prompt, with Git for Windows and Node.js 24, `npx pagemancer` also opened a plain HTML site, an Astro site, a Next.js site (App Router) and a Vite with React site in Chrome, and each changed heading was published as one commit with one changed line. The full check runs once before each release, not on every change.
 
-You also need Git and Node.js 20 or newer.
+You also need Git and Node.js 20 or newer. The full check runs on Node.js 20, 22 and 24 on Linux. The first-use check also runs on Node.js 20 there: start the editor on five sample sites, change a heading, publish it and undo it.
 
 The account you make stays on your computer. If you forget its password, run `npx pagemancer reset you@example.com` in the site's folder while the editor is open, and open the link it prints. The sign-in screen shows the full command.
 

@@ -116,7 +116,7 @@ Keep your other routes. If either address already serves another page, choose a 
 2. Commit and push. Vercel deploys.
 3. Open `/pagemancer` on the site and make the first account with the setup code.
 
-A publish is a commit to the branch Vercel deploys, so the site rebuilds by itself, usually within a minute. Sign-ins are kept on a separate branch of the same repository (`site-admin-state`), which Vercel does not deploy.
+A publish is a commit to the branch Vercel deploys, so Vercel rebuilds the site as it does for any commit. We haven't run this on a real Vercel deployment yet. Sign-ins are kept on a separate branch of the same repository (`site-admin-state`), which Vercel does not deploy.
 
 To try it before deploying: `node scripts/try-vercel.mjs path/to/site` with the three variables set in your shell.
 

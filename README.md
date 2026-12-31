@@ -72,14 +72,14 @@ Plain HTML supports all the tools below. On framework sites, use the [page finde
 - History: every publish with who made it and what changed, and one press to take it back.
 - People: owners and editors, invited by link. Editors can be limited to words and pictures.
 - Ask for a change: a note to the developer for the things the page cannot change by itself.
-- Works on a phone.
+- A phone layout. We tested it at phone width in Chrome and haven't checked it on a physical phone yet.
 
 ## How code and the editor stay in step
 
 The site's files in Git are the only copy of the content.
 
-- A visual edit changes only the characters that were edited. Formatting, comments and everything around them stay byte for byte the same.
-- Every publish is one Git commit under the name of the person who made it. The message ends with two lines, `Site-Admin: <email>` and, from 0.9.0, `Published-with: Pagemancer <version>`. To leave the second one out, set `"git": { "publishedWith": false }` in the settings file or start with `--no-published-with`.
+- A visual edit changes only the text that was edited. Comments and everything around it stay byte for byte the same. Text written over several source lines is saved on one line.
+- Every publish is one Git commit under the name of the person who made it. If other website files in the folder changed outside the editor, they are saved first, in a separate commit named "Code update". The message of a publish ends with two lines, `Site-Admin: <email>` and, from 0.9.0, `Published-with: Pagemancer <version>`. To leave the second one out, set `"git": { "publishedWith": false }` in the settings file or start with `--no-published-with`.
 - When a publish is saved but can't reach the Git remote, the editor says so and sends it again by itself. If a developer changed the same lines in the meantime, the owner's change is kept and the editor asks for a developer to bring the two together.
 - A code change shows up in the editor the next time a page is opened. If someone was in the middle of editing that file, their changes are carried over to the new version. If both changed the same words, the editor shows both and asks which to keep.
 - History lists code changes and visual edits in one timeline.
