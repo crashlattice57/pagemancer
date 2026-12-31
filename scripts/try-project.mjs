@@ -85,10 +85,13 @@ try {
     await heading.first().waitFor();
     console.log(width, 'load ms', Math.round(ready - start), 'import ms', Math.round(performance.now() - opened));
     await inspect('project');
+    await page.getByLabel('Find words across pages').fill('Geysers');
     await heading.first().click();
     await page.getByLabel('New wording').fill('A guide to the parks');
     await inspect('edit');
     await btn('Apply edit').click();
+    assert.equal(await page.getByLabel('Find words across pages').inputValue(),'');
+    await page.getByText('Edit applied.').waitFor();
     await btn('Undo').click();
     await btn('Redo').click();
     await btn('Preview page').click();
@@ -112,6 +115,7 @@ try {
     await btn('Pictures').click();
     await file(page.getByRole('button', { name: /Replace picture/ }), resolve('website/static/art/islands.webp'));
     await btn('Review & save (2)').click();
+    await page.getByText(/keeps its old description/).waitFor();
     await inspect('review');
     const original = await save('Download original backup');
     assert.deepEqual(original, parts);

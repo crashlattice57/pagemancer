@@ -71,6 +71,7 @@ export function Project({ site, close, save }: Props) {
     else changes.set(key, change);
   }
   const changed = [...changes.values()];
+  const feedback = notice.startsWith('Edit ') || notice.startsWith('Picture replaced');
   const dirty = history[pos - 1] !== saved || (index !== undefined && draft !== values(path)[index]);
   function values(p: string) {
     const list = [...docs.get(p)!.values];
@@ -171,16 +172,16 @@ export function Project({ site, close, save }: Props) {
       )
         throw Error('Download your edits and open the new ZIP before replacing more pictures.');
       edit({ path: p, bytes });
-      setNotice('Picture replaced everywhere this file is used. Check its image description on each page.');
+      setNotice('Picture replaced everywhere this file is used.');
     } catch (e) {
       setError(
         e instanceof Error && !(e instanceof DOMException)
           ? e.message
           : 'That image couldn’t be read. Choose another picture.',
       );
+      window.scrollTo(0, 0);
     } finally {
       setBusy(false);
-      window.scrollTo(0, 0);
     }
   }
   function download(original: boolean) {
@@ -313,7 +314,7 @@ export function Project({ site, close, save }: Props) {
         <button class="primary" disabled={busy} onClick={() => jump(step === 'review' ? 'page' : 'review')}>
           {step === 'review' ? 'Keep editing' : 'Review & save (' + changed.length + ')'}
         </button>
-        {notice.startsWith('Edit ') && (
+        {feedback && (
           <span class="feedback" role="status">
             {notice}
           </span>
@@ -324,7 +325,7 @@ export function Project({ site, close, save }: Props) {
           {error}
         </p>
       )}
-      {((notice && !notice.startsWith('Edit ')) || busy) && (
+      {((notice && !feedback) || busy) && (
         <p role="status" class="message">
           {busy ? 'Opening…' : notice}
         </p>
@@ -351,6 +352,9 @@ export function Project({ site, close, save }: Props) {
             Check the changes below. Download a ZIP to keep all the pages and pictures together. The original files stay
             on your device.
           </p>
+          {changed.some(c => 'bytes' in c) && (
+            <p class="caution">Replacing a picture keeps its old description. Check the Image description on each page that uses it before you publish.</p>
+          )}
           <div class="actions">
             <button class="primary" disabled={!changed.length} onClick={() => download(false)}>
               Download edited website
@@ -494,6 +498,7 @@ export function Project({ site, close, save }: Props) {
                     class="word"
                     disabled={busy}
                     data-label={label}
+                    data-word={i}
                     onClick={() => {
                       setDraft(words[i]);
                       setIndex(i);
@@ -535,7 +540,17 @@ export function Project({ site, close, save }: Props) {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (words[index] !== draft.trim()) edit({ path, index, text: draft.trim() });
+              if (words[index] !== draft.trim()) {
+                edit({ path, index, text: draft.trim() });
+                setSearch('');
+                setCount(Math.max(count, index + refs.size + 1));
+                setNotice('Edit applied.');
+                requestAnimationFrame(() => {
+                  const row = document.querySelector<HTMLButtonElement>('[data-word="' + index + '"]');
+                  row?.focus({preventScroll:true});
+                  row?.scrollIntoView({block:'nearest'});
+                });
+              }
               dialog.current?.close();
               setIndex(undefined);
             }}
