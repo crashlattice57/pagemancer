@@ -91,7 +91,7 @@ Notes for coding agents that work on a site with this installed are in [docs/for
 | The site is built with | How editing works | Tried on |
 | --- | --- | --- |
 | Plain HTML files | Full editor: text, pictures, sections, pages | Two real sites and the sample in `fixtures/static-html` |
-| Next.js | Click to edit on the running page. Finds the text in components, data files, JSON, Markdown and MDX | `fixtures/next-app` and a 170 page production site |
+| Next.js | Click to edit on the running page. Finds the text in components, data files, JSON, Markdown and MDX | `fixtures/next-app`, a local copy of a production site with about 170 pages, and one live site |
 | Vite with React (what Lovable and Bolt export) | Same | `fixtures/vite-react` and seven public projects made with Lovable and Bolt |
 | Astro | Same, including front matter and content files | `fixtures/astro` |
 | Vite with Vue | Same, including text passed to a child component and lists written in the page | `fixtures/vite-vue` |
@@ -121,7 +121,7 @@ Some text cannot be changed by clicking: sentences the code assembles from sever
 | Netlify Functions, Cloudflare Pages | A function using `pagemancer/web`. `npx pagemancer setup` writes it | GitHub |
 | Deno, Bun | `pagemancer/web` (untested) | GitHub |
 
-A hosted Next.js sample saved changes to GitHub, rebuilt after a publish and undid a heading change while preserving a later edit to another page. The static Vercel integration used a local stand-in. Netlify and Cloudflare Pages each ran a plain HTML site on a real deployment that saved to GitHub: owner setup, a published heading and an undo. The static shell and hub ran on separate local servers. A site with its own Node server, rebuilt from Git on a hosting server, published a heading change and took it back. The Docker container runs beside a live site on a server, saving to a Git folder and pushing each publish.
+On December 15, 2026, with an early version, a hosted Next.js sample saved changes to GitHub, rebuilt after a publish and undid a heading change while keeping a later edit to another page. We ran its publish and undo again on 0.8.3. The static Vercel integration used a local stand-in. Netlify and Cloudflare Pages each ran a plain HTML site on a real deployment that saved to GitHub: owner setup, a published heading and an undo. The static shell and hub ran on separate local servers. A site with its own Node server, rebuilt from Git on a hosting server, published a heading change and took it back on that same early version. We haven't run that setup on a real deployment since. The Docker container runs beside a live site on a server, saving to a Git folder and pushing each publish.
 
 [What works today](docs/status.md) lists how each framework and host was tested, the known limits and where to get help.
 

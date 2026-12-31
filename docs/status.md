@@ -38,7 +38,7 @@ Nuxt, Remix and Gatsby use the same way of finding text. Automated tests cover t
 | --- | --- |
 | Your own server or Docker | Run on a real deployment |
 | Next.js, with one route | Run on a real deployment |
-| A site with its own Node server | Run on a real deployment |
+| A site with its own Node server | Run on a real deployment, with an early version |
 | Vercel, static site | Run against a local stand-in |
 | Netlify | Run on a real deployment, with a plain HTML site |
 | Cloudflare Pages | Run on a real deployment, with a plain HTML site |
@@ -48,6 +48,8 @@ Nuxt, Remix and Gatsby use the same way of finding text. Automated tests cover t
 "This machine" is the Linux computer Pagemancer is developed on. A local stand-in is a server on that computer that behaves the way the host does. With Netlify Dev and Cloudflare’s Wrangler running locally, we installed the editor twice, created an owner, checked the sign-in page, published an edit, read History and undid the change. Both required sign-in for private pages. Netlify used regular functions with edge functions off. For Vercel we ran the same checks using the generated routing rules and a local Node server. All three used a simulated GitHub repository. These local checks don’t cover a deployment on the providers’ servers.
 
 With 0.10.0 we also deployed a plain HTML site to Netlify and to Cloudflare Pages, using the files setup writes and a real GitHub repository. On each we created the owner with the setup code, published a heading as one commit with one changed line, saw it on the live address after the next deploy and undid it from History. We started each deploy from the command line. We haven’t tested a site that the host rebuilds from its repository by itself, or a site built from source. Vercel still has the local check only.
+
+The real deployments ran on different versions. Docker and the Next.js route last ran on 0.8.3, each with a published change and an undo. The site with its own Node server ran on December 15, 2026, with an early version: a heading published as a one line commit and undone from History. It has had only the automated tests since. Netlify and Cloudflare Pages ran on 0.10.0.
 
 The [install guide](install.md) has the steps for each host.
 
