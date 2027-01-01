@@ -55,14 +55,35 @@ The [install guide](install.md) has the steps for each host.
 
 ## Your computer
 
-The checks below cover the published release. The desktop preview was tested on Linux only. Testing files with Windows line endings on Linux doesn’t test the Windows launcher.
+The table shows what we ran on the published release, using our [sample sites](https://github.com/crashlattice57/pagemancer/blob/main/fixtures/README.md). Each result opens the run on GitHub, which shows the full log when you’re signed in. Tests on earlier versions are under [Frameworks](#frameworks).
+
+<!-- tested -->
+| The site is built with | Linux | macOS | Windows |
+| --- | --- | --- | --- |
+| Plain HTML | [Published and undone](https://github.com/crashlattice57/pagemancer/actions/runs/52895812095/job/163758592592) | [Published and undone](https://github.com/crashlattice57/pagemancer/actions/runs/52895812095/job/163758592579) | [Published and undone](https://github.com/crashlattice57/pagemancer/actions/runs/52895812095/job/163758592778) |
+| Next.js (App Router) | [Published and undone](https://github.com/crashlattice57/pagemancer/actions/runs/52895812095/job/163758592592) | [Published and undone](https://github.com/crashlattice57/pagemancer/actions/runs/52895812095/job/163758592579) | [Published and undone](https://github.com/crashlattice57/pagemancer/actions/runs/52895812095/job/163758592778) |
+| Astro | [Published and undone](https://github.com/crashlattice57/pagemancer/actions/runs/52895812095/job/163758592592) | [Published and undone](https://github.com/crashlattice57/pagemancer/actions/runs/52895812095/job/163758592579) | [Published and undone](https://github.com/crashlattice57/pagemancer/actions/runs/52895812095/job/163758592778) |
+| SvelteKit | [Added and built](https://github.com/crashlattice57/pagemancer/actions/runs/52895812095/job/163758592610) | [Text edit only](https://github.com/crashlattice57/pagemancer/actions/runs/52895812095/job/163758592175) | [Text edit only](https://github.com/crashlattice57/pagemancer/actions/runs/52895812095/job/163758592564) |
+| Vite with React | [Published and undone](https://github.com/crashlattice57/pagemancer/actions/runs/52895812095/job/163758592592) | [Published and undone](https://github.com/crashlattice57/pagemancer/actions/runs/52895812095/job/163758592579) | [Published and undone](https://github.com/crashlattice57/pagemancer/actions/runs/52895812095/job/163758592778) |
+| Vite with Vue | [Added and built](https://github.com/crashlattice57/pagemancer/actions/runs/52895812095/job/163758592610) | [Text edit only](https://github.com/crashlattice57/pagemancer/actions/runs/52895812095/job/163758592175) | [Text edit only](https://github.com/crashlattice57/pagemancer/actions/runs/52895812095/job/163758592564) |
+| Eleventy | Not run | Not run | Not run |
+
+Version 0.10.2, checked on December 30, 2026.
+
+- **Published and undone:** we ran `npx pagemancer` in the site’s folder, changed a heading in Chrome, published it as one commit with one changed line, and undid it.
+- **Added and built:** we added the editor to the site and built the site. Nothing was edited or published.
+- **Text edit only:** a test changed the heading in the home page’s file the way the [free browser editor](#free-browser-editor) does, and the rest of the file stayed the same. The installed editor didn’t open the site, and nothing was published.
+- **Not run:** no check on this version opened such a site.
+<!-- /tested -->
+
+The desktop preview was tested on Linux only. Testing files with Windows line endings on Linux doesn’t test the Windows launcher.
 
 <!-- systems -->
 - Linux: supported. It runs on every change.
 - macOS: supported. The full check passed there for 0.10.2. It runs once before each release, not on every change.
-- Windows: supported. The full check passed there for 0.10.2. In Command Prompt, with Git for Windows and Node.js 24, `npx pagemancer` also opened a plain HTML site, an Astro site, a Next.js site (App Router) and a Vite with React site in Chrome, and each changed heading was published as one commit with one changed line. The full check runs once before each release, not on every change.
+- Windows: supported. The full check passed there for 0.10.2. “Published and undone” ran there in Command Prompt, with Git for Windows and Node.js 24. The full check runs once before each release, not on every change.
 
-You also need Git and Node.js 20 or newer. The full check runs on Node.js 20, 22 and 24 on Linux. The first-use check also runs on Node.js 20 there: start the editor on five sample sites, change a heading, publish it and undo it.
+You also need Git and Node.js 20 or newer. The full check runs on Node.js 20, 22 and 24 on Linux. The check behind “Published and undone” also runs on Node.js 20 there.
 
 The account you make stays on your computer. If you forget its password, run `npx pagemancer reset you@example.com` in the site's folder while the editor is open, and open the link it prints. The sign-in screen shows the full command.
 
