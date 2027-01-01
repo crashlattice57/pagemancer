@@ -5,8 +5,9 @@ import { preview } from './preview.ts';
 import { indexFile } from '../../engine/live-index.ts';
 import { exportPage, type Document } from './document.ts';
 import { loadPage, pack, type Site, type Files } from './archive.ts';
+import { changedFiles, changesAfter, pagesIn, together, wordingAfter, type Edit, type Step } from './steps.ts';
+import { pagesWith, repeats, squash, type Repeats } from './repeats.ts';
 
-type Edit = { path: string; index: number; text: string } | { path: string; bytes: Uint8Array };
 type Props = { site: Site; close: () => void; save: (name: string, data: BlobPart) => void };
 function format(path: string) {
   return path.split('.').pop()!.toLowerCase().replace(/^jpg$/, 'jpeg');
@@ -42,9 +43,9 @@ function references(doc: Document, path: string, site: Site) {
 export function Project({ site, close, save }: Props) {
   const [path, setPath] = useState(site.pages[0]);
   const [docs, setDocs] = useState(new Map<string, Document>());
-  const [history, setHistory] = useState<Edit[]>([]);
+  const [history, setHistory] = useState<Step[]>([]);
   const [pos, setPos] = useState(0);
-  const [saved, setSaved] = useState<Edit>();
+  const [saved, setSaved] = useState<Step>();
   const [step, setStep] = useState<'page' | 'pictures' | 'review'>('page');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -57,42 +58,58 @@ export function Project({ site, close, save }: Props) {
   const [hosting, setHosting] = useState<Files>();
   const [layout, setLayout] = useState('');
   const [count, setCount] = useState(40);
+  const [checked, setChecked] = useState(new Set<string>());
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const picture = useRef('');
+  const beside = useRef<HTMLDivElement>(null);
   const doc = docs.get(path);
   const refs = useMemo(() => (doc ? references(doc, path, site) : new Map<number, string>()), [doc, path, site]);
-  const changes = new Map<string, Edit>();
-  for (const change of history.slice(0, pos)) {
-    const key = JSON.stringify([change.path, 'index' in change ? change.index : null]);
-    if (
-      'index' in change
-        ? docs.get(change.path)!.values[change.index] === change.text
-        : change.bytes === site.files.get(change.path)
-    )
-      changes.delete(key);
-    else changes.set(key, change);
-  }
+  const changes = useMemo(() => changesAfter(history.slice(0, pos), docs, site.files), [history, pos, docs, site]);
   const changed = [...changes.values()];
-  const feedback = notice.startsWith('Edit ') || notice.startsWith('Picture replaced');
+  const wording = useMemo(() => wordingAfter(changes.values(), docs), [changes, docs]);
+  const feedback = /^(?:Edit |Picture replaced|Changed )/.test(notice);
   const dirty = history[pos - 1] !== saved || (index !== undefined && draft !== values(path)[index]);
   function values(p: string) {
-    const list = [...docs.get(p)!.values];
-    for (const c of changed) if ('index' in c && c.path === p) list[c.index] = c.text;
-    return list;
+    return wording.get(p) || docs.get(p)!.values;
   }
   function updated() {
-    const updates: Files = new Map();
-    for (const c of changed)
-      if (!updates.has(c.path)) {
-        updates.set(
-          c.path,
-          'bytes' in c ? c.bytes : new TextEncoder().encode(exportPage(docs.get(c.path)!, values(c.path))),
-        );
-      }
-    return updates;
+    return changedFiles(changed, docs);
   }
   const words = doc ? values(path) : [];
+  // The last edit, while its old words may still be somewhere else.
+  const last = history[pos - 1];
+  const first = last?.was !== undefined ? last.edits[0] : undefined;
+  const offer = first && 'index' in first ? { ...first, was: last.was! } : undefined;
+  const field = index === undefined ? offer : { path, index, was: words[index] };
+  const lookFor = field && JSON.stringify([field.was, docs.get(field.path)!.values[field.index]]);
+  const ready = !!lookFor && checked.has(lookFor);
+  const elsewhere = useMemo(() => {
+    if (!field || !ready) return;
+    const now = index === undefined ? offer!.text : undefined;
+    const look = (was: string) => ({ was, ...repeats(site.pages, docs, wording, field, was, now) });
+    const found = look(field.was);
+    if (found.same.length || now === undefined) return found;
+    // Pages that were never changed can still have the words this field started with.
+    const original = look(docs.get(field.path)!.values[field.index]);
+    return original.same.length ? original : found;
+  }, [lookFor, ready, field?.path, field?.index, index, offer?.text, docs, wording, site]);
+  useEffect(() => {
+    if (!lookFor || ready) return;
+    let current = true;
+    const list = (JSON.parse(lookFor) as string[]).map(squash);
+    void pagesWith(site, list, docs, () => current).then((found) => {
+      if (!current) return;
+      if (found.size) setDocs((d) => new Map([...found, ...d]));
+      setChecked((c) => new Set(c).add(lookFor));
+    });
+    return () => {
+      current = false;
+    };
+  }, [lookFor, ready, site]);
+  useEffect(() => {
+    if (index === undefined && feedback) beside.current?.scrollIntoView({ block: 'nearest' });
+  }, [index, ready, last]);
   useEffect(() => {
     if (doc) return;
     let current = true;
@@ -145,11 +162,32 @@ export function Project({ site, close, save }: Props) {
     setCount(40);
     window.scrollTo(0, 0);
   }
-  function edit(change: Edit) {
+  function edit(change: Edit, was?: string) {
     reset();
-    setHistory([...history.slice(0, pos), change]);
+    setHistory([...history.slice(0, pos), { edits: [change], was }]);
     setPos(pos + 1);
   }
+  function changeToo(places: Repeats['same']) {
+    const step = together(last, places);
+    const pages = pagesIn(step);
+    reset();
+    setHistory([...history.slice(0, pos - 1), step]);
+    setNotice(
+      'Changed ' +
+        (pages > 1 ? 'on ' + pages + ' pages' : 'in ' + step.edits.length + ' places on this page') +
+        '. Undo takes it all back.',
+    );
+    focusRow(offer!.index);
+  }
+  function focusRow(i: number) {
+    requestAnimationFrame(() => {
+      const row = document.querySelector<HTMLButtonElement>('[data-word="' + i + '"]');
+      row?.focus({ preventScroll: true });
+      (beside.current || row)?.scrollIntoView({ block: 'nearest' });
+    });
+  }
+  const stepNotice = (what: string, step: Step) =>
+    setNotice('Edit ' + what + (pagesIn(step) > 1 ? ' on ' + pagesIn(step) + ' pages.' : '.'));
   function replace(p: string) {
     picture.current = p;
     input.current!.accept = 'image/' + format(p);
@@ -170,7 +208,7 @@ export function Project({ site, close, save }: Props) {
       image.close();
       const bytes = new Uint8Array(await file.arrayBuffer());
       if (
-        history.slice(0, pos).reduce((n, c) => n + ('bytes' in c ? c.bytes.length : 0), 0) + bytes.length >
+        history.slice(0, pos).flatMap((s) => s.edits).reduce((n, c) => n + ('bytes' in c ? c.bytes.length : 0), 0) + bytes.length >
         64 * 1024 * 1024
       )
         throw Error('Download your edits and open the new ZIP before replacing more pictures.');
@@ -221,6 +259,57 @@ export function Project({ site, close, save }: Props) {
     .filter((r) => match(r.label + ' ' + (r.p || words[r.i])));
   const photos = site.photos.filter(match);
   const title = (p: string) => (/^(?:[^/]+\/)?index\.html?$/i.test(p) ? 'Home · ' + p : p);
+  function alsoOn(places: Repeats['same']) {
+    const here = places.filter((p) => p.path === field!.path).length;
+    const pages = [...new Set(places.map((p) => p.path))].filter((p) => p !== field!.path);
+    const names = pages.slice(0, 6).map(title).join(', ') + (pages.length > 6 ? ' and ' + (pages.length - 6) + ' more' : '');
+    const nearby = here ? 'in ' + here + ' other ' + (here === 1 ? 'place' : 'places') + ' on this page' : '';
+    const others = pages.length ? 'on ' + pages.length + ' other ' + (pages.length === 1 ? 'page' : 'pages') : '';
+    return (
+      'These words are also ' + [nearby, others].filter(Boolean).join(', and ') + (names ? ': ' + names : '') + '.'
+    );
+  }
+  function besideRow() {
+    if (!ready)
+      return (
+        <p class="beside" role="status">
+          Looking for these words on your other pages…
+        </p>
+      );
+    const { same, other, was } = elsewhere!;
+    if (!same.length && !other.length) return;
+    return (
+      <div class="beside" ref={beside}>
+        {!!same.length && (
+          <div role="status">
+            <del>{was}</del>
+            <p>{alsoOn(same)}</p>
+          </div>
+        )}
+        {!!same.length && (
+          <button class="primary" disabled={busy} onClick={() => changeToo(same)}>
+            Change them too
+          </button>
+        )}
+        {!!other.length && (
+          <details>
+            <summary>Other text with the old words stays as it is ({other.length})</summary>
+            <ul>
+              {other.slice(0, 30).map((p) => (
+                <li>
+                  <b>
+                    {title(p.path)} · {docs.get(p.path)!.lines[p.index].label}
+                  </b>
+                  {values(p.path)[p.index]}
+                </li>
+              ))}
+              {other.length > 30 && <li>And {other.length - 30} more. Use Find words across pages to see them.</li>}
+            </ul>
+          </details>
+        )}
+      </div>
+    );
+  }
   useEffect(() => {
     setMatches([]);
     if (!search.trim() || step !== 'page') {
@@ -323,7 +412,7 @@ export function Project({ site, close, save }: Props) {
           onClick={() => {
             setPos(pos - 1);
             reset();
-            setNotice('Edit undone.');
+            stepNotice('undone', last);
           }}
         >
           Undo
@@ -333,7 +422,7 @@ export function Project({ site, close, save }: Props) {
           onClick={() => {
             setPos(pos + 1);
             reset();
-            setNotice('Edit restored.');
+            stepNotice('restored', history[pos]);
           }}
         >
           Redo
@@ -543,22 +632,25 @@ export function Project({ site, close, save }: Props) {
                 p ? (
                   tile(p)
                 ) : (
-                  <button
-                    class="word"
-                    disabled={busy}
-                    data-label={label}
-                    data-word={i}
-                    onClick={() => {
-                      setDraft(words[i]);
-                      setIndex(i);
-                    }}
-                  >
-                    <small>
-                      {label}
-                      {doc!.values[i] !== words[i] ? ' · Edited' : ''}
-                    </small>
-                    {words[i]}
-                  </button>
+                  <>
+                    <button
+                      class="word"
+                      disabled={busy}
+                      data-label={label}
+                      data-word={i}
+                      onClick={() => {
+                        setDraft(words[i]);
+                        setIndex(i);
+                      }}
+                    >
+                      <small>
+                        {label}
+                        {doc!.values[i] !== words[i] ? ' · Edited' : ''}
+                      </small>
+                      {words[i]}
+                    </button>
+                    {index === undefined && offer?.path === path && offer.index === i && besideRow()}
+                  </>
                 ),
               )}
               {!rows.length && (
@@ -590,15 +682,11 @@ export function Project({ site, close, save }: Props) {
             onSubmit={(e) => {
               e.preventDefault();
               if (words[index] !== draft.trim()) {
-                edit({ path, index, text: draft.trim() });
+                edit({ path, index, text: draft.trim() }, words[index]);
                 setSearch('');
                 setCount(Math.max(count, index + refs.size + 1));
                 setNotice('Edit applied.');
-                requestAnimationFrame(() => {
-                  const row = document.querySelector<HTMLButtonElement>('[data-word="' + index + '"]');
-                  row?.focus({ preventScroll: true });
-                  row?.scrollIntoView({ block: 'nearest' });
-                });
+                focusRow(index);
               }
               dialog.current?.close();
               setIndex(undefined);
@@ -607,8 +695,19 @@ export function Project({ site, close, save }: Props) {
             <h2 id="edit-title">Edit wording</h2>
             <label>
               New wording
-              <textarea maxLength={12000} rows={4} value={draft} onInput={(e) => setDraft(e.currentTarget.value)} />
+              <textarea
+                maxLength={12000}
+                rows={4}
+                aria-describedby={elsewhere?.same.length ? 'elsewhere' : undefined}
+                value={draft}
+                onInput={(e) => setDraft(e.currentTarget.value)}
+              />
             </label>
+            {!!elsewhere?.same.length && (
+              <p class="message" id="elsewhere">
+                {alsoOn(elsewhere.same)} Apply your edit, then you can change them too.
+              </p>
+            )}
             <div class="actions">
               <button class="primary" disabled={!draft.trim()}>
                 Apply edit

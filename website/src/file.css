@@ -98,3 +98,10 @@ button,input,select,summary{scroll-margin-top:106px}
 .project ul{padding-left:24px}
 .project ul code{font-size:14px}
 .project .name button{flex-shrink:0}
+.beside{margin:2px 0 14px;padding:14px 16px;background:#e8e4ff;border-radius:10px;scroll-margin:150px 0 16px}
+.beside del{font-size:14px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+.beside .primary{margin-top:12px}
+.beside details{margin:12px 0 0;font-size:15px}
+.beside details:first-child{margin:0}
+.beside li{margin:8px 0}
+.beside li b{display:block;font-size:13px}
