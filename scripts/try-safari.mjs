@@ -129,7 +129,9 @@ async function start(dir, port) {
   for (const out of [child.stdout, child.stderr]) out.on('data', text => { said += text; });
   const link = await until(() => /http:\S+#\/setup\/\S+/.exec(said)?.[0], 'The editor never started', 120_000).catch(error => { throw new Error(error.message + '\n' + said); });
   await ask('POST', '/url', { url: link });
+  await run('window.__wrong = []; for (const kind of ["error", "unhandledrejection"]) addEventListener(kind, (e) => __wrong.push(String(e.message || e.reason)));');
   await find('input[type=password]');
+  await picture('first-screen');
   await type('input[type=password]', 'the-first-one-1', false);
   await tap('button', '^Create account');
   await tap('button, a', '^Edit the home page');
@@ -234,6 +236,8 @@ try {
 } catch (error) {
   failed = error;
   await picture('failed').catch(() => {});
+  // What the page holds, without the one-time link.
+  console.error(await run('return { at: location.pathname + location.hash.replace(/setup.*/, "setup"), ready: document.readyState, visible: document.visibilityState, size: [innerWidth, innerHeight, scrollY, document.documentElement.scrollHeight], wrong: window.__wrong, elements: document.querySelectorAll("body *").length, text: document.body.innerText.slice(0, 600), inputs: [...document.querySelectorAll("input")].map((e) => e.type + ":" + e.value.length) }').catch(String));
   console.error(error);
 } finally {
   if (session) await ask('DELETE', '').catch(() => {});

@@ -6,6 +6,9 @@ on:
       version:
         description: Try this released version instead of the code here, such as 0.12.1
         default: ''
+      on:
+        description: Where to run it, as a list
+        default: '["mac", "iphone"]'
 
 permissions:
   contents: read
@@ -18,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        on: [mac, iphone]
+        on: ${{ fromJSON(inputs.on) }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
