@@ -23,7 +23,7 @@ export interface PageMatch {
   texts: PageText[];
   results: MatchResult[];
   /** What the page shows around the words of the file, by piece. */
-  around: Map<number, { lead: string; trail: string }>;
+  around: Map<number, { lead: string; trail: string; /** How the page writes a number. */ number?: string }>;
   /** Pieces with something filled in: what the site puts there as text, and the words of the files as entries, in order. */
   filled: Map<number, Segment[]>;
   /** One sentence in the files that the page shows as several pieces: the first piece, then all of them. */
@@ -312,7 +312,7 @@ export function matchWords(page: PlacedText[], entries: SourceEntry[], options?:
       used.add(same[0]);
       results[i] = { entry: same[0], candidates: [] };
       texts[i] = { kind: 'text', text: entries[same[0]].text };
-      if (m[1] || m[3]) around.set(i, { lead: m[1], trail: m[3] });
+      around.set(i, { lead: m[1], trail: m[3], number: m[2] });
       return;
     }
   });

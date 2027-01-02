@@ -81,6 +81,38 @@ export function otherPages(graph: ImpactMap | undefined, current: string): Set<s
   return exclude;
 }
 
+/**
+ * The files a page is made from, and which of those no other page uses. Null when the site's files don't say.
+ * Layouts count for every page.
+ */
+export function pageFiles(graph: ImpactMap | undefined, routes: KnownRoute[], current: string): { all: Set<string>; own: Set<string> } | null {
+  const url = pagePath(current);
+  const pages = new Map<string, boolean>();
+  for (const r of routes) if (r.file) pages.set(r.file, pages.get(r.file) || pagePath(r.url) === url);
+  for (const [file, item] of Object.entries(graph || {})) if (item.route && !item.usedBy?.length && !pages.get(file)) pages.set(file, matches(item.route, url));
+  const here = [...pages].filter(([, mine]) => mine).map(([file]) => file);
+  // One file that nothing leads to says nothing about the rest of the page.
+  if (!here.some((h) => Object.values(graph || {}).some((item) => item.usedBy?.includes(h)))) return null;
+  const all = new Set<string>();
+  const own = new Set<string>();
+  for (const file of new Set([...here, ...Object.keys(graph || {})])) {
+    let mine = false;
+    let others = false;
+    const seen = new Set([file]);
+    for (const path of seen) {
+      const page = pages.get(path);
+      if (page) mine = true;
+      else if (page === false) others = true;
+      else if (graph?.[path]?.layout) mine = others = true;
+      else graph?.[path]?.usedBy?.forEach((u) => seen.add(u));
+      if (mine && others) break;
+    }
+    if (mine) all.add(file);
+    if (mine && !others) own.add(file);
+  }
+  return { all, own };
+}
+
 function matches(pattern: string, url: string): boolean {
   const want = pattern.split('/').filter(Boolean);
   const have = url.split('/').filter(Boolean);

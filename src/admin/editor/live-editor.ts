@@ -7,6 +7,7 @@ import { matchPage } from '../../engine/live-match.ts';
 import { matchWords, spread, type PlacedText, type Segment } from '../../engine/page-match.ts';
 import { normalize } from '../../engine/live-normalize.ts';
 import { readPage, type PagePiece } from '../../engine/page-read.ts';
+import { numberLike } from '../../engine/plain-number.ts';
 import type { PagePosts } from '../../engine/posts.ts';
 import type { SourceEntry } from '../../engine/live-types.ts';
 import type { Around } from '../../engine/template-words.ts';
@@ -30,6 +31,8 @@ export interface Piece {
   trail: string;
   /** The page wraps this text in punctuation that is not part of the wording in the code. */
   wrapped?: boolean;
+  /** A number, the way the page first wrote it. */
+  number?: string;
   /** One sentence in the code that the page shows in several pieces, because some of it is a link or bold: every piece, and what it said. */
   joined?: { nodes: Text[]; shown: string[]; depth: number[]; showing?: string[] };
   /** Something is filled in beside the words: the whole text in order, as what is filled in and as entries. */
@@ -463,7 +466,7 @@ export class LiveEditor {
       if (!at) continue;
       const list = this.pins.get(p.node) ?? new Map<string, Pin>();
       const beside = p.filled ? this.beside(p, p.entry) : p;
-      const pin: Pin = { ...at, text: p.original, lead: beside.lead, trail: beside.trail, wrapped: p.filled ? true : p.wrapped };
+      const pin: Pin = { ...at, text: p.original, lead: beside.lead, trail: beside.trail, wrapped: p.filled ? true : p.wrapped, number: p.number };
       if (!list.has(p.attr || '')) list.set(p.attr || '', p.joined ? { ...pin, join: { at: 0, shown: p.joined.shown } } : pin);
       this.pins.set(p.node, list);
       p.joined?.nodes.forEach((node, i) => {
@@ -668,7 +671,7 @@ export class LiveEditor {
         entry = picked;
         candidates = [];
       }
-      const piece: Piece = { node: f.node, attr: f.attr, original: texts[i].text, entry, candidates, showing: old?.showing, lead: sp.lead, trail: sp.trail, wrapped: pin ? pin.wrapped : old ? old.wrapped : wraps.has(i), meta: f.meta };
+      const piece: Piece = { node: f.node, attr: f.attr, original: texts[i].text, entry, candidates, showing: old?.showing, lead: sp.lead, trail: sp.trail, wrapped: pin ? pin.wrapped : old ? old.wrapped : wraps.has(i), number: pin ? pin.number : old ? old.number : wraps.get(i)?.number, meta: f.meta };
       if (group) piece.joined = { nodes: group.at.map((n) => found[n].node as Text), shown: group.shown, depth: group.at.map((n) => found[n].depth), showing: group.old?.joined?.showing };
       if (filled.has(i) && !pin) {
         piece.filled = filled.get(i);
@@ -748,7 +751,7 @@ export class LiveEditor {
     } else if (p.attr) {
       if ((p.node as Element).getAttribute(p.attr) !== value) (p.node as Element).setAttribute(p.attr, value);
     } else {
-      value = p.wrapped ? p.lead + text.trim() + p.trail : (p.lead && !/^\s/.test(text) ? ' ' : '') + text + (p.trail && !/\s$/.test(text) ? ' ' : '');
+      value = p.wrapped ? p.lead + (p.number ? numberLike(p.number, text) : text.trim()) + p.trail : (p.lead && !/^\s/.test(text) ? ' ' : '') + text + (p.trail && !/\s$/.test(text) ? ' ' : '');
       if ((p.node as Text).data !== value) (p.node as Text).data = value;
     }
     p.showing = value;
@@ -1028,6 +1031,11 @@ export class LiveEditor {
   stats(): { total: number; editable: number } {
     const text = this.pieces.filter((p) => !p.attr && !p.meta);
     return { total: text.length, editable: text.filter((p) => p.entry !== null || p.candidates.length > 0).length };
+  }
+
+  /** Everything in the site's files that was found on this page. */
+  used(): Set<number> {
+    return new Set(this.pieces.flatMap((p) => [...(p.entry === null ? [] : [p.entry]), ...(p.filled?.filter((s): s is number => typeof s === 'number') ?? []), ...p.candidates]));
   }
 
   /** The wording on this page that cannot be changed here. */

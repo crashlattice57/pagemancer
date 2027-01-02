@@ -40,6 +40,8 @@ export function pageLines(check: SiteCheck): string[] {
   const wide = Math.min(44, Math.max(8, ...check.pages.map((p) => p.url.length))) + 2;
   out.push('', `Words on your pages    ${editable} of ${total} pieces of text can be changed`);
   const old = read.filter((p) => p.cause?.cause === 'older');
+  /** Files that are behind on many pages are behind on all of them. What that does to each page is not worth a line. */
+  const behind = old.length > 1 && old.length >= read.length * 0.3;
   /** The same words are on many pages (a menu, a footer). Each is explained once. */
   const told = new Set<string>();
   for (const p of check.pages) {
@@ -57,16 +59,16 @@ export function pageLines(check: SiteCheck): string[] {
       const said = sayPage(p.cause, p);
       if (p.cause.cause !== 'mixed') out.push(`      ${said.title}. ${said.text}`, `      ${said.fix}`);
     }
-    const rest = p.cause && p.cause.cause !== 'mixed' ? [] : p.fixed.filter((f) => f.why !== 'number' && !told.has(f.text));
+    const rest = behind || p.cause && p.cause.cause !== 'mixed' ? [] : p.fixed.filter((f) => f.why !== 'number' && !told.has(f.text));
     for (const f of rest.slice(0, 3)) {
       told.add(f.text);
-      out.push(`      “${cut(f.text, 60)}”`, `        ${cut(sayWhy(f), 200)}`);
+      out.push(`      “${cut(f.text, 60)}”`, `        ${cut(sayWhy(f, check.services), 200)}`);
     }
     if (rest.length > 3) out.push(`      and ${rest.length - 3} more`);
   }
   if (old.length > 1) {
     const said = sayPage(old[0].cause!, old[0]);
-    out.push('', `  ${old.length} pages don't match these files. ${said.title}. ${said.text}`, `  ${said.fix}`);
+    out.push('', `  ${old.length} pages don't match these files. ${said.title}. ${said.text}`, `  ${said.fix.replace('open this page again', 'run this again')}`);
   }
   if (check.more) out.push('', `  ${check.more} more ${check.more === 1 ? 'page was' : 'pages were'} not opened. Add --pages all to open every page.`);
   if (!check.browser) out.push('', '  No Chrome, Edge or Chromium was found, so the pages were read without running them. Set CHROME_PATH to use one.');
@@ -142,7 +144,7 @@ export async function runWizard(command: 'setup' | 'doctor', args: string[], fla
     const unasked = command === 'setup' && !bad && !reviewOnly && !rl && flags.yes !== true && waiting;
     if (unasked) console.error('Nothing was written, because setup could not ask its questions here. Add --yes to create the listed files, or --dry-run to only review them.');
     if (!flags.json) describe(plan);
-    const report = command === 'doctor' && options.url && most ? await pageReport(dir, options.url, most) : undefined;
+    const report = command === 'doctor' && options.url && most && !plan.blockers.some((b) => b.startsWith('Could not reach')) ? await pageReport(dir, options.url, most) : undefined;
     if (report && !flags.json) console.log(pageLines(report).join('\n'));
     let install = !bad && !reviewOnly && flags.yes === true;
     if (rl && !bad && plan.files.some(file => file.action !== 'keep')) {

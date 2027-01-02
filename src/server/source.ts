@@ -5,12 +5,12 @@ import { safeRelative } from './config.ts';
 import { isServerFile } from './guard.ts';
 import { ELEVENTY_CONFIGS, eleventyFolders, eleventyPages, eleventyReads, usesEleventy, type EleventyFolders, type EleventyPages } from '../engine/eleventy.ts';
 import type { SourceEntry, SourceFile } from '../engine/live-types.ts';
-import { explainPage, explainWords, wordServices, type UnreadFile } from '../engine/why.ts';
+import { explainPage, explainWords, pageOnly, readAhead, wordServices, type UnreadFile, type Why } from '../engine/why.ts';
 import { templateWords } from '../engine/template-words.ts';
 import { writeEntries } from '../engine/live-write.ts';
 import { blockSite } from '../engine/block-site.ts';
 import { routerPages } from '../engine/page-copy.ts';
-import { otherFiles, otherPages } from '../engine/impact-scope.ts';
+import { otherFiles, otherPages, pageFiles } from '../engine/impact-scope.ts';
 import { collectionRoutes, routesFromFiles, type Route } from '../engine/routes.ts';
 import type { SourceReader } from './app.ts';
 import { readText, tryText } from './text.ts';
@@ -149,10 +149,25 @@ export function createSourceReader(storage: Storage, dirs?: string[]): SourceRea
       if (!cached || Date.now() - listed > 30_000) await this.index();
       cached!.pages ??= await this.routes();
       const { entries, files } = owned(counts.url);
-      let reasons = explainWords(texts, entries, files);
-      if (reasons.some((r) => r.why === 'none' || r.why === 'older' || r.why === 'pieces')) {
-        const rest = await unread();
-        if (rest.length) reasons = explainWords(texts, entries, files, all ? rest : rest.filter((f) => f.setting));
+      const mine = counts.url ? pageFiles(cached!.impact, cached!.pages, counts.url)?.all : undefined;
+      const made = mine && pageOnly(mine, entries, files);
+      const rest = () => new Promise<void>((done) => setImmediate(done));
+      // A few at a time, so a page with hundreds of these doesn't keep everyone else waiting.
+      const ask = async (list: string[], others: UnreadFile[] = []): Promise<Why[]> => {
+        const out: Why[] = [];
+        for (let i = 0; i < list.length; i += 10) {
+          out.push(...explainWords(list.slice(i, i + 10), entries, files, others, made));
+          await rest();
+        }
+        return out;
+      };
+      await readAhead(files, rest);
+      const reasons = await ask(texts);
+      const open = reasons.flatMap((r, i) => (['none', 'older', 'pieces'].includes(r.why) ? [i] : []));
+      if (open.length) {
+        const others = (await unread()).filter((f) => all || f.setting);
+        await readAhead(others, rest);
+        if (others.length) (await ask(open.map((i) => texts[i]), others)).forEach((r, n) => (reasons[open[n]] = r));
       }
       cached!.services ??= wordServices(await text('package.json'), files);
       const page = explainPage(texts, reasons, counts, cached!.services, await copies(counts.url));

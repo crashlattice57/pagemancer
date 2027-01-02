@@ -17,7 +17,7 @@ import { post, syncing, syncOnPress } from '../api.ts';
 import type { SourceEntry } from '../../engine/live-types.ts';
 import type { TemplateWords } from '../../engine/template-words.ts';
 import type { ImpactMap } from '../../engine/impact.ts';
-import { otherFiles, otherPages, scopeFor, shownScope } from '../../engine/impact-scope.ts';
+import { otherFiles, otherPages, pageFiles, scopeFor, shownScope } from '../../engine/impact-scope.ts';
 import { postPages, postsFor, type KnownRoute } from '../../engine/posts.ts';
 import { ScopeNotice } from '../shared-content.tsx';
 import { publicAddress, resolveAsset, routeTitle, seoAllowed, whereLabel } from '../lib.ts';
@@ -28,7 +28,7 @@ import { MediaPicker, stageOver } from '../media-lib.tsx';
 import { flushDrafts, getState, loadSite, setState, toast, unsavedWork, unstageFile, useStore, type Draft, type NewPage } from '../store.ts';
 import { Btn, Field, NotKept, Trouble, go } from '../ui.tsx';
 import { words } from '../wording.ts';
-import type { PageReport } from '../../engine/why.ts';
+import { unseenWords, type PageReport } from '../../engine/why.ts';
 import { sayWhy } from '../../engine/why-words.ts';
 import { plainNumber } from '../../engine/plain-number.ts';
 import { FixedPanel, NextSteps, PageNotice, type Known } from '../why-notes.tsx';
@@ -120,6 +120,7 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
   const [known, setKnown] = useState<Known | null>(null);
   const knownRef = useRef<Known | null>(null);
   knownRef.current = known;
+  const [looking, setLooking] = useState('');
   const asked = useRef({ url: '', key: '', times: 0, at: 0, timer: 0 });
   /** Pages whose notice was closed. */
   const [quiet, setQuiet] = useState<string[]>([]);
@@ -264,7 +265,8 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
       a.times++;
       a.at = Date.now();
       try {
-        const r = await post<PageReport>('source/why', { texts, url, status, ...ed.stats() });
+        const own = pageFiles(impact.current, routesRef.current, url)?.own;
+        const r = await post<PageReport>('source/why', { texts, url, status, ...ed.stats(), ...(own && unseenWords(entries.current, own, ed.used())) });
         if (a.key !== key || live.current !== ed) return;
         setKnown({ ...r, url, words: new Map(texts.flatMap((t, i) => (r.reasons[i] ? [[t, r.reasons[i]] as const] : []))) });
       } catch {
@@ -272,6 +274,25 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
         if (a.key === key) a.key = '';
       }
     }, wait);
+  }
+
+  /** Words that were clicked before the page as a whole was looked into are looked into by themselves. */
+  async function lookAt(text: string): Promise<void> {
+    const ed = live.current;
+    const words = text.replace(/\s+/g, ' ').trim();
+    const url = standing.current?.from ?? pathOf(curRef.current);
+    if (!ed || !words || (knownRef.current?.url === url && knownRef.current.words.has(words))) return;
+    setLooking(words);
+    try {
+      const r = await post<PageReport>('source/why', { texts: [words], url, status: ed.status(), ...ed.stats() });
+      if (live.current === ed && r.reasons[0]) setKnown((k) => {
+        const same = k?.url === url ? k : null;
+        return same?.words.has(words) ? same : { reasons: [], page: same?.page ?? null, services: r.services, url, words: new Map([...(same?.words ?? []), [words, r.reasons[0]]]) };
+      });
+    } catch {
+      // The general answer is shown.
+    }
+    setLooking((w) => (w === words ? '' : w));
   }
 
   function endSession(): void {
@@ -305,6 +326,7 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
       const e = p && p.piece ? entryAt(p.piece.entry) : null;
       const homes = e && !e.header && !standing.current ? postPages(impact.current, addressesRef.current).of.get(e.file) : undefined;
       const away = !!homes && !homes.includes(url);
+      if (p?.kind === 'text' && p.piece && p.piece.entry === null && !p.piece.candidates.length) void lookAt(p.piece.original);
       const words = templates.current && p?.kind === 'text' ? p.piece : null;
       // The heading of another page, matched by a link to it. The link may get its words from somewhere else.
       const elsewhere = away && !!words && !asked;
@@ -808,7 +830,8 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
   const stats = live.current?.stats() || { total: 0, editable: 0 };
   const hasDraft = pending > 0;
   const notice = !!known?.page && mode === 'edit' && ready && indexed && !outside && !pick && panel !== 'fixed' && !quiet.includes(known.url);
-  const why = piece ? known?.words.get(piece.original.replace(/\s+/g, ' ').trim()) : undefined;
+  const picked = piece?.original.replace(/\s+/g, ' ').trim() ?? '';
+  const why = known?.words.get(picked);
   const linkPiece = pick && pick.link && live.current ? live.current.attrPiece(pick.link, 'href') : null;
   const linkEntry = linkPiece ? entryAt(linkPiece.entry) : null;
   const altPiece = pick && pick.image && live.current ? live.current.attrPiece(pick.image, 'alt') : null;
@@ -1029,7 +1052,7 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
                   {entry.kind === 'number' ? <p class="small muted">{plainNumber(value) === null && value.trim() ? <b role="alert">Use digits only, like 24.99. </b> : null}This is a number the site works with, so it can't hold words.</p> : null}
                   {piece!.joined ? <p class="small muted">Some of this sentence is a link or looks different. Keep those words the same if you want to keep that.</p> : null}
                   {piece!.filled ? <p class="small muted">The site fills in the rest of this sentence by itself.</p> : null}
-                  {!value.trim() ? <p class="small muted">Type the new words. {mayMove ? 'To take it away, use the remove button below.' : 'To take this text away completely, ask for a change.'}</p> : null}
+                  {!value.trim() ? <p class="small muted">Type the new words. {parts ? 'To take it away, use the remove button below.' : 'To take this text away completely, ask for a change.'}</p> : null}
                 </>
               ) : piece && piece.candidates.length ? (
                 <>
@@ -1063,7 +1086,7 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
                     <b>This cannot be changed here</b>
                     <Btn kind="quiet" size="sm" icon="x" label="Close" onClick={close} />
                   </div>
-                  {origin === undefined ? <p class="small muted" role="status">Looking for the file these words come from…</p>
+                  {origin === undefined || (!origin?.file && !why && looking === picked) ? <p class="small muted" role="status">Looking for the file these words come from…</p>
                     : origin?.file ? <TemplateNote from={origin} />
                     : why ? <p class="small muted" style="overflow-wrap:anywhere">{sayWhy(why, known?.services)}</p>
                     : origin ? <TemplateNote from={origin} />

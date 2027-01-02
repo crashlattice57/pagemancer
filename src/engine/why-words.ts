@@ -23,9 +23,9 @@ export function sayWhy(w: Why, services: string[] = []): string {
     case 'code':
       return `These words are in ${at}, written in a way Pagemancer leaves alone so the page doesn't break.`;
     case 'number':
-      return at ? `This is a number the site fills in. The same number is in ${at}.` : 'This is a number or a sign that the site fills in by itself.';
+      return at ? `This is a number the site fills in. The same number is in ${at}.` : 'This is a number, a date or a sign that the site fills in by itself.';
     case 'none':
-      return `These words aren't in the site's files. ${services.length ? `This site uses ${list(services)}, so they may be kept there.` : 'They may come from a database or another service.'}`;
+      return `These words aren't in the files this page is made from. ${services.length ? `This site uses ${list(services)}, so they may be kept there.` : 'They may come from a database or another service.'}`;
   }
 }
 
@@ -40,19 +40,20 @@ export function sayPage(p: PageWhy, counts: { total: number; editable: number })
     case 'older':
       return {
         title: 'This page and the files are two versions of your site',
-        text: p.example ? `For example, the page says “${p.example.page}” and ${p.example.file} says “${p.example.says}”.` : 'Many of the words are almost the same, but not quite.',
+        text: p.example?.apart ? `The page says “${p.example.page}”, which isn't in the files. ${p.example.file} says “${p.example.says}”, which isn't on the page.`
+          : p.example ? `For example, the page says “${p.example.page}” and ${p.example.file} says “${p.example.says}”.` : 'Many of the words are almost the same, but not quite.',
         fix: 'Bring the files up to date with the site you see here, then open this page again.',
       };
     case 'folder':
-      return { title: "Most of this page's words are in files Pagemancer isn't set to read", text: `They are in ${places}.`, fix: 'Add that to "sourceDirs" in site-admin.config.json, then start Pagemancer again.' };
+      return { title: "Many of this page's words are in files Pagemancer isn't set to read", text: `They are in ${places}.`, fix: 'Add that to "sourceDirs" in site-admin.config.json, then start Pagemancer again.' };
     case 'file':
-      return { title: "Most of this page's words are in files Pagemancer can't change yet", text: `They are in ${places}.`, fix: 'Ask for a change, or have them changed in those files.' };
+      return { title: "Many of this page's words are in files Pagemancer can't change yet", text: `They are in ${places}.`, fix: 'Ask for a change, or have them changed in those files.' };
     case 'pieces':
-      return { title: "The site's code puts most of this page's words together", text: places ? `The pieces are in ${places}.` : 'They are not written out as whole sentences in the files.', fix: 'A developer or a coding agent can write them out as plain sentences. After that you can change them here.' };
+      return { title: "The site's code puts many of this page's words together", text: places ? `The pieces are in ${places}.` : 'They are not written out as whole sentences in the files.', fix: 'A developer or a coding agent can write them out as plain sentences. After that you can change them here.' };
     case 'service':
-      return { title: "Most of this page's words aren't in the site's files", text: `This site uses ${list(p.services!)}, so they are probably kept there.`, fix: 'Change them there, and the page follows.' };
+      return { title: "Many of this page's words aren't in the site's files", text: `This site uses ${list(p.services!)}, so they are probably kept there.`, fix: 'Change them there, and the page follows.' };
     case 'unknown':
-      return { title: "Most of this page's words aren't in the site's files", text: 'They may come from a database or another service. Or these are the files of another site.', fix: 'Check that Pagemancer runs in the folder of the site you see here.' };
+      return { title: "Many of this page's words aren't in the site's files", text: 'They may come from a database or another service. Or these are the files of another site.', fix: 'Check that Pagemancer runs in the folder of the site you see here.' };
     case 'mixed':
       return { title: `${counts.editable} of ${counts.total} pieces of text on this page can be changed here`, text: 'There is more than one reason for the rest.', fix: 'Click any words to see why they can’t be.' };
   }

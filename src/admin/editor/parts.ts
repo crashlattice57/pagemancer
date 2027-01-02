@@ -28,6 +28,8 @@ export interface Pin {
   lead: string;
   trail: string;
   wrapped?: boolean;
+  /** A number, the way the page first wrote it. */
+  number?: string;
   /** One sentence shown in several pieces: which of them this is, and what each of them said. */
   join?: { at: number; shown: string[] };
 }

@@ -1,10 +1,10 @@
 /** For `doctor`: open every page of the site, and say how much of it the editor can change and why the rest can't be. */
 import { parse } from 'parse5';
-import { otherFiles, otherPages } from '../engine/impact-scope.ts';
+import { otherFiles, otherPages, pageFiles } from '../engine/impact-scope.ts';
 import { matchWords, type PlacedText } from '../engine/page-match.ts';
 import { readPage } from '../engine/page-read.ts';
 import { postsFor } from '../engine/posts.ts';
-import type { PageWhy, Why } from '../engine/why.ts';
+import { unseenWords, type PageWhy, type Why } from '../engine/why.ts';
 import type { ImpactMap } from '../engine/impact.ts';
 import type { SourceEntry } from '../engine/live-types.ts';
 import type { SourceReader } from '../server/app.ts';
@@ -32,6 +32,8 @@ export interface SiteCheck {
   more: number;
   /** True when the pages were opened in a browser, as visitors do. */
   browser: boolean;
+  /** Where the site keeps words outside its files, as far as its own code says. */
+  services?: string[];
 }
 
 /** What `readPage` needs of a document, over HTML that was fetched and not run. */
@@ -73,6 +75,7 @@ export async function checkPages(origin: string, reader: SourceReader, o: { most
   let browser: Browser | undefined;
   if (path) browser = await openBrowser(path).catch(() => undefined);
   const pages: PageCheck[] = [];
+  let services: string[] | undefined;
 
   async function read(url: string): Promise<{ status?: number; value: { at: string; words: Read }; scripted?: boolean }> {
     if (browser) return browser.read<{ at: string; words: Read }>(origin + url, SCRIPT, SIZE);
@@ -103,7 +106,11 @@ export async function checkPages(origin: string, reader: SourceReader, o: { most
       if (!counted.length) return { ...blank, status, problem: EMPTY };
       const texts = out.map((i) => page[i].text.replace(/\s+/g, ' ').trim());
       const counts = { total: counted.length, editable: counted.length - out.length, status };
-      const why = await reader.explain?.(texts, { ...counts, url: here }, true);
+      const own = pageFiles(graph, routes, here)?.own;
+      const used = new Set([...match.results.flatMap((r) => [...(r.entry === null ? [] : [r.entry]), ...r.candidates]), ...[...match.filled.values()].flat().filter((s): s is number => typeof s === 'number')]);
+      const unseen = own && unseenWords(entries, own, used);
+      const why = await reader.explain?.(texts, { ...counts, ...unseen, url: here }, true);
+      services = why?.services ?? services;
       return {
         url, ...(here !== url ? { to: here } : {}), ...counts, ...(why?.page ? { cause: why.page } : {}),
         fixed: texts.map((text, i) => ({ text, ...(why?.reasons[i] ?? { why: 'none' as const }) })),
@@ -128,5 +135,5 @@ export async function checkPages(origin: string, reader: SourceReader, o: { most
   } finally {
     await browser?.close();
   }
-  return { pages, more: Math.max(0, urls.length - chosen.length), browser: !!browser };
+  return { pages, more: Math.max(0, urls.length - chosen.length), browser: !!browser, services };
 }

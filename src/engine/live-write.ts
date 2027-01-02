@@ -31,7 +31,7 @@ function jsString(text: string, quote: string): string {
 /** A paragraph wrapped over several lines: only the lines the change touches are written again. */
 function someLines(raw: string, entry: SourceEntry, text: string) {
   const lines = [...raw.matchAll(/[^\r\n]+/g)].map((m) => {
-    const lead = m.index ? /^[ \t]*/.exec(m[0])![0].length : 0;
+    const lead = m.index ? /^[ \t]*(?:>[ \t]*)*/.exec(m[0])![0].length : 0;
     const from = m.index + lead;
     return { from, to: from + m[0].slice(lead).trimEnd().length };
   }).map((l) => ({ ...l, text: mdValue(raw.slice(l.from, l.to)) }));

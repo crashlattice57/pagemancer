@@ -520,7 +520,7 @@ function inlineMarkdown(line: string, offset: number, mdx: boolean, emit: Emit) 
   function add(from: number, to: number, attr?: string, code = false) {
     const { start, end, raw } = trimmed(line, from, to);
     if (raw) emit({ kind: 'md-text', start: offset + start, end: offset + end,
-      text: (code ? raw : mdValue(raw)).replace(/[ \t]*\r?\n[ \t]*/g, ' '), attr, quote: code ? '`' : undefined });
+      text: (code ? raw : mdValue(raw)).replace(/[ \t]*\r?\n[ \t]*(?:>[ \t]*)*/g, ' '), attr, quote: code ? '`' : undefined });
   }
 
   let start = 0;
@@ -581,7 +581,7 @@ const mdOpens = /^\s*(?:#{1,6}(?:\s|$)|>|[-*+]\s|\d+[.)]\s|`{3}|~{3}|\||=+\s*$|[
 const mdKeeps = /(?: {2}|\\)$|^\s*(?:#{1,6}\s|\||\[[^\]]+\]:|<\/?[a-z!])|\{[{%]/i;
 
 /** Where the paragraph that begins on this line ends. People wrap long paragraphs; the page shows one. */
-function paragraphEnd(content: string, start: number, end: number, mdx: boolean): number {
+function paragraphEnd(content: string, start: number, end: number, mdx: boolean, quoted: boolean): number {
   const first = content.slice(start, end);
   const own = (line: string) => mdKeeps.test(line) || (mdx && /[<{]/.test(line)) || /^(?: {4}|\t)/.test(line) && start === 0;
   if (own(first)) return end;
@@ -592,7 +592,8 @@ function paragraphEnd(content: string, start: number, end: number, mdx: boolean)
     let to = content.indexOf('\n', from);
     if (to < 0) to = content.length;
     if (content[to - 1] === '\r') to--;
-    const line = content.slice(from, to);
+    // Every line of a quote begins with the mark of one.
+    const line = quoted ? content.slice(from, to).replace(/^\s*>[ \t]?/, '') : content.slice(from, to);
     if (!line.trim() || mdOpens.test(line) || /\{[{%]/.test(line) || (mdx && /[<{]/.test(line))) return from - 1 - (content[from - 2] === '\r' ? 1 : 0);
     end = to;
     if (/(?: {2}|\\)$/.test(line)) return end;
@@ -628,7 +629,7 @@ function scanMarkdown(content: string, mdx: boolean, emit: Emit) {
     if (/^\s*(?:[-*_ ]{3,}|[| :\t-]*---[| :\t-]*)$/.test(line) || (mdx && /^\s*(?:import|export)\b/.test(line))) continue;
     const prefix = /^(?:\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+))*/.exec(line)![0];
     offset = Math.max(offset + prefix.length, skipTo);
-    const end = paragraphEnd(content, offset, match.index + line.length, mdx);
+    const end = paragraphEnd(content, offset, match.index + line.length, mdx, prefix.includes('>'));
     if (end > match.index + line.length) {
       skipTo = end;
       inlineMarkdown(content.slice(offset, end), offset, mdx, emit);

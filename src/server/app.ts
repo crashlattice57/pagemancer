@@ -723,10 +723,11 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
         return json((await deps.source.words?.({ text: short(b.text, 4000) || '', attr: short(b.attr, 40), url: short(b.url, 2000) || '/', around })) ?? {});
       }
       if (path === 'source/why' && m === 'POST') {
-        const b = await body<{ texts?: unknown; total?: unknown; editable?: unknown; status?: unknown; url?: unknown }>(req);
+        const b = await body<{ texts?: unknown; total?: unknown; editable?: unknown; status?: unknown; url?: unknown; written?: unknown; unseen?: unknown; lost?: unknown }>(req);
         const texts = (Array.isArray(b.texts) ? b.texts : []).filter((t): t is string => typeof t === 'string').slice(0, 300).map((t) => t.slice(0, 2000));
         const count = (v: unknown) => (Number.isInteger(v) && (v as number) >= 0 ? (v as number) : 0);
-        const counts = { total: count(b.total), editable: count(b.editable), status: count(b.status) || undefined, url: typeof b.url === 'string' ? b.url.slice(0, 2000) : undefined };
+        const lost = b.lost as { file?: unknown; says?: unknown } | undefined;
+        const counts = { total: count(b.total), editable: count(b.editable), status: count(b.status) || undefined, url: typeof b.url === 'string' ? b.url.slice(0, 2000) : undefined, written: count(b.written), unseen: count(b.unseen), ...(typeof lost?.file === 'string' && typeof lost.says === 'string' ? { lost: { file: lost.file.slice(0, 300), says: lost.says.slice(0, 200) } } : {}) };
         return json((await deps.source.explain?.(texts, counts, me.role === 'owner')) ?? { reasons: [], page: null });
       }
       const parts = /^source\/(entries|blocks|block|page-source|page-copy|page-delete)$/.exec(path);
