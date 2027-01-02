@@ -1,6 +1,8 @@
+import { isStylesheet } from '../../engine/theme.ts';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { changedWords, changesBetween, plainText } from '../../engine/merge.ts';
 import { ApiError, get, post, type Commit, type Committed } from '../api.ts';
+import { designChanges, type DesignChange } from '../dials.ts';
 import { codeWords, fileLabel, isWordingFile, pageName } from '../lib.ts';
 import { afterCommit } from '../publish.ts';
 import { loadSite, toast, useStore } from '../store.ts';
@@ -13,6 +15,10 @@ type PageChange = {
   words: { was: string; now: string }[];
   more: number;
   layout: number;
+  /** For a stylesheet: the design values that changed. */
+  design?: DesignChange[];
+  /** Nothing in it that can be shown, so it is counted with the other files. */
+  skip?: boolean;
   error?: string;
 };
 
@@ -33,6 +39,13 @@ async function compare(id: string, { path, status }: Commit['files'][number]): P
       version(path, id + '^', status !== 'removed'),
       version(path, id, status === 'removed'),
     ]);
+    if (isStylesheet(path)) {
+      // A stylesheet: show the design values that changed, by name. Anything else in it is code.
+      const design = designChanges(path, before, after);
+      if (design) result.design = design;
+      else result.skip = true;
+      return result;
+    }
     for (const change of changesBetween(before, after)) {
       if (!/\.html?$/i.test(path)) {
         // A code file: show the wording that changed, never the code around it.
@@ -71,16 +84,17 @@ function HistoryRow({ entry, name, cache, onUndo, disabled }: {
     if (cache.has(id)) return;
     setBusy(true);
     try {
-      const pages = files.filter((f) => (code ? isWordingFile(f.path) : /\.html?$/i.test(f.path)));
+      const pages = files.filter((f) => (code ? isWordingFile(f.path) : /\.html?$/i.test(f.path)) || (isStylesheet(f.path) && f.status === 'modified'));
       const results: PageChange[] = [];
       // Keep the number of simultaneous reads small on site-wide changes.
       for (let i = 0; i < pages.length; i += 3) {
         results.push(...await Promise.all(pages.slice(i, i + 3).map((f) => compare(id, f))));
       }
       const failed = results.find((r) => r.error);
+      const shown = results.filter((r) => !r.skip || r.error);
       if (failed) toast(failed.error!, 'error');
-      else cache.set(id, results);
-      setDetails(results);
+      else cache.set(id, shown);
+      setDetails(shown);
     } finally {
       setBusy(false);
     }
@@ -114,6 +128,13 @@ function HistoryRow({ entry, name, cache, onUndo, disabled }: {
             <section key={page.path} class="col">
               <h3>{name(page.path)}</h3>
               {page.error && <p class="error-text">{page.error}</p>}
+              {page.design?.map((x) => (
+                <div class="change" key={x.start}><div class="body design-change">
+                  <b>{x.name}</b>
+                  <span class="was">{x.wasColor ? <i class="sw" style={`background:${x.wasColor}`} /> : null}{x.was}</span>
+                  <span class="now">{x.nowColor ? <i class="sw" style={`background:${x.nowColor}`} /> : null}{x.now}</span>
+                </div></div>
+              ))}
               {page.words.map(({ was, now }, i) => (
                 <div class="change" key={i}><div class="body">
                   {was && <div class="was">{was}</div>}
@@ -198,7 +219,7 @@ export function HistoryScreen() {
           <div class="card list">
             {group.map((c) => (
               <HistoryRow key={c.id} entry={c} cache={cache.current} disabled={loading}
-                name={(path) => names.get(path) || (code && isWordingFile(path) && !/\.html?$/i.test(path) ? fileLabel(path) : path.split('/').pop()!)} onUndo={() => setUndo(c)} />
+                name={(path) => names.get(path) || (isStylesheet(path) ? 'Design' : code && isWordingFile(path) && !/\.html?$/i.test(path) ? fileLabel(path) : path.split('/').pop()!)} onUndo={() => setUndo(c)} />
             ))}
           </div>
         </section>

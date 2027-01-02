@@ -1,4 +1,5 @@
 /** Sends unpublished work to the site and brings in code changes that landed in the meantime. */
+import { isStylesheet } from '../engine/theme.ts';
 import { ApiError, get, post, type ChangeIn, type Committed, type NotSent, type PageInfo } from './api.ts';
 import { changesBetween, merge3, type Conflict } from '../engine/merge.ts';
 import { say } from './errors.ts';
@@ -425,7 +426,10 @@ export async function saveForPublish(shown: Reviewed, off: Record<string, boolea
 }
 
 /** A short line for the history: which pages changed. */
-export function describe(paths: string[], pages: PageInfo[], staged: number): string {
+export function describe(all: string[], pages: PageInfo[], staged: number): string {
+  // A change to colors, fonts or sizes is not wording, and is said by what it is.
+  const looks = all.some((p) => isStylesheet(p));
+  const paths = all.filter((p) => !isStylesheet(p));
   const names = paths.map((p) => {
     const page = pages.find((x) => x.path === p);
     if (/^index\.html?$/i.test(p)) return 'the home page';
@@ -443,6 +447,7 @@ export function describe(paths: string[], pages: PageInfo[], staged: number): st
   } else if (names.length === 1) s = `Edit ${names[0]}`;
   else if (names.length === 2) s = `Edit ${names[0]} and ${names[1]}`;
   else if (names.length > 2) s = `Edit ${names[0]} and ${names.length - 1} more pages`;
+  if (looks) s = s ? `${s}, change the design` : 'Change the design';
   if (staged) s = s ? `${s}, add ${staged} file${staged === 1 ? '' : 's'}` : `Add ${staged} file${staged === 1 ? '' : 's'}`;
   return s || 'Update the site';
 }

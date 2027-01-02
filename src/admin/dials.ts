@@ -3,7 +3,7 @@
  * read, moved and written back in the form the site already uses. A hex color stays hex, three bare
  * numbers stay three bare numbers, rem stays rem.
  */
-import type { ThemeGroup, ThemeKind, ThemeVariable } from '../engine/theme.ts';
+import { themeChanges, themeVariables, type ThemeGroup, type ThemeKind, type ThemeVariable } from '../engine/theme.ts';
 
 export type DialTab = 'colors' | 'type' | 'space' | 'buttons' | 'motion';
 
@@ -513,4 +513,51 @@ export const MOVEMENTS: Choice[] = [
 export function movementChoices(published: string): Choice[] {
   const own = published.trim();
   return MOVEMENTS.some((m) => m.value === own.toLowerCase()) ? MOVEMENTS : [{ label: 'As published', value: own }, ...MOVEMENTS];
+}
+
+/* ---------- a design change, as a person reads it ---------- */
+
+/** One design value that changed: what it is called, what it was and what it is now. */
+export interface DesignChange {
+  name: string;
+  was: string;
+  now: string;
+  /** For a color: each value as the browser can draw it, for the small dot beside it. */
+  wasColor?: string;
+  nowColor?: string;
+  /** Where the value starts in the older version of the file. */
+  start: number;
+}
+
+/** A color as the browser can draw it. Three bare numbers are not one by themselves. */
+function drawn(value: string, parts?: 'hsl' | 'rgb'): string | undefined {
+  const dial = colorDial(value, parts);
+  return dial ? dial.show(dial.at) : /^[a-z]+$/i.test(value) ? value : undefined;
+}
+
+/**
+ * What changed between two versions of a stylesheet, as design values: "Brand color", with the old
+ * and the new value. Null when something other than design values changed, or nothing did.
+ */
+export function designChanges(path: string, before: string, after: string): DesignChange[] | null {
+  let edits: ReturnType<typeof themeChanges>;
+  try {
+    edits = themeChanges(path, before, after);
+  } catch {
+    return null;
+  }
+  if (!edits?.length) return null;
+  const known = new Map(themeVariables({ path, content: before }).map((v) => [v.start, v]));
+  return edits.map((e) => {
+    const v = known.get(e.variable.start);
+    const color = v?.kind === 'color';
+    return {
+      name: v ? changeName(v) : dialName(e.variable.name),
+      was: e.variable.value,
+      now: e.value,
+      wasColor: color ? drawn(e.variable.value, v?.parts) : undefined,
+      nowColor: color ? drawn(e.value, v?.parts) : undefined,
+      start: e.variable.start,
+    };
+  });
 }

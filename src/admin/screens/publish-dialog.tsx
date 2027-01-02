@@ -19,12 +19,32 @@ import { pageUrlFor } from './editor.tsx';
 import { pageFromHash } from '../editor/live-editor.ts';
 import { words } from '../wording.ts';
 import { firstTry, LocalDone } from './local-done.tsx';
+import { isStylesheet } from '../../engine/theme.ts';
+import { designChanges, type DesignChange } from '../dials.ts';
 
 interface Row {
   before: string;
   after: string;
   /** Changes that only touch markup, not words. */
   quiet: boolean;
+  /** Design values changed by this row: what each is called, and a color to show beside the old and the new one. */
+  design?: DesignChange[];
+}
+
+/**
+ * The changes to a stylesheet as design values: "Brand color", with what it was and what it is now.
+ * One row for each change that can be left out by itself. Null when something other than design
+ * values changed, which is then listed the ordinary way.
+ */
+function designRows(path: string, base: string, content: string): Row[] | null {
+  const edits = designChanges(path, base, content);
+  if (!edits) return null;
+  const lineOf = (at: number) => base.slice(0, at).split('\n').length - 1;
+  const rows = changesBetween(base, content).map((c) => {
+    const design = edits.filter((e) => lineOf(e.start) >= c.hunk.aStart && lineOf(e.start) < c.hunk.aEnd);
+    return { before: design.map((d) => d.was).join(', '), after: design.map((d) => d.now).join(', '), quiet: false, design };
+  });
+  return rows.every((r) => r.design.length) ? rows : null;
 }
 
 function rowsFor(base: string, content: string): Row[] {
@@ -124,7 +144,7 @@ export function PublishDialog({ onClose }: { onClose: () => void }) {
       Object.values(drafts)
         .sort((a, b) => a.path.localeCompare(b.path))
         .filter((d) => !onlyLists(d))
-        .map((d) => ({ d, rows: d.steps?.length && !d.page ? partRows(d) : boot.mode === 'source' && isCode(d.path) ? codeRows(d.baseContent, d.wording ?? d.content, site?.layouts?.find(l => l.file === d.path)) : rowsFor(d.baseContent, d.content), page: pages.find((p) => p.path === d.path) })),
+        .map((d) => ({ d, rows: d.steps?.length && !d.page ? partRows(d) : (isStylesheet(d.path) && designRows(d.path, d.baseContent, d.content)) || (boot.mode === 'source' && isCode(d.path) ? codeRows(d.baseContent, d.wording ?? d.content, site?.layouts?.find(l => l.file === d.path)) : rowsFor(d.baseContent, d.content)), page: pages.find((p) => p.path === d.path) })),
     [drafts, site],
   );
   /** Pages that carry exactly the same edits (a footer changed everywhere) are shown once. */
@@ -181,6 +201,8 @@ export function PublishDialog({ onClose }: { onClose: () => void }) {
     const layout = site?.layouts?.find(l => l.file === path);
     if (layout) return layout.label;
     if (path === 'index.html') return 'Whole site';
+    // Colors, fonts and sizes are called what the editor calls them, not by the file they are written in.
+    if (isStylesheet(path)) return Object.keys(drafts).some((x) => x !== path && isStylesheet(x)) ? `Design (${fileLabel(path)})` : 'Design';
     const label = fileLabel(path);
     // Two files can share a name ("Parks" the page and "Parks" the list behind it): tell them apart by folder.
     const twins = Object.keys(drafts).filter((x) => x !== path && fileLabel(x) === label).length;
@@ -443,10 +465,22 @@ export function PublishDialog({ onClose }: { onClose: () => void }) {
                       <label key={i} class={`change ${isOff(i) ? 'off' : ''}`} style={d.steps?.length || d.listsPages ? '' : 'cursor:pointer'}>
                         {/* Wording in a file a new page was added to goes out with that page. */}
                         {d.steps?.length || d.listsPages ? null : <input type="checkbox" checked={!isOff(i)} disabled={busy} onChange={(e) => toggle(i, e.currentTarget.checked)} style="margin-top:3px;width:17px;height:17px;accent-color:var(--accent)" />}
-                        <span class="body">
-                          {r.before ? <span class="was">{r.before}</span> : null}
-                          {r.after ? <span class="now">{r.after}</span> : <span class="muted">Removed</span>}
-                        </span>
+                        {r.design ? (
+                          <span class="body">
+                            {r.design.map((x) => (
+                              <span key={x.name} class="design-change">
+                                <b>{x.name}</b>
+                                <span class="was">{x.wasColor ? <i class="sw" style={`background:${x.wasColor}`} /> : null}{x.was}</span>
+                                <span class="now">{x.nowColor ? <i class="sw" style={`background:${x.nowColor}`} /> : null}{x.now}</span>
+                              </span>
+                            ))}
+                          </span>
+                        ) : (
+                          <span class="body">
+                            {r.before ? <span class="was">{r.before}</span> : null}
+                            {r.after ? <span class="now">{r.after}</span> : <span class="muted">Removed</span>}
+                          </span>
+                        )}
                       </label>
                     ))}
                     {words.length > 40 ? <span class="small muted">and {words.length - 40} more changes{many ? '' : ' on this page'}</span> : null}
