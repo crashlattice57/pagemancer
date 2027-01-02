@@ -32,6 +32,16 @@ Eleventy was tested on December 24, 2026, with Eleventy 3.1.8 and a fresh copy o
 
 Nuxt, Remix and Gatsby use the same way of finding text. Automated tests cover them, and a full site has not been tried yet.
 
+## Colors, fonts and spacing
+
+On a site built from components, an owner can open **Design** in the editor and adjust the values the site's stylesheet names as variables: colors, fonts, spacing, corner roundness and motion timings. A value written straight into a rule gets no dial, and plain HTML sites don't have the dials yet.
+
+We ran it in Chrome on Linux, at phone and desktop widths, on the Vite with React sample. A color was dragged and the page followed it, tapping the button brought up the dials that change it, and the publish was one commit with one changed line in the stylesheet. Undo put the line back. On a copy of the sample with a dark set of values, a publish changed only the line in the dark block.
+
+**Hold still** was run on one animated Next.js site that uses GSAP and Lenis. The page stopped moving, and clicking and editing still worked.
+
+Not tried yet: a real phone or any touch screen, Safari and Firefox, and the other samples, which name no variables. Colors written as `oklch()` or as bare HSL numbers, easing choices and a dark set switched by a `.dark` class are covered by automated tests only.
+
 ## Where it runs
 
 | Hosting | How it was tested |
