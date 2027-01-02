@@ -82,15 +82,15 @@ The table shows what we ran on the published release, using our [sample sites](h
 <!-- tested -->
 | The site is built with | Linux | macOS | Windows |
 | --- | --- | --- | --- |
-| Plain HTML | [Published and undone](https://github.com/crashlattice57/pagemancer/actions/runs/53305293102/job/165080051865) | [Published and undone](https://github.com/crashlattice57/pagemancer/actions/runs/53305293102/job/165080051994) | [Published and undone](https://github.com/crashlattice57/pagemancer/actions/runs/53305293102/job/165080051827) |
-| Next.js (App Router) | [Published and undone](https://github.com/crashlattice57/pagemancer/actions/runs/53305293102/job/165080051865) | [Published and undone](https://github.com/crashlattice57/pagemancer/actions/runs/53305293102/job/165080051994) | [Published and undone](https://github.com/crashlattice57/pagemancer/actions/runs/53305293102/job/165080051827) |
-| Astro | [Published and undone](https://github.com/crashlattice57/pagemancer/actions/runs/53305293102/job/165080051865) | [Published and undone](https://github.com/crashlattice57/pagemancer/actions/runs/53305293102/job/165080051994) | [Published and undone](https://github.com/crashlattice57/pagemancer/actions/runs/53305293102/job/165080051827) |
-| SvelteKit | [Added and built](https://github.com/crashlattice57/pagemancer/actions/runs/53305293102/job/165080051667) | [Text edit only](https://github.com/crashlattice57/pagemancer/actions/runs/53305293102/job/165080051909) | [Text edit only](https://github.com/crashlattice57/pagemancer/actions/runs/53305293102/job/165080051927) |
-| Vite with React | [Published and undone](https://github.com/crashlattice57/pagemancer/actions/runs/53305293102/job/165080051865) | [Published and undone](https://github.com/crashlattice57/pagemancer/actions/runs/53305293102/job/165080051994) | [Published and undone](https://github.com/crashlattice57/pagemancer/actions/runs/53305293102/job/165080051827) |
-| Vite with Vue | [Added and built](https://github.com/crashlattice57/pagemancer/actions/runs/53305293102/job/165080051667) | [Text edit only](https://github.com/crashlattice57/pagemancer/actions/runs/53305293102/job/165080051909) | [Text edit only](https://github.com/crashlattice57/pagemancer/actions/runs/53305293102/job/165080051927) |
+| Plain HTML | [Published and undone](https://github.com/crashlattice57/pagemancer/actions/runs/53339945750/job/165189880479) | [Published and undone](https://github.com/crashlattice57/pagemancer/actions/runs/53339945750/job/165189880217) | [Published and undone](https://github.com/crashlattice57/pagemancer/actions/runs/53339945750/job/165189880439) |
+| Next.js (App Router) | [Published and undone](https://github.com/crashlattice57/pagemancer/actions/runs/53339945750/job/165189880479) | [Published and undone](https://github.com/crashlattice57/pagemancer/actions/runs/53339945750/job/165189880217) | [Published and undone](https://github.com/crashlattice57/pagemancer/actions/runs/53339945750/job/165189880439) |
+| Astro | [Published and undone](https://github.com/crashlattice57/pagemancer/actions/runs/53339945750/job/165189880479) | [Published and undone](https://github.com/crashlattice57/pagemancer/actions/runs/53339945750/job/165189880217) | [Published and undone](https://github.com/crashlattice57/pagemancer/actions/runs/53339945750/job/165189880439) |
+| SvelteKit | [Added and built](https://github.com/crashlattice57/pagemancer/actions/runs/53339945750/job/165189879983) | [Text edit only](https://github.com/crashlattice57/pagemancer/actions/runs/53339945750/job/165189880277) | [Text edit only](https://github.com/crashlattice57/pagemancer/actions/runs/53339945750/job/165189880349) |
+| Vite with React | [Published and undone](https://github.com/crashlattice57/pagemancer/actions/runs/53339945750/job/165189880479) | [Published and undone](https://github.com/crashlattice57/pagemancer/actions/runs/53339945750/job/165189880217) | [Published and undone](https://github.com/crashlattice57/pagemancer/actions/runs/53339945750/job/165189880439) |
+| Vite with Vue | [Added and built](https://github.com/crashlattice57/pagemancer/actions/runs/53339945750/job/165189879983) | [Text edit only](https://github.com/crashlattice57/pagemancer/actions/runs/53339945750/job/165189880277) | [Text edit only](https://github.com/crashlattice57/pagemancer/actions/runs/53339945750/job/165189880349) |
 | Eleventy | Not run | Not run | Not run |
 
-Version 0.12.2, checked on January 2, 2027.
+Version 0.12.3, checked on January 2, 2027.
 
 - **Published and undone:** we ran `npx pagemancer` in the site’s folder, changed a heading in Chrome, published it as one commit with one changed line, and undid it.
 - **Added and built:** we added the editor to the site and built the site. Nothing was edited or published.
@@ -102,8 +102,8 @@ The desktop preview was tested on Linux only. Testing files with Windows line en
 
 <!-- systems -->
 - Linux: supported. It runs on every change.
-- macOS: supported. The full check passed there for 0.12.2. It runs once before each release, not on every change.
-- Windows: supported. The full check passed there for 0.12.2. “Published and undone” ran there in Command Prompt, with Git for Windows and Node.js 24. The full check runs once before each release, not on every change.
+- macOS: supported. The full check passed there for 0.12.3. It runs once before each release, not on every change.
+- Windows: supported. The full check passed there for 0.12.3. “Published and undone” ran there in Command Prompt, with Git for Windows and Node.js 24. The full check runs once before each release, not on every change.
 
 You also need Git and Node.js 20 or newer. The full check runs on Node.js 20, 22 and 24 on Linux. The check behind “Published and undone” also runs on Node.js 20 there.
 
