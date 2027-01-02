@@ -1727,6 +1727,7 @@ test('the review shows the words of a line of code without the brace of a value 
   const { codeWords } = await import('../src/admin/lib.ts');
   const w = codeWords('            To get started, edit the{" "}', '            Start here today, then edit the{" "}');
   assert.deepEqual(w, { was: 'To get started, edit the', now: 'Start here today, then edit the' });
+  assert.deepEqual(codeWords('<p>Salt and butter</p>', '<p>Salt &amp; butter &#123;new&#125;</p>'), { was: 'Salt and butter', now: 'Salt & butter {new}' });
   const mid = codeWords('<p>{count} loaves left{" "}</p>', '<p>{count} loaves to go{" "}</p>');
   assert.deepEqual(mid, { was: '{count} loaves left', now: '{count} loaves to go' });
 });

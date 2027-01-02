@@ -205,7 +205,8 @@ export function whereLabel(hint: string | undefined, file: string, attr?: string
 
 /** Tidy one piece of a code line for showing to a person. */
 function nice(seg: string): string {
-  const t = seg.trim().replace(/^(#{1,6}|[-*+>]|\d+\.)\s+/, '');
+  const signs: Record<string, string> = { '#123': '{', '#125': '}', lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' };
+  const t = seg.trim().replace(/^(#{1,6}|[-*+>]|\d+\.)\s+/, '').replace(/&(#123|#125|lt|gt|quot|apos|amp);/g, (_, name: string) => signs[name]);
   return /^[^\s]+\.(png|jpe?g|webp|gif|avif|svg)$/i.test(t) ? `Picture: ${t.split('/').pop()}` : t;
 }
 
