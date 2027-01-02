@@ -85,6 +85,7 @@ async function control() {
 }
 function screen(name) {
   if (!SHOTS || process.platform !== 'darwin') return;
+  mkdirSync(SHOTS, { recursive: true });
   try { execFileSync('screencapture', ['-x', join(SHOTS, `${process.argv[2]}-${String(++shot).padStart(2, '0')}-${name}-screen.png`)], { timeout: 30_000 }); } catch (error) { console.error(String(error)); }
 }
 
@@ -180,13 +181,20 @@ async function start(dir, port) {
   await find('input[type=password]');
   await picture('first-screen');
   screen('first-screen');
+  // Safari's offer to keep the password lies over the page and can't be answered from here. A field it doesn't know for a password brings none.
+  if (phone) await run('const field = document.querySelector("input[type=password]"); field.type = "text"; field.autocomplete = "off"; field.id = "the-password"');
   // A computer with no name set in Git is asked for one.
   for (const [css, text] of [['input[autocomplete=name]', 'Jane Doe'], ['input.input[type=email]', 'jane@example.com']]) if (await there(css)) await type(css, text);
-  await type('input[type=password]', 'the-first-one-1');
+  await type(phone ? '#the-password' : 'input[type=password]', 'the-first-one-1');
   await tap('button', '^Create account');
   await tap('button, a', '^Edit the home page');
   await until(() => run('return !!document.querySelector("iframe.ed-frame")?.contentDocument?.querySelector("h1")'), 'The page never showed in the editor', 90_000);
   await sleep(3500);
+  // Something of the browser's own over the page takes every tap, and then "a swipe opens nothing" would prove nothing.
+  await run('const glass = document.body.appendChild(document.createElement("div")); glass.id = "glass"; glass.style = "position:fixed;inset:0;z-index:2147483647"; window.__taps = 0; glass.addEventListener("pointerdown", () => { __taps++; })');
+  await tap('#glass');
+  await until(() => run('return __taps > 0'), 'Taps do not reach the page: something of the browser lies over it', 5000);
+  await run('document.querySelector("#glass").remove()');
 }
 
 async function publish(dir, file, before, now) {
@@ -201,7 +209,9 @@ async function publish(dir, file, before, now) {
   await tap('[role=dialog] button', 'History and undo');
   await tap('article.item button', '^Undo');
   await tap('[role=dialog] button', '^Undo', { nth: -1 });
-  await until(() => readFileSync(join(dir, file), 'utf8') === before, 'Undo did not put the file back');
+  // Git takes a file away for a moment while it puts the old one in its place.
+  const onDisk = () => { try { return readFileSync(join(dir, file), 'utf8'); } catch { return null; } };
+  await until(() => onDisk() === before, 'Undo did not put the file back');
   step('Undo put the file back to the byte');
 }
 
@@ -220,10 +230,13 @@ async function components() {
   if (phone) {
     // A swipe scrolls the page and opens nothing.
     const at = await find('h1', '', { inside: true });
+    const scrolled = () => run('return document.querySelector("iframe.ed-frame").contentWindow.scrollY');
+    const from = await scrolled();
     await pointer([to(at.x, at.y + 160), DOWN, to(at.x, at.y + 20, 250), UP]);
     await sleep(1200);
+    assert.notEqual(await scrolled(), from, 'the swipe did not scroll the page');
     assert.equal(await there('.live-pop'), false, 'a swipe opened something');
-    step('a swipe opens nothing');
+    step('a swipe scrolls the page and opens nothing');
   }
   await tap('h1', '', { inside: true });
   await find('.live-pop textarea');
