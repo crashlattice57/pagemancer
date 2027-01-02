@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { blockSite } from '../src/engine/block-site.ts';
-import { copyPage, pageSource, relativeTo, removePage } from '../src/engine/page-copy.ts';
+import { copyPage, pageSource, relativeTo, removePage, routerPages } from '../src/engine/page-copy.ts';
 
 const make = (files: Record<string, string>) => {
   const list = Object.entries(files).map(([path, content]) => ({ path, content }));
@@ -83,4 +83,11 @@ test('bad addresses and pages the code puts together are refused in plain words'
   const { site, list } = make(files);
   assert.throws(() => removePage(site, list, '/'), /home page/);
   assert.deepEqual(removePage(site, list, '/about'), [{ path: 'app/about/page.tsx', delete: true }]);
+});
+
+test('a page made of sections in the route list is not taken for its last section', () => {
+  const files = { 'src/App.tsx': 'import { Routes, Route } from "react-router-dom";\nimport Hero from "./components/Hero";\nimport Contact from "./components/Contact";\nimport Visit from "./pages/Visit";\nimport Nav from "./components/Nav";\nexport default () => <Routes>\n  <Route path="/" element={<><Hero /><Contact /></>} />\n  <Route path="/visit" element={<><Nav /><Visit /></>} />\n</Routes>;\n',
+    'src/components/Hero.tsx': 'export default () => <h1>Three parks</h1>;', 'src/components/Contact.tsx': 'export default () => <p>Say hello</p>;', 'src/components/Nav.tsx': 'export default () => <nav>Menu here</nav>;', 'src/pages/Visit.tsx': 'export default () => <h1>Before you go</h1>;' };
+  const { site, list } = make(files);
+  assert.deepEqual([...routerPages(site, list)], [['/visit', 'src/pages/Visit.tsx']]);
 });

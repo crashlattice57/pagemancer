@@ -176,7 +176,7 @@ test('Markdown and MDX isolate prose, metadata, destinations and code', () => {
 
 test('JSON only indexes values and preserves escapes and nested keys', () => {
   assert.deepEqual(indexFile(json).map(e => [e.text, e.attr]), [
-    ['Tea "room" 🍰', 'title'], ['Coffee', 'items'], ['Milk', 'items'], ['A', 'short'],
+    ['Tea "room" 🍰', 'title'], ['Coffee', 'items'], ['Milk', 'items'], ['4', 'price'], ['A', 'short'],
   ]);
   assert.equal(range(json, 'Tea "room" 🍰', 'Tea \\"room\\" 🍰').kind, 'json-string');
 });
@@ -304,5 +304,6 @@ test('YAML lists, text blocks and data files are read and written back safely', 
   assert.match(writeEntry(doc.content, find(doc, 'Nobody owned the gaps.'), 'No one owned: the gaps'), /\n  No one owned: the gaps\nfaq:/);
   assert.match(writeEntry(doc.content, find(doc, 'Did it work?'), 'Did it hold up?'), /\n  - q: Did it hold up\?\n/);
   const data = { path: 'data/site.yml', content: 'name: Three Parks\nlinks:\n  - label: The parks\n    url: /parks\ncount: 3\n' };
-  assert.deepEqual(indexFile(data).map(e => e.text), ['Three Parks', 'The parks', '/parks']);
+  assert.deepEqual(indexFile(data).map(e => e.text), ['Three Parks', 'The parks', '/parks', '3']);
+  assert.equal(find(data, '3').kind, 'number');
 });

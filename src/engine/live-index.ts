@@ -626,10 +626,11 @@ function scanMarkdown(content: string, mdx: boolean, emit: Emit) {
       fence = marker;
       continue;
     }
-    if (/^\s*(?:[-*_ ]{3,}|[| :\t-]*---[| :\t-]*)$/.test(line) || (mdx && /^\s*(?:import|export)\b/.test(line))) continue;
+    if (/^\s*(?:[-*_ ]{3,}|=+|--?|[| :\t-]*---[| :\t-]*)\s*$/.test(line) || (mdx && /^\s*(?:import|export)\b/.test(line))) continue;
     const prefix = /^(?:\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+))*/.exec(line)![0];
     offset = Math.max(offset + prefix.length, skipTo);
-    const end = paragraphEnd(content, offset, match.index + line.length, mdx, prefix.includes('>'));
+    // A heading is one line, whatever follows it.
+    const end = prefix.includes('#') ? match.index + line.length : paragraphEnd(content, offset, match.index + line.length, mdx, prefix.includes('>'));
     if (end > match.index + line.length) {
       skipTo = end;
       inlineMarkdown(content.slice(offset, end), offset, mdx, emit);
