@@ -82,7 +82,7 @@ function stack(entries: SourceEntry[]): Stacks {
   made = { all: '', starts: [], ids: [], exact: new Map(), byWord: new Map(), uses: new Map() };
   let at = 0;
   entries.forEach((e, i) => {
-    if (e.attr === 'href' || e.attr === 'src' || !LETTERS.test(e.norm)) return;
+    if (e.attr === 'href' || e.attr === 'src' || (e.outside && isPiece(e)) || !LETTERS.test(e.norm)) return;
     const k = key(e.text);
     made!.starts.push(at);
     made!.ids.push(i);
@@ -114,6 +114,12 @@ const wordSet = (f: SourceFile): Set<string> => {
   if (!all) fileWords.set(f, (all = new Set(wordsOf(f.content))));
   return all;
 };
+const fileNumbers = new WeakMap<SourceFile, Set<string>>();
+const numberSet = (f: SourceFile): Set<string> => {
+  let all = fileNumbers.get(f);
+  if (!all) fileNumbers.set(f, (all = new Set(f.content.match(/(?<![\d.])\d[\d.]*\d(?![\d.])/g) ?? [])));
+  return all;
+};
 /** Whether a file says this. One or two words also turn up in notes and names in the code, so they have to stand alone there. */
 const says = (f: SourceFile, k: string, words: string[]): boolean => {
   const all = fileKey(f);
@@ -135,6 +141,7 @@ export async function readAhead(files: SourceFile[], rest: () => Promise<void>):
   for (const f of files) {
     if (fileWords.has(f)) continue;
     wordSet(f);
+    numberSet(f);
     if (Date.now() - since > 25) {
       await rest();
       since = Date.now();
@@ -142,14 +149,53 @@ export async function readAhead(files: SourceFile[], rest: () => Promise<void>):
   }
 }
 
+/** Small letters, with every character keeping its place. */
+const lower = (s: string) => {
+  const all = s.toLowerCase();
+  return all.length === s.length ? all : [...s].map((c) => (c.toLowerCase().length === c.length ? c.toLowerCase() : c)).join('');
+};
+
+const plainSign = (c: string) => (c === '\\' ? '' : c === '’' || c === '‘' ? "'" : c === '“' || c === '”' ? '"' : ' ');
+const plains = new Map<string, { low: string; marks: [number, number][] }>();
+/** A file with one kind of quote and single spaces, and where each part of it was. A pattern that allowed for both could take for ever. */
+function plainly(content: string): { low: string; marks: [number, number][] } {
+  const was = plains.get(content);
+  if (was) return was;
+  const marks: [number, number][] = [[0, 0]];
+  let gone = 0;
+  const plain = content.replace(/\s+|[\\’‘“”]/g, (c, i: number) => {
+    const to = plainSign(c);
+    if (to.length !== c.length) {
+      gone += c.length - to.length;
+      marks.push([i + c.length - gone, gone]);
+    }
+    return to;
+  });
+  if (plains.size > 30) plains.clear();
+  const made = { low: lower(plain), marks };
+  plains.set(content, made);
+  return made;
+}
+
 /** The line some words are on, found by their first few words. */
 export function lineOf(content: string, text: string): number | undefined {
   const words = normalize(text).split(' ');
+  const { low, marks } = plainly(content);
+  const tried = new Set<number>();
   for (const n of [words.length, 6, 3, 2, 1]) {
-    if (n > words.length) continue;
-    const look = words.slice(0, n).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/['’‘]/g, "['’‘\\\\]{1,2}").replace(/["“”]/g, '["“”\\\\]{1,2}')).join('\\s+');
-    const m = new RegExp(look, 'i').exec(content);
-    if (m) return content.slice(0, m.index).split('\n').length;
+    if (n > words.length || tried.has(n)) continue;
+    tried.add(n);
+    const found = low.indexOf(lower(words.slice(0, n).join(' ').replace(/[\\’‘“”]/g, (c) => plainSign(c))));
+    if (found < 0) continue;
+    // The last place before it where the two texts drifted apart says how far.
+    let from = 0;
+    let to = marks.length - 1;
+    while (from < to) {
+      const mid = (from + to + 1) >> 1;
+      if (marks[mid][0] <= found) from = mid;
+      else to = mid - 1;
+    }
+    return content.slice(0, found + marks[from][1]).split('\n').length;
   }
 }
 
@@ -202,7 +248,7 @@ export function explainWords(texts: string[], entries: SourceEntry[], files: Sou
     const k = key(text);
     if (!LETTERS.test(text)) {
       const digits = /\d[\d.,]*\d/.exec(text)?.[0].replace(/,/g, '');
-      const homes = digits ? files.filter((f) => new RegExp(`(?<![\\d.])${digits.replace(/\./g, '\\.')}(?![\\d.])`).test(f.content)) : [];
+      const homes = digits ? files.filter((f) => numberSet(f).has(digits)) : [];
       return homes.length === 1 ? { why: 'number', file: homes[0].path, line: lineOf(homes[0].content, digits!) } : { why: 'number' };
     }
     const exact = s.exact.get(k);

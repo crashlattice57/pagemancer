@@ -38,6 +38,22 @@ export async function openBrowser(path: string): Promise<Browser> {
   const child: ChildProcess = spawn(path, args, { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'], windowsHide: true });
   const input = child.stdio[3] as Writable;
   const output = child.stdio[4] as Readable;
+  // Ctrl-C while pages are being read: take the browser and its folder along.
+  const leave = () => {
+    try {
+      child.kill('SIGKILL');
+      rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    } catch {
+      // Left in the folder for temporary files, which the computer clears by itself.
+    }
+  };
+  const interrupted = (signal: NodeJS.Signals) => {
+    leave();
+    process.exit(signal === 'SIGINT' ? 130 : 143);
+  };
+  process.once('exit', leave);
+  process.once('SIGINT', interrupted);
+  process.once('SIGTERM', interrupted);
   const waiting = new Map<number, { done: (v: any) => void; fail: (e: Error) => void }>();
   const loads = new Map<string, () => void>();
   /** What each page is still fetching. A dev server can take its time over the first visit. */
@@ -84,13 +100,17 @@ export async function openBrowser(path: string): Promise<Browser> {
     });
   }
   const close = async () => {
+    process.off('SIGINT', interrupted);
+    process.off('SIGTERM', interrupted);
     await Promise.race([send('Browser.close').catch(() => undefined), new Promise((r) => setTimeout(r, 2000))]);
     if (child.exitCode === null && !child.killed) child.kill();
     await new Promise<void>((done) => (child.exitCode !== null || child.signalCode !== null ? done() : (child.once('exit', () => done()), setTimeout(done, 2000))));
     // Its helpers can still be writing for a moment after it is gone. What is left is in the folder for temporary files.
     for (let i = 0; i < 10; i++) {
       try {
-        return rmSync(profile, { recursive: true, force: true });
+        rmSync(profile, { recursive: true, force: true });
+        process.off('exit', leave);
+        return;
       } catch {
         await new Promise((r) => setTimeout(r, 200));
       }

@@ -2,7 +2,7 @@
 import { buildIndex, indexFile, isIndexable } from '../engine/live-index.ts';
 import { buildImpact, type ImpactMap } from '../engine/impact.ts';
 import { safeRelative } from './config.ts';
-import { isServerFile } from './guard.ts';
+import { isServerFile, isSetupFile } from './guard.ts';
 import { ELEVENTY_CONFIGS, eleventyFolders, eleventyPages, eleventyReads, usesEleventy, type EleventyFolders, type EleventyPages } from '../engine/eleventy.ts';
 import type { SourceEntry, SourceFile } from '../engine/live-types.ts';
 import { explainPage, explainWords, pageOnly, readAhead, wordServices, type UnreadFile, type Why } from '../engine/why.ts';
@@ -22,7 +22,7 @@ const ADMIN = /^(?:(?:public|static|(?:src\/)?app)\/)?(?:site-admin|pagemancer|p
 /** Kinds of file that can hold the words of a page, which the editor does not change. */
 const HOLDS_WORDS = /\.(?:njk|nunjucks|liquid|hbs|handlebars|mustache|ejs|pug|jade|twig|php|phtml|py|rb|erb|haml|slim|go|gohtml|tmpl|rs|java|kt|cs|cshtml|razor|vb|ex|eex|heex|cfm|aspx?|jsp|csv|tsv|txt|toml|xml|xhtml|rst|adoc|org|graphql|sql|po|pot|properties|strings|resx|ftl)$/i;
 /** Notes for people who work on the code, what a build or a tool makes, and files with passwords in them. */
-const NO_WORDS = /(?:^|\/)(?:node_modules|\.[^/]+|dist|build|out|coverage|vendor|target|__pycache__|venv|tests?|__tests__|spec|e2e|cypress|playwright|storybook-static)\/|(?:^|\/)(?:\.|(?:readme|changelog|license|contributing|agents|claude|security|code_of_conduct|robots|requirements|llms(?:-full)?)[^/]*$)|[-.](?:test|spec|stories|min|d)\.[^/]+$|lock\.(?:json|ya?ml)$|sitemap[^/]*\.xml$/i;
+const NO_WORDS = /(?:^|\/)(?:node_modules|_site|_build|public\/build|\.[^/]+|dist|build|out|coverage|vendor|target|__pycache__|venv|tests?|__tests__|spec|e2e|cypress|playwright|storybook-static)\/|(?:^|\/)(?:\.|(?:readme|changelog|license|contributing|agents|claude|security|code_of_conduct|robots|requirements|llms(?:-full)?)[^/]*$)|[-.](?:test|spec|stories|min|d)\.[^/]+$|lock\.(?:json|ya?ml)$|sitemap[^/]*\.xml$/i;
 
 export function createSourceReader(storage: Storage, dirs?: string[]): SourceReader {
   let cached: { key: string; entries: SourceEntry[]; impact: ImpactMap; files: SourceFile[]; made?: EleventyPages; eleventy?: { files: SourceFile[]; site: EleventyFolders }; router?: boolean; rest: FileEntry[]; unread?: UnreadFile[]; services?: string[]; pages?: Route[]; owned?: Map<string, { entries: SourceEntry[]; files: SourceFile[] }> } | null = null;
@@ -150,7 +150,9 @@ export function createSourceReader(storage: Storage, dirs?: string[]): SourceRea
       cached!.pages ??= await this.routes();
       const { entries, files } = owned(counts.url);
       const mine = counts.url ? pageFiles(cached!.impact, cached!.pages, counts.url)?.all : undefined;
-      const made = mine && pageOnly(mine, entries, files);
+      // A finished page left at this address is what the site shows, so its words count as this page's.
+      const twice = await copies(counts.url);
+      const made = mine && pageOnly(new Set([...mine, ...twice]), entries, files);
       const rest = () => new Promise<void>((done) => setImmediate(done));
       // A few at a time, so a page with hundreds of these doesn't keep everyone else waiting.
       const ask = async (list: string[], others: UnreadFile[] = []): Promise<Why[]> => {
@@ -165,12 +167,15 @@ export function createSourceReader(storage: Storage, dirs?: string[]): SourceRea
       const reasons = await ask(texts);
       const open = reasons.flatMap((r, i) => (['none', 'older', 'pieces'].includes(r.why) ? [i] : []));
       if (open.length) {
-        const others = (await unread()).filter((f) => all || f.setting);
+        // Settings and keys are for an owner to look into. Others are only told where a sentence is, never whether a guess is right.
+        const others = (await unread()).filter((f) => all || (f.setting && !isSetupFile(f.path) && !/secret|credential|private|config|settings|(?:^|[/._-])(?:env|keys?|tokens?|auth)(?:[/._-]|$)/i.test(f.path)));
         await readAhead(others, rest);
-        if (others.length) (await ask(open.map((i) => texts[i]), others)).forEach((r, n) => (reasons[open[n]] = r));
+        if (others.length) (await ask(open.map((i) => texts[i]), others)).forEach((r, n) => {
+          if (all || (r.why !== 'folder' && r.why !== 'file') || texts[open[n]].trim().split(/\s+/).length >= 4) reasons[open[n]] = r;
+        });
       }
       cached!.services ??= wordServices(await text('package.json'), files);
-      const page = explainPage(texts, reasons, counts, cached!.services, await copies(counts.url));
+      const page = explainPage(texts, reasons, counts, cached!.services, twice);
       return { reasons, page, services: cached!.services };
     },
     async read(path) {

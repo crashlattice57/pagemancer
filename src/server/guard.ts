@@ -239,7 +239,8 @@ export function codeProblem(path: string, before: string, after: string): string
       }
       continue;
     }
-    // Nothing left, or a single character, which the index does not list.
+    // Nothing left, or a single character, which the index does not list. A number has to stay one.
+    if (e.kind === 'number') return more;
     if (e.outside) return 'changes a script, an embed or a form';
     if (e.kind === 'jsx-text') at += /^\s*(?:\{' '\})*\s*/.exec(rest)![0].length;
     else if (e.kind === 'markup-text') at += lead.length;

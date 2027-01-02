@@ -12,13 +12,14 @@ import { findBrowser } from '../src/cli/browser.ts';
 import { pageLines } from '../src/cli/wizard.ts';
 import { createAdmin } from '../src/core.ts';
 import { buildIndex as build, indexFile } from '../src/engine/live-index.ts';
-import { matchWords, spread, type PlacedText } from '../src/engine/page-match.ts';
+import { findPlaces, matchWords, placesOf, spread, type PlacedText } from '../src/engine/page-match.ts';
 import { numberLike, plainNumber } from '../src/engine/plain-number.ts';
 import { writeEntry } from '../src/engine/live-write.ts';
 import { buildImpact } from '../src/engine/impact.ts';
 import { pageFiles } from '../src/engine/impact-scope.ts';
 import { explainPage, explainWords, lineOf, unseenWords, wordServices } from '../src/engine/why.ts';
 import { agentText, requestPage, requestText, sayPage, sayWhy } from '../src/engine/why-words.ts';
+import { codeProblem } from '../src/server/guard.ts';
 import { createSourceReader } from '../src/server/source.ts';
 import { createFileState } from '../src/server/state/file.ts';
 import { createLocalStorage } from '../src/server/storage/local.ts';
@@ -103,6 +104,17 @@ test('words beside something the site fills in can be changed, and that can not'
   assert.equal(matchWords(page('Zion about 12 things'), entries).results[0].entry, null);
 });
 
+test('Markdown around a value from a data file can be changed, and the value stays', () => {
+  const f = file('index.md', 'Welcome to {{ site.name }}, and stay for *a while*.\n\n# {{ title }}\n');
+  const { entries } = buildIndex([f]);
+  const m = matchWords(page(['Welcome to Three Parks, and stay for ', 'a while', '.'], 'Home'), entries);
+  const first = m.filled.get(0)!;
+  assert.deepEqual(first.map((s) => (typeof s === 'string' ? s.trim() : entries[s].text)).filter(Boolean), ['Welcome to', 'Three Parks', ', and stay for']);
+  const e = entries.find((x) => x.text.startsWith(', and'))!;
+  assert.equal(writeEntry(f.content, e, ', and stay {{ x }} for'), f.content.replace('and stay for', 'and stay {{ x }} for'));
+  assert.equal(m.results[3].entry, null);
+});
+
 test('a price is changed as a number, and only in the record it stands in', () => {
   const f = file('src/shop.ts', `export const passes = [\n  { name: 'Day pass', price: 24.5 },\n  { name: 'Season pass', price: 1250 },\n];\nexport const other = { price: 24.5 };\nconst size = { width: 1250 };`);
   const { entries } = buildIndex([f]);
@@ -117,6 +129,19 @@ test('a price is changed as a number, and only in the record it stands in', () =
   assert.equal(matchWords(page('$24.50'), entries).results[0].entry, null);
   assert.deepEqual(['1,250', '$24.99', ' 7 ', '1.250,00'].map(plainNumber), ['1250', '24.99', '7', null]);
   assert.deepEqual([numberLike('1,250', '1300'), numberLike('24.50', '26'), numberLike('2026', '2027'), numberLike('950', '1200'), numberLike('24.5', 'x')], ['1,300', '26.00', '2027', '1,200', 'x']);
+});
+
+test('a page made before the last publish is still matched, whatever kind of text it was', () => {
+  const now = file('src/a.tsx', "export const passes = [{ name: 'Day pass', price: 1300 }];\nconst title = 'Wide blue skies';\nexport default ({ p }) => <p>{`${p.name} has been a national park since ${p.year}.`}</p>;");
+  const { entries } = buildIndex([now]);
+  const renamed = [{ from: ' became a national park in ', to: ' was made a national park in ' }, { from: ' was made a national park in ', to: ' has been a national park since ' }, { from: '1250', to: '1300' }, { from: 'Wide skies', to: 'Wide blue skies' }];
+  const seen = (...all: (string | string[])[]) => matchWords(page(...all), entries, undefined, undefined, renamed);
+  const say = (m: ReturnType<typeof matchWords>, i: number) => entries[m.results[i].entry!]?.text.trim();
+  for (const text of ['Zion became a national park in 1919.', 'Zion was made a national park in 1919.', 'Zion has been a national park since 1919.']) assert.equal(say(seen(text), 0), 'has been a national park since', text);
+  const m = seen('Day pass', '$1,250', [...'Wide skies']);
+  assert.deepEqual([say(m, 1), say(m, 2)], ['1300', 'Wide blue skies']);
+  assert.deepEqual([...m.behind], [1, 2]);
+  assert.equal(seen('Zion is a national park.').results[0].entry, null);
 });
 
 test('words bound in a Vue template are read and written with both kinds of quotes kept whole', () => {
@@ -234,6 +259,7 @@ const FILES = {
   'package.json': '{"dependencies":{"astro":"5","@supabase/supabase-js":"2"}}',
   'src/pages/index.astro': '<html><head><title>Parks</title></head><body><h1>Three big parks</h1><p>Plan your visit today</p></body></html>',
   'src/pages/old.astro': '<h1>Old page here</h1>',
+  'src/pages/broken.astro': '<h1>Broken page here</h1>',
   'words/extra.json': '{ "a": "Kept in a folder that is left out" }',
   'server/views/mail.twig': '<p>Kept in a server file over here</p>',
   '.env': 'KEY="a very secret sentence here"',
@@ -296,6 +322,7 @@ test('doctor reads the pages without a browser too, and says what is wrong with 
   const pages: Record<string, [number, string]> = {
     '/': [200, '<html><head><title>Parks</title></head><body><h1>Three big parks</h1><p>Plan your visit today</p><p>Kept in a folder that is left out</p></body></html>'],
     '/old': [404, '<h1>Not found</h1>'],
+    '/broken': [500, '<h1>Error</h1>'],
   };
   const server = createServer((req, res) => {
     const [status, html] = pages[req.url!] ?? [500, ''];
@@ -311,13 +338,14 @@ test('doctor reads the pages without a browser too, and says what is wrong with 
   assert.deepEqual([home.total, home.editable], [3, 2]);
   assert.deepEqual(home.fixed, [{ text: 'Kept in a folder that is left out', why: 'folder', file: 'words/extra.json', line: 1 }]);
   assert.equal(old.cause!.cause, 'missing');
+  assert.match(check.pages.find((p) => p.url === '/broken')!.problem!, /error \(500\)/);
   const said = pageLines(check).join('\n');
   assert.match(said, /2 of 3 pieces of text can be changed/);
   assert.match(said, /words\/extra\.json/);
   assert.match(said, /The site has no page here/);
   assert.match(said, /No Chrome, Edge or Chromium was found/);
   const one = await checkPages(origin, reader, { browser: null, most: 1 });
-  assert.equal(one.pages.length + one.more, 2);
+  assert.equal(one.pages.length + one.more, 3);
   // A site that is down is a problem on every page, and never a crash.
   server.close();
   const down = await checkPages('http://127.0.0.1:1', reader, { browser: null });
@@ -330,4 +358,116 @@ test('a browser is found where it is usually installed, or where CHROME_PATH say
   assert.equal(findBrowser({ HOME: '/Users/a' }, 'darwin', at('/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge')), '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge');
   assert.equal(findBrowser({ PROGRAMFILES: 'C:\\Program Files' }, 'win32', at('C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe')), 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe');
   assert.equal(findBrowser({ CHROME_PATH: '/nowhere' }, 'linux', () => false), undefined);
+});
+
+test('words in a Vue template can never become code, typed or published', () => {
+  for (const [before, was] of [[`<template>\n<Btn :label="'Park guide'" />\n</template>\n`, 'Park guide'], [`<template>\n<p>{{ 'Park guide' }}</p>\n</template>\n`, 'Park guide'], ['<template>\n<p>{{ `Park guide ${n}` }}</p>\n</template>\n', 'Park guide ']] as const) {
+    const f = file('a.vue', before);
+    for (const evil of ['x&#39;+alert(1)+&#39;', 'x&#39+alert(1)+&#39', 'x&apos;+alert(1)+&apos;', 'x&#x27;+alert(1)+&#x27;', 'x&#96;+alert(1)+&#96;', 'x&grave;+alert(1)+&grave;', '&#36;{alert(1)}', "x'+alert(1)+'", "' }}<img src=x onerror=alert(1)>{{ '", 'xx }} yy', 'x&quot; onclick=&quot;alert(1)']) {
+      // Some of these are harmless signs in one place: a brace in an attribute, a ' between backticks.
+      const harmless = before.includes('{{') ? before.includes('`') && evil === "x'+alert(1)+'" : /^x(?:x \}|&quot;)/.test(evil);
+      if (!harmless) assert.ok(codeProblem('a.vue', before, before.replace(was, () => evil)), 'published as it is: ' + evil);
+      const after = change(f, was, evil);
+      const raw = after.split('\n')[1];
+      assert.ok(!/&(?!amp;|quot;)/.test(raw), raw);
+      if (raw.startsWith('<p>')) assert.equal(raw.match(/\}\}/g)?.length ?? 0, before.split('\n')[1].match(/\}\}/g)?.length ?? 0, raw);
+      // What was typed is what is read back, unless it can't be told from code, and then nobody can change it.
+      assert.equal(indexFile(file('a.vue', after))[0]?.text, evil, raw);
+      if (!/<img/.test(evil)) assert.equal(codeProblem('a.vue', before, after), null, raw);
+    }
+  }
+});
+
+test('a number stays a number, and one that is for the code is not wording', () => {
+  for (const [path, before, after] of [['data/p.json', '{"price": 24.99}', '{"price": }'], ['src/p.ts', 'export const p = { price: 24.99 };', 'export const p = { price:  };'], ['src/p.ts', 'export const p = { price: 24.99 };', 'export const p = { price: x };']] as const) assert.ok(codeProblem(path, before, after), after);
+  const names = (code: string) => indexFile(file('src/c.ts', code)).map((e) => e.attr);
+  assert.deepEqual(names('export const c = { maxAge: 3600, perPage: 10, tracesSampleRate: 1, storage: 5, retryCount: 3, pageCount: 4, lineCount: 9 };'), []);
+  assert.deepEqual(names('export const c = { price: 1, unitPrice: 2, year_founded: 1872, reviewCount: 5, seats: 9 };'), ['price', 'unitPrice', 'year_founded', 'reviewCount', 'seats']);
+});
+
+test('a number is only taken from a record when the page says what it is', () => {
+  const find = (code: string, ...shown: string[]) => {
+    const { entries } = buildIndex([file('src/t.ts', 'export const t = [' + code + ']')]);
+    return matchWords(page(...shown), entries).results.map((r) => (r.entry === null ? null : entries[r.entry].text));
+  };
+  assert.deepEqual(find("{ title: 'Angels Landing', rating: 5, minutes: 5 }", 'Angels Landing', '5 min read'), ['Angels Landing', null]);
+  assert.deepEqual(find("{ name: 'Starter plan', users: 10, price: 10 }", 'Starter plan', 'Up to 10 users', '$10'), ['Starter plan', null, '10']);
+  assert.deepEqual(find("{ name: 'Park shop', founded: 2026 }", 'Park shop', '© 2026'), ['Park shop', null]);
+  assert.deepEqual(find("{ name: 'Honey pot', stock: 3 }", 'Honey pot', 'Cart (3)'), ['Honey pot', null]);
+  assert.deepEqual(find("{ name: 'Honey pot', stock: 3 }", 'Honey pot', '3'), ['Honey pot', null]);
+  assert.deepEqual(find("{ name: 'Honey pot', stock: 3 }", 'Honey pot', '3 in stock'), ['Honey pot', '3']);
+  assert.deepEqual(find("{ name: 'Great tour', seats: 9, price: 45, rating: 4.8, reviewCount: 128 }", 'Great tour', '9 seats', '$', '45', '4.8', '128 reviews'), ['Great tour', '9', null, '45', '4.8', '128']);
+  assert.deepEqual(find("{ value: 63, label: 'National parks' }", '63', 'National parks'), ['63', 'National parks']);
+  assert.deepEqual(find("{ name: 'Member plan', price: 29 }", 'Member plan', '$29/mo'), ['Member plan', '29']);
+  // A shop with the same price thousands of times.
+  const { entries } = buildIndex([file('a.json', JSON.stringify(Array.from({ length: 20_000 }, (_, i) => ({ name: 'Pass ' + i, price: 24.5 }))))]);
+  const since = Date.now();
+  const m = matchWords(page('Pass 700', '$24.50'), entries);
+  assert.equal(entries[m.results[1].entry!].start > entries[m.results[0].entry!].start, true);
+  assert.ok(Date.now() - since < 3000, 'took ' + (Date.now() - since));
+});
+
+test('a filled-in sentence is only found when all it always says is there', () => {
+  const { entries } = buildIndex([file('a.tsx', 'export const Hi = ({ n }) => <p>{`Hello ${n}, welcome back to the shop`}</p>')]);
+  const m = matchWords(page('Hello world', 'Hello Ann, welcome back to the shop'), entries);
+  assert.equal(m.results[0].entry, null);
+  assert.equal(m.results[1].entry, 0);
+});
+
+test('words with a space more or less are other words', () => {
+  const { entries } = buildIndex([file('a.ts', "export const a = { one: 'Everyday gear', two: 'Login', three: 'We connect it all' }")]);
+  const find = (...shown: (string | string[])[]) => matchWords(page(...shown), entries).results[0].entry;
+  assert.equal(find('Every day gear'), null);
+  assert.equal(find('Log in'), null);
+  assert.equal(find(['Log ', 'in']), null);
+  assert.equal(find(['We', 'connect', 'it', 'all']), 2);
+  assert.equal(find(['We ', 'connect', ' it all']), 2);
+});
+
+test('a sentence is found again in its own template after the file moved', () => {
+  const code = 'export const A = ({ n }) => <p>{`Hello ${n}, welcome to the park`}</p>;\nexport const B = ({ n }) => <p>{`Hello ${n}, goodbye from the park`}</p>;\n';
+  const was = buildIndex([file('a.tsx', code)]).entries;
+  const now = buildIndex([file('a.tsx', '// ' + 'x'.repeat(150) + '\n' + code)]).entries;
+  const second = [2, 3];
+  assert.equal(was[3].text, ', goodbye from the park');
+  assert.deepEqual(findPlaces(now, placesOf(was, second)), second);
+  // Two that say exactly the same: told apart by their order, and not at all when one was added.
+  const twins = (n: number) => buildIndex([file('a.tsx', Array.from({ length: n }, (_, i) => `export const a${i} = (n) => \`Hello \${n}, welcome back\`;\n`).join(''))]).entries;
+  assert.deepEqual(findPlaces(twins(2), placesOf(twins(2), second)), second);
+  assert.equal(findPlaces(twins(3), placesOf(twins(2), second)), null);
+});
+
+test('finding a line takes no longer for odd texts', () => {
+  const q = "'".repeat(200);
+  const code = 'const a = 1;\nexport const A = () => <Box title="Hello ' + q + '" width={w} />;\n';
+  const since = Date.now();
+  lineOf(code, q + '"width={w}/>;');
+  assert.equal(lineOf(code, 'Hello ' + q), 2);
+  assert.equal(lineOf("one\ntwo\nIt\\'s a   “long”\nway", 'It’s a "long" way'), 3);
+  assert.equal(lineOf('one\n  two three\n   four   five\nsix', 'four five six'), 3);
+  assert.ok(Date.now() - since < 1000);
+});
+
+test('Markdown that is not a plain paragraph is left line by line', () => {
+  const texts = (c: string) => indexFile(file('a.md', c)).map((e) => e.text);
+  for (const c of ['> [!NOTE]\n> Useful information here.\n', ':::tip\nWatch out for bears.\n:::\n', 'A lead sentence here.\n{: .lead}\n', '!!! note\n    Watch out for bears.\n', 'Term one\n: The definition\n', 'name | price\n--- | ---\ntea pot | four\n']) {
+    assert.ok(texts(c).every((t) => c.split('\n').some((line) => line.includes(t))), JSON.stringify(texts(c)));
+  }
+  // A backslash at the end of a line would start a new one.
+  const f = file('a.md', 'Save the file to disk\nthen close it.\n');
+  assert.ok(!/\\\n/.test(change(f, 'Save the file to disk then close it.', 'Save the file to C:\\ then close it.')));
+  const x = file('a.mdx', 'We have room\nfor many people.\n');
+  const after = change(x, 'We have room for many people.', 'We have room for < 20 people.');
+  assert.equal(codeProblem('a.mdx', x.content, after), null);
+});
+
+test('everyday signs in a filled-in sentence can be published by an editor', () => {
+  const code = 'export const f = (n) => `Hello ${n}, welcome back`;';
+  for (const t of [', welcome back; take a seat', ', welcome back <3', ', A = B here', ', see https://nps.gov now', '!']) {
+    const after = writeEntry(code, indexFile(file('a.ts', code))[1], t);
+    assert.equal(codeProblem('a.ts', code, after), null, t);
+  }
+  // A template that is code from the start is not theirs.
+  const css = 'export const f = (n) => `color: red; width: ${n}px; margin: 0 auto;`;';
+  assert.ok(codeProblem('a.ts', css, css.replace('red', 'blue')));
 });

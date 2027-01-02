@@ -22,6 +22,13 @@ function jsxText(raw: string, value: string): string {
   return before + escaped + after;
 }
 
+/** A string inside a Vue template. Vue reads the HTML signs first and runs what is left, so no sign may become a quote. */
+function insideTemplate(text: string, quote: string, inside: NonNullable<SourceEntry['inside']>): string {
+  const safe = jsString(text, quote).replaceAll('&', '&amp;');
+  // The first }} ends the expression, wherever it is, and a tag can end it too.
+  return inside === '{' ? safe.replaceAll('}', '\\x7d').replaceAll('<', '\\x3c') : escapeAttribute(safe, inside);
+}
+
 function jsString(text: string, quote: string): string {
   const escaped = text.replaceAll('\\', '\\\\').replaceAll(quote, '\\' + quote)
     .replaceAll('\r', '\\r').replaceAll('\n', '\\n');
@@ -53,8 +60,9 @@ function someLines(raw: string, entry: SourceEntry, text: string) {
     const stop = starts[last] + lines[last].text.length + grown;
     const words = text.slice(starts[first], stop);
     // A line must not begin with something that would turn it into a list or a heading, and must not be empty.
-    if (first > 0 && (!words.trim() || /^\s|^(?:#{1,6}(?:\s|$)|>|[-+*]\s|\d+[.)]\s|=+\s*$|-+\s*$)/.test(words))) first--;
-    else if (last < lines.length - 1 && (!words.trim() || /\s$/.test(words))) last++;
+    if (first > 0 && (!words.trim() || /^\s|^(?:#{1,6}(?:\s|$)|>|:{3}|:\s|!{3}\s|\?{3}|\{:|[-+*]\s|\d+[.)]\s|=+\s*$|-+\s*$)/.test(words))) first--;
+    // A backslash at the end of a line starts a new one on the page.
+    else if (last < lines.length - 1 && (!words.trim() || /[\s\\]$/.test(words))) last++;
     else {
       const from = lines[first].from;
       const to = lines[last].to;
@@ -120,7 +128,7 @@ function replacement(content: string, edit: Edit): string {
       return escapeAttribute(escapeEntities(newText), quote);
     case 'string':
     case 'template':
-      return entry.inside ? escapeAttribute(escapeEntities(jsString(newText, quote!)), entry.inside) : jsString(newText, quote!);
+      return entry.inside ? insideTemplate(newText, quote!, entry.inside) : jsString(newText, quote!);
     case 'json-string':
       return JSON.stringify(newText).slice(1, -1);
     case 'markup-text':

@@ -4,7 +4,7 @@
  * in the site's code it came from, and an edit is written back to that spot.
  */
 import { matchPage } from '../../engine/live-match.ts';
-import { matchWords, spread, type PlacedText, type Segment } from '../../engine/page-match.ts';
+import { findPlaces, matchWords, placesOf, spread, type Place, type PlacedText, type Segment } from '../../engine/page-match.ts';
 import { normalize } from '../../engine/live-normalize.ts';
 import { readPage, type PagePiece } from '../../engine/page-read.ts';
 import { numberLike } from '../../engine/plain-number.ts';
@@ -37,8 +37,10 @@ export interface Piece {
   joined?: { nodes: Text[]; shown: string[]; depth: number[]; showing?: string[] };
   /** Something is filled in beside the words: the whole text in order, as what is filled in and as entries. */
   filled?: Segment[];
-  /** Where those entries are in the files, to find them again when the files are read again. */
-  ids?: Record<number, { file: string; start: number; text: string }>;
+  /** Where those entries, or the number, are in the files, to find them again when the files are read again. */
+  places?: Place[];
+  /** The same, from before the piece was followed through a change of parts. */
+  held?: Pick<Piece, 'filled' | 'places'>;
   /** 'title' and 'description' are the page's name and summary for Google, which are not on the page itself. */
   meta?: 'title' | 'description';
 }
@@ -63,10 +65,14 @@ export interface LiveHost {
   editedText(entry: number): string | undefined;
   /** New wording for text that was published a moment ago and that the page has not caught up with. */
   alias(text: string): string | undefined;
+  /** Everything published in the last half hour, oldest first: what it said and what it says now. */
+  renamed?(): { from: string; to: string }[];
   /** Code files that make the page being shown, to settle wording that appears in several files. */
   preferFiles(): string[];
   /** Static pages that cannot own the selected text on the current page. */
   excludeFiles?(): Set<string>;
+  /** The person can change wording and nothing that only an owner may. */
+  wordsOnly?(): boolean;
   /** The post being shown, and the other posts whose identical words belong to their own pages. */
   posts?(): PagePosts;
   /** Where to load a picture from when its file has an unpublished replacement. */
@@ -466,7 +472,7 @@ export class LiveEditor {
       if (!at) continue;
       const list = this.pins.get(p.node) ?? new Map<string, Pin>();
       const beside = p.filled ? this.beside(p, p.entry) : p;
-      const pin: Pin = { ...at, text: p.original, lead: beside.lead, trail: beside.trail, wrapped: p.filled ? true : p.wrapped, number: p.number };
+      const pin: Pin = { ...at, text: p.original, lead: beside.lead, trail: beside.trail, wrapped: p.filled ? true : p.wrapped, number: p.number, loose: !!p.filled || p.number !== undefined };
       if (!list.has(p.attr || '')) list.set(p.attr || '', p.joined ? { ...pin, join: { at: 0, shown: p.joined.shown } } : pin);
       this.pins.set(p.node, list);
       p.joined?.nodes.forEach((node, i) => {
@@ -577,14 +583,6 @@ export class LiveEditor {
     // Text this editor changed on the page is matched by what the code says, not by what is showing.
     const known = this.byNode;
     const olds = found.map((f) => (known.get(f.node) || []).find((p) => p.attr === f.attr && !p.joined && p.showing !== undefined && p.showing === f.shown));
-    const filled = new Map<number, Segment[]>();
-    olds.forEach((p, i) => {
-      if (!p?.filled) return;
-      const again = p.filled.map((s) => (typeof s === 'string' ? s : this.sameEntry(p.ids![s], entries)));
-      // Published or changed since: what the page shows now is read as new.
-      if (again.includes(-1)) olds[i] = undefined;
-      else filled.set(i, again);
-    });
     // Sentences in several pieces, kept together from the last reading or through a change of parts.
     const groups = new Map<number, { at: number[]; shown: string[]; old?: Piece; pin?: Pin }>();
     const later = new Set<number>();
@@ -596,7 +594,7 @@ export class LiveEditor {
     const pinned = new Map<number, Pin>();
     if (!before) found.forEach((f, i) => {
       const pin = this.pins.get(f.node)?.get(f.attr || '');
-      if (!pin || later.has(i) || this.host.entryFor?.(pin.file, pin.ord) === undefined) return;
+      if (!pin || later.has(i) || (pin.loose && !this.host.steps?.().length) || this.host.entryFor?.(pin.file, pin.ord) === undefined) return;
       if (pin.join) {
         if (pin.join.at) return;
         const at = [i];
@@ -610,6 +608,17 @@ export class LiveEditor {
         keep(at, pin.join.shown, { pin });
       }
       pinned.set(i, pin);
+    });
+    const filled = new Map<number, Segment[]>();
+    const numbers = new Map<number, number>();
+    olds.forEach((p, i) => {
+      const held = p?.places ? p : p?.held;
+      if (!held || pinned.has(i)) return;
+      const again = findPlaces(entries, held.places!);
+      // Published or changed since: what the page shows now is read as new.
+      if (!again) olds[i] = undefined;
+      else if (held.filled) filled.set(i, held.filled.map((s) => (typeof s === 'string' ? s : again.shift()!)));
+      else numbers.set(i, again[0]);
     });
     for (const p of new Set([...known.values()].flat())) {
       const at = p.joined?.showing ? p.joined.nodes.map((n) => index.get(n) ?? -1) : [];
@@ -629,24 +638,29 @@ export class LiveEditor {
       if (f.meta === 'description') return { text, kind: 'attr', attr: 'description', settled };
       return f.attr ? { text, kind: 'attr', attr: f.attr, settled } : { text, kind: 'text', run: f.run, settled };
     });
-    const opts = { preferFiles: this.host.preferFiles(), excludeFiles: this.host.excludeFiles?.(), posts: this.host.posts?.() };
-    const match = matchWords(page, entries, opts, before ? undefined : (text) => this.host.alias(text));
+    const opts = { preferFiles: this.host.preferFiles(), excludeFiles: this.host.excludeFiles?.(), posts: this.host.posts?.(), wordsOnly: this.host.wordsOnly?.() };
+    const match = matchWords(page, entries, opts, before ? undefined : (text) => this.host.alias(text), before ? undefined : this.host.renamed?.());
     const { texts, results: res, around: wraps } = match;
     for (const [i, pin] of pinned) {
       const entry = this.host.entryFor!(pin.file, pin.ord)!;
       res[i] = { entry, candidates: [] };
       texts[i] = { ...texts[i], text: entries[entry].text };
     }
+    for (const [i, entry] of numbers) {
+      res[i] = { entry, candidates: [] };
+      texts[i] = { kind: 'text', text: entries[entry].text };
+    }
     for (const [i, list] of match.filled) filled.set(i, list);
     for (const [i, list] of filled) {
       const ids = list.filter((s): s is number => typeof s === 'number');
       const was = olds[i]?.entry;
-      const entry = (typeof was === 'number' && olds[i]!.filled ? list[olds[i]!.filled!.indexOf(was)] : ids[0]) as number;
+      const entry = (typeof was === 'number' && olds[i]!.filled?.includes(was) ? list[olds[i]!.filled!.indexOf(was)] : ids[0]) as number;
       res[i] = { entry, candidates: [] };
       texts[i] = { kind: 'text', text: entries[entry].text };
     }
     for (const at of match.joined.values()) keep(at, at.map((i) => found[i].shown), {});
     const aliased = new Set(page.flatMap((p, i) => (olds[i] || groups.has(i) || filled.has(i) || p.settled || normalize(p.text) === normalize(texts[i].text) || wraps.has(i) || this.host.alias(p.text) === undefined ? [] : [i])));
+    for (const i of match.behind) aliased.add(i);
 
     found.forEach((f, i) => {
       if (f.attr !== 'src' || res[i].entry !== null || !/^data:image\//i.test(texts[i].text)) return;
@@ -675,8 +689,9 @@ export class LiveEditor {
       if (group) piece.joined = { nodes: group.at.map((n) => found[n].node as Text), shown: group.shown, depth: group.at.map((n) => found[n].depth), showing: group.old?.joined?.showing };
       if (filled.has(i) && !pin) {
         piece.filled = filled.get(i);
-        piece.ids = Object.fromEntries(piece.filled!.flatMap((s) => (typeof s === 'number' ? [[s, { file: entries[s].file, start: entries[s].start, text: entries[s].text }]] : [])));
-      }
+        piece.places = placesOf(entries, piece.filled!.filter((s): s is number => typeof s === 'number'));
+      } else if (piece.number !== undefined && piece.entry !== null && !pin) piece.places = placesOf(entries, [piece.entry]);
+      else if (pin?.loose && old) piece.held = old.places ? { filled: old.filled, places: old.places } : old.held;
       for (const node of piece.joined?.nodes ?? [f.node]) this.byNode.set(node, [...(this.byNode.get(node) || []), piece]);
       if (f.meta) this.meta[f.meta] = piece;
       const edited = piece.entry !== null ? this.host.editedText(piece.entry) : undefined;
@@ -708,15 +723,6 @@ export class LiveEditor {
     }
     setTimeout(() => (this.own = false), 0);
     if (!before) this.refreshBoxes();
-  }
-
-  /** The entry that says the same in the same file, nearest to where it was. -1 when it is gone. */
-  private sameEntry(was: { file: string; start: number; text: string }, entries: SourceEntry[]): number {
-    let best = -1;
-    entries.forEach((e, i) => {
-      if (e.file === was.file && e.text === was.text && (best < 0 || Math.abs(e.start - was.start) < Math.abs(entries[best].start - was.start))) best = i;
-    });
-    return best;
   }
 
   /** What the page shows before and after one stretch of a filled-in text, with every unpublished change in it. */

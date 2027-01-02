@@ -30,6 +30,8 @@ export interface Pin {
   wrapped?: boolean;
   /** A number, the way the page first wrote it. */
   number?: string;
+  /** A number, or words with something filled in beside them: read from the page again once no part is being changed. */
+  loose?: boolean;
   /** One sentence shown in several pieces: which of them this is, and what each of them said. */
   join?: { at: number; shown: string[] };
 }

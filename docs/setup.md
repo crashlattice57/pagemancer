@@ -111,11 +111,38 @@ npx pagemancer doctor . --url https://example.com
 npx pagemancer setup . --mode standalone --dry-run
 ```
 
-`doctor` and `--dry-run` never write files. When something is marked **Fix**, the check lists what to fix and no files, because none would be written. Fix those items, then run `doctor` again. Only a site address that you type into the prompt or supply with `--url` makes a network request. The check reads the home page headers without cookies. It stops at a redirect, so use the final site address. A clean home page check doesn't cover pages that have their own rules.
+`doctor` and `--dry-run` never write files. When something is marked **Fix**, the check lists what to fix and no files, because none would be written. Fix those items, then run `doctor` again. Only a site address that you type into the prompt or supply with `--url` makes a network request. The check reads the home page headers without cookies, and then [opens the pages](#see-what-can-be-changed-before-you-hand-over). It stops at a redirect, so use the final site address. A clean home page check doesn't cover pages that have their own rules.
 
 The editor shows a page in a frame on the site's own origin. If the response says `X-Frame-Options: DENY` or `frame-ancestors 'none'`, the browser will block the preview. Review the policy for the pages you want to edit. Keep other origins blocked. Setup leaves the site's headers alone.
 
 Setup reads the host from the files it finds: `vercel.json`, `netlify.toml`, and `wrangler.toml`, `wrangler.jsonc` or `wrangler.json` for Cloudflare. Hosting files can be left over from an earlier deployment. Use `--host server`, `--host vercel`, `--host netlify` or `--host cloudflare` to confirm the target. When setup can't tell, it reports the host as unknown.
+
+## See what can be changed before you hand over
+
+```sh
+npx pagemancer doctor . --url http://localhost:3000
+```
+
+With `--url`, `doctor` also opens the site's pages and counts the words on each. It prints how many pieces of text can be changed in the editor, and why the rest can't:
+
+```text
+Words on your pages    25 of 26 pieces of text can be changed
+  /         13 of 13
+  /tickets  12 of 13
+      “Gates close at sunset”
+        These words are in words/extra.json, line 1. Pagemancer isn't set to read that folder.
+```
+
+When something is wrong with a whole page, it says that once, with what to do. The usual causes:
+
+| What it says | What to do |
+| --- | --- |
+| This page and the files are two versions of your site | Bring the files up to date with the site at that address |
+| The words are in files Pagemancer isn't set to read | Add the folder to [`sourceDirs`](settings.md) |
+| Your site has this page twice | Remove the finished page that was left behind |
+| The words aren't in the site's files | They come from a database or another service. Change them there |
+
+It opens 30 pages. Add `--pages` with a number, `all`, or `none` to skip this. The pages are read in the Chrome, Edge, Brave or Chromium that is already on your computer, without your sign-ins. `CHROME_PATH` names another one. Without a browser it reads the HTML the site sends, which leaves out pages that are put together in the browser. The count never changes the exit status. Add `--json` to get every piece of text with its reason, in `pages`.
 
 ## Choose how it runs
 

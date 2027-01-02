@@ -78,7 +78,7 @@ Plain HTML supports all the tools below. On framework sites, use the [page finde
 
 The site's files in Git are the only copy of the content.
 
-- A visual edit changes only the text that was edited. Comments and everything around it stay byte for byte the same. Text written over several source lines is saved on one line.
+- A visual edit changes only the text that was edited. Comments and everything around it stay byte for byte the same. In a component, text written over several source lines is saved on one line. In Markdown, only the lines that change are rewritten.
 - Every publish is one Git commit under the name of the person who made it. If other website files in the folder changed outside the editor, they are saved first, in a separate commit named "Code update". The message of a publish ends with two lines, `Site-Admin: <email>` and, from 0.9.0, `Published-with: Pagemancer <version>`. To leave the second one out, set `"git": { "publishedWith": false }` in the settings file or start with `--no-published-with`.
 - When a publish is saved but can't reach the Git remote, the editor says so and sends it again by itself. If a developer changed the same lines in the meantime, the owner's change is kept and the editor asks for a developer to bring the two together.
 - A code change shows up in the editor the next time a page is opened. If someone was in the middle of editing that file, their changes are carried over to the new version. If both changed the same words, the editor shows both and asks which to keep.
@@ -111,7 +111,7 @@ Owners can also adjust the site's look, as far as the site names its values. **D
 
 A value written straight into a rule gets no dial. Neither does a shadow, a color that only shows while something is pointed at, a value in a page's own style block, or a font the page doesn't already load. A site with no such variables gets a short note that says what to ask its developer for. Layout stays in the code, and only owners see **Design**. **Hold still**, beside it, pauses a page's animations and smooth scrolling while anyone edits.
 
-Some text cannot be changed by clicking: sentences the code assembles from several values, and content that comes from a database or another service. The editor says so when you click one and offers "Ask for a change".
+Some text can't be changed by clicking, such as content that comes from a database or another service, and wording the code builds from scratch. Click it and the editor says what it found, with the file and line when there is one, and offers "Ask for a change". In a sentence the code fills a name or a number into, you can change the words around it. To see how much of each page can be changed before you hand a site over, run `npx pagemancer doctor --url` with the site's address.
 
 ## Where it runs
 

@@ -2,7 +2,7 @@
 title: "Next.js CMS: how to choose by where your content lives"
 description: "Payload, Sanity, TinaCMS, Keystatic, Decap, Pages CMS and Pagemancer compared for Next.js, with the real Git diff from a test edit."
 date: "2026-12-23"
-updated: "2026-12-31"
+updated: "2027-01-02"
 primary_keyword: "next.js cms"
 cover: "/static/nextjs-cms.webp"
 cover_alt: "A hand selects a landscape photo in a page layout on a tablet, beside printed layout sheets and a pencil on an oak desk."
@@ -90,13 +90,11 @@ The same sample builds one sentence from two values in `components/ParkFinder.ts
 <p>{`${park.name} became a national park in ${park.established}.`}</p>
 ```
 
-Clicking it opens this message instead of a text box:
+When we first ran this, clicking the sentence opened a message that said "This cannot be changed here". Since version 0.12.0, clicking it opens the words the code doesn't fill in, "became a national park in". Change them and all three parks follow, because the three cards share that line. The name and the year stay as the code fills them in.
 
-![A message on the parks page reads: This cannot be changed here. A button below it reads: Ask for a change.](/static/nextjs-cms-limit.webp)
+To let someone write a different sentence for each park, a developer moves the whole sentence into `lib/parks.ts` as its own field and renders `{park.history}`. We did that, and each one opened for editing like the rest.
 
-The status page puts the limit this way: "Sentences the code puts together from several values can't be changed by clicking. Neither can content that comes from a database or another service."
-
-A developer can fix the first case. We moved the whole sentence into `lib/parks.ts` as its own field and rendered `{park.history}`. After that, it opened for editing like the rest.
+Content that comes from a database or another service still can't be changed by clicking. The editor says so and offers **Ask for a change**.
 
 ## What is tested on Next.js
 

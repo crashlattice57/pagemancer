@@ -47,7 +47,27 @@ On HTML sites it reads the page files directly.
 
 On sites built from components it reads the source folders, finds every piece of text a person would read (markup text, strings in data, JSON, YAML, Markdown, front matter, attributes such as `alt`, `title` and `placeholder`), and matches what is on the rendered page back to the place it came from. When the same words appear in more than one place it asks the owner which one they mean. On the page of a Markdown post, that post's own file comes before other posts that say the same.
 
-Text it cannot trace to one place is shown as not editable, with a way for the owner to ask for the change.
+It also finds a sentence that is split on the page by a link or an animation, a sentence with a value filled in (the words around the value can be changed), and prices or counts stored as plain numbers next to other wording.
+
+Text it can't trace to one place is shown as not editable, with the reason and a way for the owner to ask for the change.
+
+### Make more of the site editable
+
+`npx pagemancer doctor --url http://localhost:3000 --json` opens every page and lists what can't be changed. `pages[].fixed[]` has the text, a reason in `why`, and the `file` and `line` when there is one:
+
+| `why` | What it means | What helps |
+| --- | --- | --- |
+| `pieces` | The code joins the sentence from several strings | Write the whole sentence as one string or between tags |
+| `part` | The page shows some of a longer text | Keep the part that is shown as its own string |
+| `changed` | The code rewrites the words before showing them | Store them the way they are shown |
+| `code` | The words are in a spot the editor leaves alone | Move them into markup or a data file |
+| `folder` | The file is outside `sourceDirs` | Add the folder to the settings |
+| `file` | The editor doesn't change this kind of file | Keep the words in a component, Markdown, JSON or YAML |
+| `older` | The files say nearly the same | The files and the running site are different versions. Update one of them |
+| `number` | A number, a date or a sign | Usually nothing |
+| `none` | The words aren't in the files | They come from a database or another service |
+
+`pages[].cause` is there when one thing is wrong with the whole page. Owners can paste you the same findings from the editor with **Copy for your coding agent**. Check what was found before you rely on it, and change no wording.
 
 ## If both sides change the same file
 

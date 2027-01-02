@@ -29,8 +29,8 @@ export interface SourceEntry {
   /** `text` prepared for matching: Unicode NFC, every run of whitespace turned into one space, trimmed. */
   norm: string;
   quote?: '"' | "'" | '`';
-  /** The quotes of the attribute around a string, as in Vue's :label="'Park guide'". */
-  inside?: '"' | "'";
+  /** What is around a string in a Vue template: the quotes of :label="'Park guide'", or the braces of {{ 'Park guide' }}. */
+  inside?: '"' | "'" | '{';
   /** A line inside a YAML text block, which is written back as it is with no quoting. */
   block?: boolean;
   /** Attribute or property name when the string is the value of one (alt, href, title, label ...). */
@@ -47,6 +47,8 @@ export interface SourceEntry {
   whole?: number;
   /** For a number: where the record it belongs to begins and ends, as in { name: 'Honey', price: 24.99 }. */
   within?: [number, number];
+  /** For a number: the same value is in its record more than once, so the page can't tell which one it shows. */
+  twin?: boolean;
   /** Opening offset shared by attributes of one literal image tag. */
   imageStart?: number;
 }

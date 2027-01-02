@@ -2,7 +2,7 @@
 title: "Headless vs traditional vs git-based CMS on one small site"
 description: "Headless CMS vs traditional CMS for a five to twenty page site, plus the git-based option: where the words live, who can edit and what you maintain."
 date: "2026-12-31"
-updated: "2026-12-31"
+updated: "2027-01-02"
 primary_keyword: "headless cms vs traditional cms"
 cover: "/static/headless-vs-traditional-vs-git-based-cms.webp"
 cover_alt: "A closed wooden box, two small boxes joined by a cord, and an open tray of blank cards that a hand is reaching into."
@@ -125,7 +125,7 @@ Try one edit in a copy of your site, then run `git show`. You want to see the wo
 
 ## What Pagemancer can't edit yet
 
-It can't change content that comes from a database or another service, or a sentence your code puts together from several values. The editor says so when you click one and offers **Ask for a change**. New layouts, fonts and colors stay with you.
+It can't change content that comes from a database or another service. In a sentence your code fills a name or a number into, it changes the words around that part. The editor says what it found when you click something it can't change, and offers **Ask for a change**. New layouts, fonts and colors stay with you.
 
 Plain HTML, Next.js, Astro, SvelteKit, Vite with React or Vue, and Eleventy have each been edited and published on a sample site. In Eleventy, words in Nunjucks or Liquid templates can't be changed yet. Nuxt, Remix and Gatsby are covered by automated tests only. Netlify and Cloudflare Pages have each been run on a real deployment, with a plain HTML site and not one built from source. A static site on Vercel has only been run against a local stand-in. The [status page](https://pagemancer.com/docs/status/) has the full list.
 

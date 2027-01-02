@@ -2,7 +2,7 @@
 title: "CMS for React: which kind fits a Vite marketing site"
 description: "Headless, file-based and click-to-edit CMS options for React compared, with the real Git diff from a Vite site whose words are in JSX."
 date: "2026-12-24"
-updated: "2026-12-31"
+updated: "2027-01-02"
 primary_keyword: "cms for react"
 cover: "/static/react-cms.webp"
 cover_alt: "A developer's hand on a mechanical keyboard at a sunlit wooden desk, with blurred lines of code on the monitor and an open folder beside it."
@@ -77,18 +77,18 @@ Before publishing, they see the old and new wording of each text change and can 
 
 ## What a click can't change in React
 
-The parks page showed the message "21 of 24 pieces of text can be changed here". The other three were the same line in `src/Parks.tsx`, drawn once for each park:
+One line on the parks page is a special case. It is the same line in `src/Parks.tsx`, drawn once for each park:
 
 ```tsx
 <p>{`${park.name} became a national park in ${park.established}.`}</p>
 ```
 
-The code builds that sentence from two values, so no single piece of source text matches it. Clicking it says "This cannot be changed here" and offers **Ask for a change**. We gave each park its own `history` sentence in `src/data/parks.ts` and rendered `{park.history}`. After that, the sentence opened for editing like the others.
+The code fills two values into that sentence. Since version 0.12.0, clicking it opens the words between them, "became a national park in". A change there shows on all three parks, and the name and the year stay as the code fills them in. When each park needed its own sentence, we gave each one a `history` sentence in `src/data/parks.ts` and rendered `{park.history}`. After that, each sentence opened for editing by itself.
 
-Three more limits to know about:
+Three limits to know about:
 
 - **Content from a database or an API.** It isn't in your files, so Pagemancer can't edit it. Use that service's own editor.
-- **Text with a link or bold words inside.** Each part opens by itself. In our sample, clicking the middle of a paragraph opened only the words between the bold text and the link.
+- **Text with a link or bold words written in the component.** Each part opens by itself. In our sample, clicking the middle of a paragraph opened only the words between the bold text and the link.
 - **Page names.** The sample has one `index.html`, so all its routes share one page name. The editor marks that name as shared content.
 
 ## When another CMS is the better pick

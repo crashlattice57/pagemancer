@@ -41,7 +41,24 @@ export function indexFile({ path, content }: SourceFile, imports?: string[]): So
     // A malformed file must not prevent editing other pages.
     return [];
   }
+  markTwins(content, entries);
   return entries.sort((a, b) => a.start - b.start);
+}
+
+/** { price: 10, perPage: 10 }: a 10 on the page could be either. */
+function markTwins(content: string, entries: SourceEntry[]) {
+  const seen = new Map<string, Map<number, number>>();
+  for (const e of entries) {
+    if (e.kind !== 'number' || !e.within) continue;
+    const [from, to] = e.within;
+    let count = seen.get(from + ':' + to);
+    if (!count) {
+      seen.set(from + ':' + to, (count = new Map()));
+      // A record this long is not one that is shown as a card or a row.
+      if (to - from <= 20_000) for (const m of content.slice(from, to).matchAll(/(?<![\w.])\d+(?:\.\d+)?(?![\w.])/g)) count.set(Number(m[0]), (count.get(Number(m[0])) ?? 0) + 1);
+    }
+    if (count.get(Number(e.text)) !== 1) e.twin = true;
+  }
 }
 
 const ignoredAttributes = new Set([
@@ -65,12 +82,18 @@ const commandCalls = new Set([
   'writeFile', 'writeFileSync', 'WebSocket', 'EventSource', 'Worker', 'SharedWorker', 'URL', 'createClient', 'importScripts', 'sendBeacon',
 ]);
 /** Names of values that are numbers people read, and not a size, a position or a time in milliseconds. */
-const readNumber = /(?:price|cost|amount|fee|rate|rating|total|count|year|reviews?|stats?|value|number|qty|quantity|discount|percent|percentage|salary|age|score|stock|capacity|seats|guests|servings|calories|sqft|beds|baths|founded|since)$/i;
+const readWords = /^(?:price|cost|amount|fee|rate|rating|total|count|year|reviews?|stats?|value|number|qty|quantity|discount|percent|percentage|salary|age|score|stock|capacity|seats|guests|servings|calories|sqft|beds|baths|founded|since)$/i;
+const machineWords = /^(?:retry|retries|sample|samples|sampling|trace|traces|replay|replays|refresh|frame|poll|polling|cache|batch|chunk|thread|threads|worker|workers|hash|salt|bit|tick|page|row|rows|col|cols|column|columns|scroll|font|line|lines|timeout|delay|interval|session|token|tokens|buffer|pool|default|initial|threshold|limit|http|error|exit)$/i;
+/** Goes by whole words: "storage" does not end in "age", and "retryCount" is for the code. */
+function readNumber(name: string): boolean {
+  const words = name.match(/[A-Z]+(?![a-z])|[A-Z]?[a-z]+/g) ?? [];
+  return readWords.test(words.at(-1) ?? '') && !words.some((w) => machineWords.test(w)) && !/^(?:max|min)[_-]?(?:age|count|value|score|rate|number)$/i.test(name);
+}
 const partOf = (before: boolean, after: boolean, whole: number): Pick<Entry, 'part' | 'whole'> =>
   before || after ? { part: before ? after ? '<>' : '<' : '>', whole } : {};
-/** A stretch of `text with ${something} in it` that a person could read, and not an address, a style or a class name. */
-const isWording = (text: string) =>
-  /\p{L}{2,}/u.test(text) && /\s/.test(text) && !/[{}=;<>]|:\/\/|^\s*[\w-]+\(|\d(?:px|r?em|vh|vw|%|deg|ms)\b|\bvar\(|^\s*(?:px|r?em|vh|vw|deg|ms|solid|dashed|ease)\b|^(?:GET|POST|PUT|PATCH|DELETE|SELECT|INSERT|UPDATE|Bearer|Basic)\b/.test(text);
+/** A stretch of `text with ${something} in it` that looks like an address, a style or a class name, and not like wording. */
+const isCode = (text: string) =>
+  !/\s/.test(text) || /[{}]|[\w-]=["'\w]|[=!]==?|=>|^\s*[\w-]+:[^;]*;|;\s*[\w-]+:|;\s*$|<[a-z/!]|:\/\/|^\s*[\w-]+\(|\d(?:px|r?em|vh|vw|%|deg|ms)\b|\bvar\(|^\s*(?:px|r?em|vh|vw|deg|ms|solid|dashed|ease)\b|^(?:GET|POST|PUT|PATCH|DELETE|SELECT|INSERT|UPDATE|Bearer|Basic)\b/.test(text);
 const ignoredCalls = new Set(['require', 'cn', 'clsx', 'classNames', 'twMerge', 'cva', 'tw']);
 
 function skipAttribute(name: string): boolean {
@@ -174,7 +197,7 @@ function scanScript(content: string, ts: boolean, emit: Emit, expression = false
         hint = nodeName(node.key) ?? hint;
         break;
       case 'ObjectProperty':
-        if (node.value.type === 'NumericLiteral' && readNumber.test(nodeName(node.key) ?? '')) {
+        if (node.value.type === 'NumericLiteral' && readNumber(nodeName(node.key) ?? '')) {
           const { start, end } = node.value;
           const text = content.slice(start!, end!);
           if (/^\d+(?:\.\d+)?$/.test(text)) emit({ kind: 'number', start: start!, end: end!, text, attr: nodeName(node.key), hint, within: record });
@@ -209,9 +232,9 @@ function scanScript(content: string, ts: boolean, emit: Emit, expression = false
           const last = node.quasis.length - 1;
           node.quasis.forEach((q, i) => {
             const words = q.value.cooked;
-            if (words == null || !isWording(words)) return;
+            if (words == null || !/\p{L}{2,}/u.test(words)) return;
             emit({ kind: 'template', start: q.start!, end: q.end!, text: words, quote: '`', attr, hint: directAttribute ? tag : hint,
-              ...partOf(i > 0, i < last, node.start!), ...(isOutside(tag, attr) ? { outside: true } : {}) });
+              ...partOf(i > 0, i < last, node.start!), ...(isOutside(tag, attr) || isCode(words) ? { outside: true } : {}) });
           });
           break;
         }
@@ -271,7 +294,7 @@ function scanJson(content: string, emit: Emit) {
   for (const token of content.matchAll(/"(?:\\.|[^"\\])*"|[[\]{},]|\d[\d.eE+-]*/g)) {
     const raw = token[0];
     if (/^\d/.test(raw)) {
-      if (key && readNumber.test(key) && /^\d+(?:\.\d+)?$/.test(raw) && content[token.index - 1] !== '-') emit({ kind: 'number', start: token.index, end: token.index + raw.length, text: raw, attr: key, within: records.at(-1) });
+      if (key && readNumber(key) && /^\d+(?:\.\d+)?$/.test(raw) && content[token.index - 1] !== '-') emit({ kind: 'number', start: token.index, end: token.index + raw.length, text: raw, attr: key, within: records.at(-1) });
       continue;
     }
     if (raw === '{') records.push([token.index, content.length]);
@@ -325,6 +348,19 @@ export function afterExpression(content: string, start: number): number {
   return content.length;
 }
 
+/**
+ * Strings in a Vue template. Vue turns HTML signs into characters before it runs the code, so a string that holds
+ * a sign for a quote is not one string. Only what the writer itself puts there is taken for wording.
+ */
+function vueStrings(content: string, inside: NonNullable<SourceEntry['inside']>, emit: Emit): Emit {
+  return entry => {
+    const raw = content.slice(entry.start, entry.end);
+    const signs = raw.replace(/&amp;/g, '').replace(/&(?:quot|apos);/g, sign => ((sign === '&quot;' ? '"' : "'") === inside ? '' : sign));
+    if (/&[a-z#]/i.test(signs) || (inside === '{' && (/<[a-z/!?]/i.test(raw) || raw.includes('}')))) return;
+    emit({ ...entry, text: decodeHtml(entry.text), ...(entry.kind === 'string' || entry.kind === 'template' ? { inside } : {}) });
+  };
+}
+
 const editableAttribute = /^(?:alt|title|placeholder|aria-label|content|label|href|src|value)$/i;
 
 export function afterTag(content: string, start: number, emit?: Emit, code = false): number {
@@ -360,7 +396,7 @@ export function afterTag(content: string, start: number, emit?: Emit, code = fal
     const bound = /^(?::|v-bind:)([\w-]+)$/.exec(attr)?.[1];
     if (bound && code && emit && !match[1] && /['`]/.test(content.slice(begin, end)) && !skipAttribute(bound)) {
       // Vue: :label="'Park guide'". The words sit in quotes inside other quotes, so what is typed there is kept from ending either.
-      const inner: Emit = entry => emit({ ...entry, text: decodeHtml(entry.text), attr: entry.attr ?? bound, inside: field[2] as '"' | "'", ...(isOutside(name, bound) ? { outside: true } : {}) });
+      const inner = vueStrings(content, field[2] as '"' | "'", entry => emit({ ...entry, attr: entry.attr ?? bound, ...(isOutside(name, bound) ? { outside: true } : {}) }));
       scanInner(content, begin, end, inner, true);
     }
     if (emit && !match[1] && editableAttribute.test(attr)) {
@@ -398,7 +434,7 @@ function scanMarkup(content: string, astro: boolean, emit: Emit, code = astro, v
       const close = afterExpression(content, i);
       // Vue writes {{ like this }}.
       const two = vue && content[i + 1] === '{' && content[close - 2] === '}' ? 1 : 0;
-      if (code) scanInner(content, i + 1 + two, close - 1 - two, emit, true);
+      if (code) scanInner(content, i + 1 + two, close - 1 - two, two ? vueStrings(content, '{', emit) : emit, true);
       // {#if} and {/each} are layout. They put no words beside these.
       const layout = /^\{\s*[#/:@%]/.test(content.slice(i, i + 12));
       if (whole < 0 || layout) whole = layout ? -1 : i;
@@ -441,7 +477,7 @@ function yamlField(line: string, offset: number, emit: Emit) {
     emit({ kind: 'md-text', start: start + 1, end: start + 1 + value.length, text, quote, attr });
   } else {
     const text = raw.replace(/(?:^|\s+)#.*$/, '').trimEnd();
-    if (/^\d+(?:\.\d+)?$/.test(text) && readNumber.test(attr)) return emit({ kind: 'number', start, end: start + text.length, text, attr });
+    if (/^\d+(?:\.\d+)?$/.test(text) && readNumber(attr)) return emit({ kind: 'number', start, end: start + text.length, text, attr });
     if (!text || /^(?:["'|>[{#&!]|(?:true|false|null|~|[-+]?\d+(?:\.\d+)?|\d{4}-\d{2}-\d{2}.*)$)/i.test(text)) return;
     emit({ kind: 'md-text', start, end: start + text.length, text, attr });
   }
@@ -517,10 +553,14 @@ export function mdValue(raw: string) {
 }
 
 function inlineMarkdown(line: string, offset: number, mdx: boolean, emit: Emit) {
-  function add(from: number, to: number, attr?: string, code = false) {
+  // Something the site fills in, just before the words that are read next.
+  let filled = false;
+  function add(from: number, to: number, attr?: string, code = false, after = false) {
     const { start, end, raw } = trimmed(line, from, to);
+    const beside = attr || code ? {} : partOf(filled, after, offset);
+    filled = after;
     if (raw) emit({ kind: 'md-text', start: offset + start, end: offset + end,
-      text: (code ? raw : mdValue(raw)).replace(/[ \t]*\r?\n[ \t]*(?:>[ \t]*)*/g, ' '), attr, quote: code ? '`' : undefined });
+      text: (code ? raw : mdValue(raw)).replace(/[ \t]*\r?\n[ \t]*(?:>[ \t]*)*/g, ' '), attr, quote: code ? '`' : undefined, ...beside });
   }
 
   let start = 0;
@@ -558,10 +598,17 @@ function inlineMarkdown(line: string, offset: number, mdx: boolean, emit: Emit) 
         continue;
       }
     }
+    // Eleventy and others write {{ like this }} in Markdown.
+    const two = char === '{' && line[i + 1] === '{' ? line.indexOf('}}', i + 2) : -1;
+    if (two > i) {
+      add(start, i, undefined, false, true);
+      start = i = two + 2;
+      continue;
+    }
     if ((mdx && char === '{') || char === '<') {
       const next = char === '{' ? afterExpression(line, i) : afterTag(line, i);
       if (next > i) {
-        add(start, i);
+        add(start, i, undefined, false, char === '{');
         start = i = next;
         continue;
       }
@@ -577,13 +624,13 @@ function inlineMarkdown(line: string, offset: number, mdx: boolean, emit: Emit) 
 }
 
 /** What a paragraph can't contain: these begin something else, or end a line on purpose. */
-const mdOpens = /^\s*(?:#{1,6}(?:\s|$)|>|[-*+]\s|\d+[.)]\s|`{3}|~{3}|\||=+\s*$|[-*_](?:\s*[-*_]){2,}\s*$|-+\s*$|<\/?[a-z!]|\[[^\]]+\]:|(?:import|export)\b)/i;
-const mdKeeps = /(?: {2}|\\)$|^\s*(?:#{1,6}\s|\||\[[^\]]+\]:|<\/?[a-z!])|\{[{%]/i;
+const mdOpens = /(?<!\\)\||^\s*(?::{3}|:\s|!{3}\s|\?{3}\+?\s|\{:|#{1,6}(?:\s|$)|>|[-*+]\s|\d+[.)]\s|`{3}|~{3}|\||=+\s*$|[-*_](?:\s*[-*_]){2,}\s*$|-+\s*$|<\/?[a-z!]|\[[^\]]+\]:|(?:import|export)\b)/i;
+const mdKeeps = /(?: {2}|\\|\{:?\s*[.#][^}]*\})$|(?<!\\)\||^\s*(?::{3}|:\s|!{3}\s|\?{3}\+?\s|\{:|\[![a-z]+\]|#{1,6}\s|\||\[[^\]]+\]:|<\/?[a-z!])|\{[{%]/i;
 
 /** Where the paragraph that begins on this line ends. People wrap long paragraphs; the page shows one. */
 function paragraphEnd(content: string, start: number, end: number, mdx: boolean, quoted: boolean): number {
   const first = content.slice(start, end);
-  const own = (line: string) => mdKeeps.test(line) || (mdx && /[<{]/.test(line)) || /^(?: {4}|\t)/.test(line) && start === 0;
+  const own = (line: string) => mdKeeps.test(line) || (mdx && /(?<!\\)[<{]/.test(line)) || /^(?: {4}|\t)/.test(line) && start === 0;
   if (own(first)) return end;
   for (;;) {
     if (content[end] === '\r') end++;
@@ -594,7 +641,7 @@ function paragraphEnd(content: string, start: number, end: number, mdx: boolean,
     if (content[to - 1] === '\r') to--;
     // Every line of a quote begins with the mark of one.
     const line = quoted ? content.slice(from, to).replace(/^\s*>[ \t]?/, '') : content.slice(from, to);
-    if (!line.trim() || mdOpens.test(line) || /\{[{%]/.test(line) || (mdx && /[<{]/.test(line))) return from - 1 - (content[from - 2] === '\r' ? 1 : 0);
+    if (!line.trim() || mdOpens.test(line) || /\{[{%]/.test(line) || (mdx && /(?<!\\)[<{]/.test(line))) return from - 1 - (content[from - 2] === '\r' ? 1 : 0);
     end = to;
     if (/(?: {2}|\\)$/.test(line)) return end;
   }

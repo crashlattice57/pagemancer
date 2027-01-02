@@ -102,6 +102,7 @@ export async function checkPages(origin: string, reader: SourceReader, o: { most
       const counted = page.flatMap((p, i) => (p.kind === 'text' && !value[i].meta && !later.has(i) ? [i] : []));
       const out = counted.filter((i) => match.results[i].entry === null && !match.results[i].candidates.length);
       if (gone) return { ...blank, status, cause: { cause: 'missing' } };
+      if (status && status >= 500) return { ...blank, status, problem: `The site answered with an error (${status}).` };
       if (scripted && counted.length < 3) return { ...blank, status, problem: 'The page is put together in the visitor\'s browser, so it can only be checked in one.' };
       if (!counted.length) return { ...blank, status, problem: EMPTY };
       const texts = out.map((i) => page[i].text.replace(/\s+/g, ' ').trim());

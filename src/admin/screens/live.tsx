@@ -22,7 +22,7 @@ import { postPages, postsFor, type KnownRoute } from '../../engine/posts.ts';
 import { ScopeNotice } from '../shared-content.tsx';
 import { publicAddress, resolveAsset, routeTitle, seoAllowed, whereLabel } from '../lib.ts';
 import { say } from '../errors.ts';
-import { aliasFor, editedText, editsIn, flushEdits, forgetPositions, hasStale, holdWording, isLocked, oneAtATime, putStaleBack, restoreDraft, setEdit, setLiveHandlers, settleShape, stuckTrouble, syncDrafts } from '../live-store.ts';
+import { aliasFor, editedText, editsIn, flushEdits, forgetPositions, hasStale, holdWording, isLocked, oneAtATime, putStaleBack, renamed, restoreDraft, setEdit, setLiveHandlers, settleShape, stuckTrouble, syncDrafts } from '../live-store.ts';
 import { LostNotice } from '../lost-words.tsx';
 import { MediaPicker, stageOver } from '../media-lib.tsx';
 import { flushDrafts, getState, loadSite, setState, toast, unsavedWork, unstageFile, useStore, type Draft, type NewPage } from '../store.ts';
@@ -354,6 +354,7 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
         return e ? editedText(e) : undefined;
       },
       alias: aliasFor,
+      renamed,
       excludeFiles: () => {
         const page = standing.current;
         const url = page?.to || f.contentWindow?.location.pathname || curRef.current;
@@ -367,6 +368,7 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
         for (const path of componentFiles.current) exclude.add(path);
         return exclude;
       },
+      wordsOnly: () => boot.user?.role !== 'owner',
       preferFiles: () => {
         if (standing.current) return [standing.current.path];
         const path = curRef.current.split(/[?#]/)[0].replace(/\/+$/, '') || '/';

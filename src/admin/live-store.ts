@@ -608,6 +608,9 @@ export function aliasFor(text: string): string | undefined {
   return undefined;
 }
 
+/** The same, as a list, for words that are only some of what the page shows. */
+export const renamed = (): { from: string; to: string }[] => recent;
+
 /** Call when the index was loaded again, so stale positions are never sent. */
 export function forgetPositions(registered = new Set<string>()): void {
   componentFiles = registered;

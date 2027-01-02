@@ -2,7 +2,7 @@
 title: "Astro CMS: git-based, headless and click-to-edit compared"
 description: "Compare headless, git-based and click-to-edit CMS options for Astro, including what changes in your files and what your client sees."
 date: "2026-12-22"
-updated: "2026-12-31"
+updated: "2027-01-02"
 primary_keyword: "astro cms"
 cover: "/static/astro-cms.webp"
 cover_alt: "A person’s hands use a mouse beside a notebook and USB cable while a large monitor shows a text-free website layout with a selected content block."
@@ -113,7 +113,7 @@ A picture edit follows the same pattern. The headless tool changes a remote fiel
 
 ## Limits and current test status
 
-Click-to-edit depends on a clear path from the rendered page to the source. Text assembled by code from several values cannot be changed by clicking in Pagemancer. Content from a database or another service cannot be clicked either. In both cases, the editor offers Ask for a change.
+Click-to-edit depends on a clear path from the rendered page to the source. In Pagemancer, when code fills a name or a number into a sentence, you can change the words around it and the filled-in part stays. Content from a database or another service can't be changed by clicking. The editor says what it found and offers Ask for a change.
 
 Astro has been edited and published on a sample site. Linux is supported and runs on every change. macOS and Windows are supported too, and the full check runs once on both before each release. On Windows, install Git for Windows first.
 

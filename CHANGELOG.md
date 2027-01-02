@@ -1,5 +1,23 @@
 # Changes
 
+## 0.12.0
+
+More words open for editing, and the editor says why the rest don't.
+
+- These used to answer "This cannot be changed here", and now open like any other text:
+  - a sentence with a link or bold words in it that the site's code splits up, and a heading animated letter by letter
+  - a paragraph wrapped over several lines in a Markdown file. Only the lines you change are rewritten
+  - a sentence with a name, a number or a year filled in by the code. You change the words around it
+  - words the site shows with curly quotes, longer dashes or in capitals
+  - prices and counts kept as numbers in a data file. They take digits only
+  - text bound in a Vue template, and Markdown around a `{{ value }}`
+- Click words that still can't be changed, and the editor says what it found: the file and the line when they are in the files, or that they aren't there at all. **Ask for a change** opens with that filled in. Owners can also choose **Copy for your coding agent**.
+- When something is wrong with a whole page, one notice over the page says so, with what to do. Examples: the files are an older version of the site, the words are in a folder the settings leave out, or the site has the page twice.
+- "18 of 24 pieces of text can be changed here" is now a button. It lists the other six, with the reason for each. Press one to go to it on the page.
+- Clicking a map, a video, a form from another website, a drawing or a code sample says what it is.
+- `npx pagemancer doctor --url http://localhost:3000` opens your pages and prints how much of each can be changed, and why the rest can't. It uses the Chrome, Edge, Brave or Chromium on your computer, and adds no download. Without one it reads the HTML. It opens 30 pages unless you add `--pages` with a number, `all` or `none`. With `--json`, the result is in `pages` and `morePages`.
+- A Vite page made of several sections in the router's list is no longer taken for its last section. On one Bolt project that left words on a page uneditable.
+
 ## 0.11.0
 
 Owners can adjust the site's look.
