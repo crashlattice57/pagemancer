@@ -36,8 +36,9 @@ async function until(what, why, within = 45_000) {
 let driver = process.env.PAGEMANCER_DRIVER;
 if (!driver) {
   running.push(spawn('safaridriver', ['-p', '4799'], { stdio: 'inherit' }));
-  driver = 'http://127.0.0.1:4799';
-  await sleep(2000);
+  // Safari's driver answers on the IPv6 address only.
+  driver = 'http://localhost:4799';
+  await until(() => fetch(driver + '/status').then(() => true, () => false), "Safari's driver did not start", 60_000);
 }
 let session = '';
 async function ask(method, path, body) {
