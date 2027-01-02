@@ -12,7 +12,8 @@ export async function buildFile(root, out, mark) {
   const result = await build({
     absWorkingDir: resolve(root, '..'), entryPoints: ['src/admin/files/app.tsx'], write: false, bundle: true, minify: true,
     jsx:'automatic', jsxImportSource:'preact', platform:'browser', format:'iife', target:'es2022', metafile:true,
-    define:{ SAMPLE: JSON.stringify(file('../fixtures/static-html/site/index.html')), 'process.env.NODE_ENV':'"production"' },
+    define:{ SAMPLE: JSON.stringify(file('../fixtures/static-html/site/index.html')), SAMPLE_CSS: JSON.stringify(file('../fixtures/static-html/site/css/style.css')),
+      SAMPLE_PICTURE: JSON.stringify(data('../fixtures/static-html/site/images/valley.svg','image/svg+xml')), 'process.env.NODE_ENV':'"production"' },
   });
   const js = result.outputFiles[0].text.replace(/\r\n/g,'\n');
   if (/<\/script/i.test(js)) throw new Error('The file editor bundle must be safe to embed in HTML.');
@@ -25,7 +26,7 @@ export async function buildFile(root, out, mark) {
 <html lang="en"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${digest}'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'; connect-src 'none'">
 <meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="icon" href="data:,"><title>Edit your website | Pagemancer</title>
+<link rel="icon" href="data:,"><title>Edit your website | Pagemancer</title><meta name="description" content="Open your website’s folder or ZIP, change the words and pictures and download the edited copy. Your files stay on your device.">
 <style>${css}</style></head><body>
 <header><div class="brand">${mark} Pagemancer<small>On this device</small></div></header>
 <div id="app"></div><noscript>Open this file in a browser with JavaScript enabled to edit your page.</noscript>

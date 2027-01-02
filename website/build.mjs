@@ -97,13 +97,14 @@ const page = ({ url, title, description, body, cls = '', ld, extra = '', post })
 <script>${STATS}</script>
 <script type="application/ld+json">${JSON.stringify(ld).replace(/</g, '\\u003c')}</script></head>
 <body class="${cls}"><a class="skip" href="#main">Skip to the page</a>
-<header class="top"><div class="wrap"><a class="logo" href="/">${mark.replace('<svg ', '<svg aria-hidden="true" ')}Pagemancer</a><nav aria-label="Main"><a href="/#how">How it works</a><a href="/#setup">Setup</a><a href="/#hosted">Hosted</a><a class="keep" href="/docs/">Docs</a>${blogLink}<a class="keep" href="${REPO}">GitHub</a></nav></div></header>
+<header class="top"><div class="wrap"><a class="logo" href="/">${mark.replace('<svg ', '<svg aria-hidden="true" ')}Pagemancer</a><nav aria-label="Main"><a href="/#how">How it works</a><a href="/#setup">Setup</a><a class="keep" href="/docs/">Docs</a>${blogLink}<a class="keep" href="${REPO}">GitHub</a></nav></div></header>
 <main id="main">${body}</main>
 <footer><div class="wrap foot"><p>Pagemancer is available under the MIT license.</p><nav aria-label="Footer"><a href="/docs/">Docs</a><a href="/docs/setup/">Setup</a><a href="/docs/install/">Install</a><a href="/docs/status/">What works today</a><a href="/docs/modules/">Extend it</a>${blogLink}<a href="${REPO}">GitHub</a><a href="/privacy/">Privacy</a></nav></div><p class="powered"><a href="https://mooreiq.ai/"><img src="/moore-iq-mark-light.png" alt="" width="24" height="22" loading="lazy">Powered by Moore IQ</a></p></footer>
 ${extra}</body></html>`, url);
 const save = (url, html) => {
   const f = path.join(out, url, 'index.html');
   fs.mkdirSync(path.dirname(f), { recursive: true });
+  html = html.replaceAll('<pre>', '<pre tabindex="0">');
   fs.writeFileSync(f, html);
   const old = previous.get(url);
   lastmod.set(url, old?.html === html ? old.date : today);
@@ -114,7 +115,7 @@ const homeText = 'Edit a website folder or ZIP in your browser and download a co
 // A part of the home page between <!--posts--> marks shows only while every post it links to exists.
 const withPosts = html => html.replace(/<!--posts-->([\s\S]*?)<!--\/posts-->/g, (_, part) => [...part.matchAll(/href="(\/blog\/[^"]+)"/g)].every(m => posts.some(p => p.url === m[1])) ? part : '');
 // The code section shows the sample site's real page. The heading's line follows what a visitor types in the book.
-const code = read('../fixtures/static-html/site/index.html').split('\n').slice(10, 29).map(l => /<h1>/.test(l) ? `<span class="lit rr-mask" id="lit">${esc(l)}</span>` : esc(l) + '\n').join('');
+const code = read('../fixtures/static-html/site/index.html').split('\n').slice(10, 29).map((l, i) => /<h1>/.test(l) ? `<span class="lit rr-mask" id="lit">${esc(l)}</span>` : `<span${i < 5 || i > 11 ? ' class="far"' : ''}>${esc(l)}\n</span>`).join('');
 save('/', page({ url: '/', cls: 'home', title: 'Pagemancer | Edit your website without touching code', description: homeText,
   body: withPosts(read('src/home.html')).replace('<!--CODE-->', () => code).replace('<!--FAQ-->', FAQ.map(([q, a]) => `<details><summary>${esc(q)}</summary><p>${esc(a)}</p></details>`).join('\n')),
   extra: read('src/panel.html') + `<script type="module" src="${js}"></script>`,

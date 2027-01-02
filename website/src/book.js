@@ -142,18 +142,18 @@
     gl.bindTexture(gl.TEXTURE_2D, tex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
     for (const [a, b] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, a, b);
   }
-  const level = () => { tilt.style.transition = 'none'; tilt.style.setProperty('--rx', '0deg'); tilt.style.setProperty('--ry', '0deg'); tilt.getBoundingClientRect(); };
+  const level = () => { const off = ['--rx', '--ry'].some(k => parseFloat(tilt.style.getPropertyValue(k))); tilt.style.setProperty('--rx', '0deg'); tilt.style.setProperty('--ry', '0deg'); return off ? wait(370) : 0; };
   async function turnBack(values) {
     const now = fields.map(el => el.textContent), set = list => fields.forEach((el, i) => { el.textContent = list[i]; });
     if (calm.matches || !ready() || !cover.complete) { entries.pop(); ledger(); return set(values); }
-    level(); CSS.highlights?.clear(); set(values);
+    await level(); CSS.highlights?.clear(); set(values);
     try { photograph(); } catch { entries.pop(); ledger(); return; }
     set(now); entries.pop(); ledger(); leafAt = 1; run();
     await new Promise(done => {
       const start = performance.now(), step = t => { const k = Math.min(1, (t - start) / 1150); leafAt = 1 - (k < .5 ? 2 * k * k : 1 - (2 - 2 * k) ** 2 / 2); k < 1 && gl ? requestAnimationFrame(step) : done(); };
       requestAnimationFrame(step);
     });
-    set(values); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); leafAt = -1; tilt.style.transition = '';
+    set(values); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); leafAt = -1;
   }
 
   /* Editing */
@@ -163,7 +163,7 @@
   for (const [i, el] of fields.entries()) {
     try { el.contentEditable = 'plaintext-only'; } catch {}
     el.addEventListener('focus', () => { take(); count('demo-start'); level(); });
-    el.addEventListener('blur', () => { tilt.style.transition = ''; if (!words(el)) { el.textContent = published[i]; draw('Text can’t be empty, so the old words are back'); } });
+    el.addEventListener('blur', () => { if (!words(el)) { el.textContent = published[i]; draw('Text can’t be empty, so the old words are back'); } });
     el.addEventListener('paste', e => { e.preventDefault(); document.execCommand('insertText', false, e.clipboardData.getData('text/plain').replace(/\s+/g, ' ').slice(0, 120)); });
     el.addEventListener('drop', e => e.preventDefault());
     el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); el.blur(); if (e.key === 'Enter' && !pub.disabled) pub.focus(); } });
@@ -185,24 +185,24 @@
   undo.onclick = async () => {
     if (busy || !past.length) return; busy = true; const was = past.pop(); draw('Turning back the page');
     await turnBack(was); was.forEach((w, i) => { published[i] = w; }); busy = false; count('demo-undo'); draw('Undone. The old words are back.');
-    (undo.disabled ? fields[0] : undo).focus({ preventScroll: true });
+    (undo.disabled ? diff : undo).focus({ preventScroll: true });
   };
   draw();
 
   /* Until somebody touches it, the book writes one change by itself and leaves Publish for the visitor */
   if (!calm.matches) {
     if (matchMedia('(hover: hover) and (min-width: 961px)').matches) $('.hero').addEventListener('pointermove', e => {
-      if (leafAt >= 0 || fields.includes(document.activeElement)) return;
+      if (leafAt >= 0 || busy || fields.includes(document.activeElement)) return;
       tilt.style.setProperty('--ry', ((e.clientX / innerWidth - .5) * 7).toFixed(2) + 'deg'); tilt.style.setProperty('--rx', ((.5 - e.clientY / innerHeight) * 5).toFixed(2) + 'deg');
     });
     const look = new IntersectionObserver(async ([e]) => {
-      if (!e.isIntersecting) return; look.disconnect(); book.classList.add('up');
+      if (!e.isIntersecting) return; look.disconnect();
       const el = fields[0], keep = 'Geysers, granite and ', was = 'sandstone', now = 'red rock', put = t => { el.textContent = t; draw(); };
       await wait(2100); if (mine) return; script = keep + now; el.classList.add('ghost');
       await wait(500);
       for (let n = was.length; n >= 0; n--) { if (mine) return; put(keep + was.slice(0, n)); await wait(38); }
       for (let n = 1; n <= now.length; n++) { if (mine) return; put(keep + now.slice(0, n)); const r = new Range(); r.setStart(el.firstChild, keep.length + n - 1); r.setEnd(el.firstChild, keep.length + n); dust(r, 7); await wait(95); }
-      await wait(500); if (mine) return; script = ''; el.classList.remove('ghost'); draw('Your turn. Change any words, or press Publish.');
+      await wait(500); if (mine) return; script = ''; el.classList.remove('ghost'); draw('Your turn. Press Publish.');
     }, { threshold: .35 });
     look.observe(fields[0]);
   }

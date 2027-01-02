@@ -176,7 +176,7 @@ test('website: links to the setup guide and the repository are counted with the 
   post('maps', first.replace('[Nearby](../nearby/)', '[Setup](https://pagemancer.com/docs/setup/) and [issues](https://github.com/crashlattice57/pagemancer/issues)'));
   build();
   const counted = (html: string) => [...html.matchAll(/<a [^>]*data-umami-event="([^"]+)" data-umami-event-from="([^"]+)"/g)].map(m => m[1] + ' ' + m[2]);
-  assert.deepEqual(counted(read('index.html')), ['github-click /#menu', 'setup-click /#hero', 'github-click /#hero', 'setup-click /#setup', 'setup-click /#footer', 'github-click /#footer']);
+  assert.deepEqual(counted(read('index.html')), ['github-click /#menu', 'setup-click /#hero', 'setup-click /#setup', 'setup-click /#footer', 'github-click /#footer']);
   assert.deepEqual(counted(read('blog/maps/index.html')), ['github-click /blog/maps/#menu', 'setup-click /blog/maps/', 'setup-click /blog/maps/', 'github-click /blog/maps/', 'setup-click /blog/maps/#footer', 'github-click /blog/maps/#footer']);
   assert.ok(counted(read('docs/install/index.html')).includes('setup-click /docs/install/#side'));
   assert.doesNotMatch(read('docs/setup/index.html'), /setup-click/);
