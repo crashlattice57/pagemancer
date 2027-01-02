@@ -566,6 +566,10 @@ test('a price that could be of either card, or of one the files do not hold, is 
   assert.deepEqual(pages(pots, ['$24.99', 'Honey pot', '$24.99', 'Tea pot']), ['src/honey.json:28', 'src/tea.json:26']);
   const passes: [string, string][] = [['src/t.ts', "export const t = [{ name: 'Day pass', price: 24.5, days: 1 }, { name: 'Week pass', price: 24.5, days: 7 }];"], pots[2]];
   for (const between of [['Sold out', 'Week pass (7 days)'], ['Sold out', 'Shirt from the shop'], ['Week pass for the…'], ['3 Day pass'], ['Route 66']]) assert.deepEqual(pages(passes, ['Day pass', ...between, '$24.50']), [null], between.join());
+  // A count above the cards changes nothing about them, and a price above them does.
+  const shop: [string, string][] = [['src/t.ts', "export const t = [{ name: 'Day pass', about: 'For one car', price: 24.5 }, { name: 'Week pass', about: 'For one car and a boat', price: 34.5 }];"]];
+  assert.ok(pages(shop, ['6', 'Day pass', 'Day pass', 'For one car', '$24.50', 'Week pass', 'For one car and a boat', '$34.50']).every((at) => at !== null));
+  assert.deepEqual(pages(pots, ['$19', 'Honey pot', '$24.99', 'Tea pot']), [null, 'src/tea.json:26']);
   // Sale prices worked out by the site, equal to the next card's.
   assert.deepEqual(pages([['src/t.ts', "export const t = [{ name: 'Day pass', price: 30 }, { name: 'Week pass', price: 24 }];"]], ['Day pass', '$24', 'Week pass', 'Sold']), [null]);
 });

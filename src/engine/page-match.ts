@@ -584,7 +584,10 @@ function pairNumbers(page: PlacedText[], results: MatchResult[], entries: Source
   });
   const out = new Map<number, [number, RegExpExecArray]>();
   for (const row of rows) {
-    const start = row[0].before;
+    // A stray number, as in "Cart 6", says nothing about how the cards are laid out. An amount of money does.
+    const telling = row.find((t) => t.first !== undefined || t.second !== undefined || MONEY.test(page[t.i].text) || MONEY.test(page[t.i - 1]?.text ?? ''));
+    if (!telling) continue;
+    const start = telling.before;
     const end = row[row.length - 1].after;
     const both = (t: Token) => t.first !== undefined && t.second !== undefined && t.first !== t.second;
     const only = (way: 'first' | 'second') => row.some((t) => t[way] !== undefined && t[way === 'first' ? 'second' : 'first'] === undefined);
