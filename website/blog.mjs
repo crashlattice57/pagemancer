@@ -9,11 +9,25 @@ const xml = s => esc(s).replace(/>/g, '&gt;');
 const dateFormat = new Intl.DateTimeFormat('en-US', { dateStyle: 'long', timeZone: 'UTC' });
 const time = date => `<time datetime="${date}">${dateFormat.format(new Date(date))}</time>`;
 
+// Our version number goes stale in a post. docs/status.md has the current one.
+// Another tool's number is fine, with its name right before it: Next.js 16.5.1, Hugo v0.140.
+function pagemancerVersion(source) {
+  const named = source.match(/\bpagemancer(?:['’]s)?[\s*_`[(@-]*(?:version\s+|v)?\d+\.(?:\d+|x\b)(?:\.(?:\d+|x\b))?/i);
+  if (named) return named[0];
+  for (const match of source.matchAll(/(?:([\w.]+)[ \t]+)?\b((?:version\s+|v)[*_`[(]*0\.(?:\d+|x\b)(?:\.(?:\d+|x\b))?)/gi)) {
+    const [, before = '', number] = match;
+    const tool = /^[A-Z]/.test(before) && !before.endsWith('.') && !/^(Since|In|From|Until|Before|After|With|As|On|Our|The|This|Use|Version)$/.test(before);
+    if (!tool) return number;
+  }
+}
+
 // One scalar per line. A colon in a title or URL is part of the value.
 function readPost(dir, file) {
   const source = fs.readFileSync(path.join(dir, file), 'utf8').replace(/\r\n/g, '\n');
   const header = source.match(/^---\n([\s\S]*?)\n---[ \t]*(?:\n|$)/);
   if (!header) throw new Error(`${file}: start with title, description and date between --- lines`);
+  const stale = pagemancerVersion(source);
+  if (stale) throw new Error(`${file}: names a Pagemancer version, "${stale.replace(/\s+/g, ' ')}". Leave the number out, it goes stale`);
   const fields = Object.create(null);
   for (const line of header[1].split('\n')) {
     if (!line.trim() || line.startsWith('#')) continue;

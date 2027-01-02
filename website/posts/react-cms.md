@@ -83,7 +83,7 @@ One line on the parks page is a special case. It is the same line in `src/Parks.
 <p>{`${park.name} became a national park in ${park.established}.`}</p>
 ```
 
-The code fills two values into that sentence. Since version 0.12.0, clicking it opens the words between them, "became a national park in". A change there shows on all three parks, and the name and the year stay as the code fills them in. When each park needed its own sentence, we gave each one a `history` sentence in `src/data/parks.ts` and rendered `{park.history}`. After that, each sentence opened for editing by itself.
+The code fills two values into that sentence. Clicking it now opens the words between them, "became a national park in". A change there shows on all three parks, and the name and the year stay as the code fills them in. When each park needed its own sentence, we gave each one a `history` sentence in `src/data/parks.ts` and rendered `{park.history}`. After that, each sentence opened for editing by itself.
 
 Three limits to know about:
 

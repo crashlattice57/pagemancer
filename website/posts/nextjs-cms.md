@@ -90,7 +90,7 @@ The same sample builds one sentence from two values in `components/ParkFinder.ts
 <p>{`${park.name} became a national park in ${park.established}.`}</p>
 ```
 
-When we first ran this, clicking the sentence opened a message that said "This cannot be changed here". Since version 0.12.0, clicking it opens the words the code doesn't fill in, "became a national park in". Change them and all three parks follow, because the three cards share that line. The name and the year stay as the code fills them in.
+When we first ran this, clicking the sentence opened a message that said "This cannot be changed here". Clicking it now opens the words the code doesn't fill in, "became a national park in". Change them and all three parks follow, because the three cards share that line. The name and the year stay as the code fills them in.
 
 To let someone write a different sentence for each park, a developer moves the whole sentence into `lib/parks.ts` as its own field and renders `{park.history}`. We did that, and each one opened for editing like the rest.
 

@@ -230,3 +230,27 @@ test('website: a bad post stops the build with its filename and the reason', t =
   post('nearby', second.replace('title:', 'slug: maps\ntitle:'));
   build(/nearby.md: duplicate slug with maps.md/);
 });
+
+test('website: a post that names a Pagemancer version stops the build, and other tools keep their numbers', t => {
+  const { post, build } = website(t);
+  for (const line of ['Since version 0.12.0, clicking it opens the words.', 'We ran Pagemancer 0.8.4 on a copy.', 'It runs Pagemancer v0.12.',
+    'Get **Pagemancer** 0.12.3 today.', 'Run `npx pagemancer@0.12.3`.', 'The macOS check passed for version 0.8.2.', 'New in v0.12.0.',
+    'It works in Pagemancer 1.2.', 'Since version\n0.12.0 it opens.', 'Pagemancer 0.8.x does this.']) {
+    post('nearby', second + line + '\n');
+    build(/nearby.md: names a Pagemancer version/);
+  }
+  post('nearby', second.replace('Directions to the parks.', 'Directions in Pagemancer 0.12.0.'));
+  build(/nearby.md: names a Pagemancer version/);
+  post('maps', first);
+  post('nearby', second + `Pagemancer works with Next.js 15 and Astro 5. They ran Astro 7.5.1 and Next.js 16.5.1 in Pagemancer.
+Since Next.js version 16.5.1, Hugo v0.140.0, Hugo version 0.140 and Astro 0.26. TinaCMS has the Apache 2.0 license.
+Pagemancer needs Node 22.12 or newer, npm 12.2.3 and about 0.5 seconds. Run npx pagemancer@latest.
+`);
+  build();
+});
+
+test('website: the posts on the site pass every check', t => {
+  const { dir, build } = website(t);
+  cpSync(join('website', 'posts'), join(dir, 'posts'), { recursive: true });
+  build();
+});
