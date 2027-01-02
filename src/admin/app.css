@@ -659,6 +659,7 @@ body:has(.dz) .toasts { bottom: 200px; }
   .dz-say { text-align: left; font-size: 12px; line-height: 1.2; min-height: 30px; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; align-content: center; }
   .dz-mid { grid-template-columns: minmax(0, 1fr); gap: 0; min-height: 60px; }
   .dz-pick { display: none; }
+  .dz.plain .dz-say { display: none; }
   /* On a narrow screen the control takes the place of the row, so the strip stays low. */
   .dz.open .dz-rowwrap, .dz.open .dz-tabs, .dz.open .dz-close { display: none; }
   .dz-back { display: grid; }

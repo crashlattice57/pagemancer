@@ -468,7 +468,7 @@ export function PublishDialog({ onClose }: { onClose: () => void }) {
                         {r.design ? (
                           <span class="body">
                             {r.design.map((x) => (
-                              <span key={x.name} class="design-change">
+                              <span key={x.start} class="design-change">
                                 <b>{x.name}</b>
                                 <span class="was">{x.wasColor ? <i class="sw" style={`background:${x.wasColor}`} /> : null}{x.was}</span>
                                 <span class="now">{x.nowColor ? <i class="sw" style={`background:${x.nowColor}`} /> : null}{x.now}</span>

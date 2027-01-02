@@ -1175,5 +1175,6 @@ export function shownAt(doc: Document, dial: Dial, use: ThemeUse): Element[] {
   } finally {
     probe.remove();
   }
-  return out.sort((a, b) => (a.compareDocumentPosition(b) & 4 ? -1 : 1));
+  // Top of the page first, where the browser can say which comes first.
+  return typeof out[0]?.compareDocumentPosition === 'function' ? out.sort((a, b) => (a.compareDocumentPosition(b) & 4 ? -1 : 1)) : out;
 }

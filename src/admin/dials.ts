@@ -552,7 +552,7 @@ export function designChanges(path: string, before: string, after: string): Desi
     const v = known.get(e.variable.start);
     const color = v?.kind === 'color';
     return {
-      name: v ? changeName(v) : dialName(e.variable.name),
+      name: (v ? changeName(v) : dialName(e.variable.name)) + (v?.scope === 'dark' ? ', dark' : ''),
       was: e.variable.value,
       now: e.value,
       wasColor: color ? drawn(e.variable.value, v?.parts) : undefined,
