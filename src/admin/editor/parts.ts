@@ -28,6 +28,8 @@ export interface Pin {
   lead: string;
   trail: string;
   wrapped?: boolean;
+  /** One sentence shown in several pieces: which of them this is, and what each of them said. */
+  join?: { at: number; shown: string[] };
 }
 
 export type Pins = Map<Node, Map<string, Pin>>;

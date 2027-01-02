@@ -20,6 +20,7 @@ import { HttpError, ownerError } from './errors.ts';
 import { Limiter, waitMessage, Window, type Limit } from './limit.ts';
 import type { Spot, TemplateWords } from '../engine/template-words.ts';
 import { discoverRoutes, type RouteProvider } from './modules.ts';
+import type { PageCounts, PageReport } from '../engine/why.ts';
 import { readText, tryText } from './text.ts';
 import { createThemeReader } from './theme.ts';
 import { markSvg } from '../admin/brand.ts';
@@ -74,6 +75,8 @@ export interface SourceReader {
   pages?(): ReadonlyMap<string, string> | undefined;
   /** The template that words on a page come from, when the reader can tell. */
   words?(spot: Spot): Promise<TemplateWords>;
+  /** Why words on a page can't be changed. `all` also names files only an owner should hear about. */
+  explain?(texts: string[], counts: PageCounts, all: boolean): Promise<PageReport>;
 }
 
 /** One change to a part of a page, with the wording changed before it. Replayed here to check an editor's publish. */
@@ -701,6 +704,7 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
           return json(r);
         } catch (e) {
           if (ownerError(e)) throw e;
+          if ((e as Error)?.message === 'not a number') throw new HttpError(400, 'This is a number in the site\'s files. Use digits only, like 24.99.');
           throw new HttpError(409, 'The site\'s code changed in that spot a moment ago. The page will reload so you can try again.', { stale: true });
         }
       }
@@ -717,6 +721,13 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
         const short = (v: unknown, most = 300) => (typeof v === 'string' ? v.slice(0, most) : undefined);
         const around = (Array.isArray(b.around) ? b.around : []).slice(0, 12).map((e) => ({ tag: short(e?.tag, 60) || '', class: short(e?.class), id: short(e?.id), href: short(e?.href, 2000) }));
         return json((await deps.source.words?.({ text: short(b.text, 4000) || '', attr: short(b.attr, 40), url: short(b.url, 2000) || '/', around })) ?? {});
+      }
+      if (path === 'source/why' && m === 'POST') {
+        const b = await body<{ texts?: unknown; total?: unknown; editable?: unknown; status?: unknown; url?: unknown }>(req);
+        const texts = (Array.isArray(b.texts) ? b.texts : []).filter((t): t is string => typeof t === 'string').slice(0, 300).map((t) => t.slice(0, 2000));
+        const count = (v: unknown) => (Number.isInteger(v) && (v as number) >= 0 ? (v as number) : 0);
+        const counts = { total: count(b.total), editable: count(b.editable), status: count(b.status) || undefined, url: typeof b.url === 'string' ? b.url.slice(0, 2000) : undefined };
+        return json((await deps.source.explain?.(texts, counts, me.role === 'owner')) ?? { reasons: [], page: null });
       }
       const parts = /^source\/(entries|blocks|block|page-source|page-copy|page-delete)$/.exec(path);
       if (parts && m === 'POST') return changeParts(me, parts[1], await body(req));

@@ -1,5 +1,6 @@
-import { indexFile } from './live-index.ts';
+import { indexFile, mdValue } from './live-index.ts';
 import type { SourceEntry } from './live-types.ts';
+import { plainNumber } from './plain-number.ts';
 
 type Edit = { entry: SourceEntry; newText: string };
 
@@ -27,6 +28,42 @@ function jsString(text: string, quote: string): string {
   return quote === '`' ? escaped.replaceAll('$' + '{', '\\$' + '{') : escaped;
 }
 
+/** A paragraph wrapped over several lines: only the lines the change touches are written again. */
+function someLines(raw: string, entry: SourceEntry, text: string) {
+  const lines = [...raw.matchAll(/[^\r\n]+/g)].map((m) => {
+    const lead = m.index ? /^[ \t]*/.exec(m[0])![0].length : 0;
+    const from = m.index + lead;
+    return { from, to: from + m[0].slice(lead).trimEnd().length };
+  }).map((l) => ({ ...l, text: mdValue(raw.slice(l.from, l.to)) }));
+  if (lines.length < 2 || lines.map((l) => l.text).join(' ') !== entry.text) return null;
+  let a = 0;
+  const most = Math.min(entry.text.length, text.length);
+  while (a < most && entry.text[a] === text[a]) a++;
+  let b = 0;
+  while (b < most - a && entry.text[entry.text.length - 1 - b] === text[text.length - 1 - b]) b++;
+  const starts: number[] = [];
+  lines.reduce((at, l) => (starts.push(at), at + l.text.length + 1), 0);
+  let first = lines.length - 1;
+  while (first > 0 && starts[first] > a) first--;
+  let last = 0;
+  while (last < lines.length - 1 && starts[last] + lines[last].text.length < entry.text.length - b) last++;
+  last = Math.max(first, last);
+  const grown = text.length - entry.text.length;
+  for (;;) {
+    const stop = starts[last] + lines[last].text.length + grown;
+    const words = text.slice(starts[first], stop);
+    // A line must not begin with something that would turn it into a list or a heading, and must not be empty.
+    if (first > 0 && (!words.trim() || /^\s|^(?:#{1,6}(?:\s|$)|>|[-+*]\s|\d+[.)]\s|=+\s*$|-+\s*$)/.test(words))) first--;
+    else if (last < lines.length - 1 && (!words.trim() || /\s$/.test(words))) last++;
+    else {
+      const from = lines[first].from;
+      const to = lines[last].to;
+      if (!first && last === lines.length - 1) return null;
+      return { from, to, text: words, entry: { ...entry, start: entry.start + from, end: entry.start + to, text: lines.slice(first, last + 1).map((l) => l.text).join(' ') } };
+    }
+  }
+}
+
 function markdown(content: string, { entry, newText: typed }: Edit): string {
   const { start, end, quote, attr } = entry;
   // A piece of prose is one line. A line break inside it could start a list, a heading or a line of code.
@@ -48,6 +85,10 @@ function markdown(content: string, { entry, newText: typed }: Edit): string {
   }
 
   const raw = content.slice(start, end);
+  if (/\n/.test(raw)) {
+    const kept = someLines(raw, entry, newText);
+    if (kept) return raw.slice(0, kept.from) + markdown(content, { entry: kept.entry, newText: kept.text }) + raw.slice(kept.to);
+  }
   const url = attr === 'href' || attr === 'src';
   const escaped = newText.replace(/[\\*_`[\]<>~|()]/g, (char, i: number) => {
     if (char === '\\') return /[\\*_`[\]<>~|()]/.test(newText[i + 1] ?? '') ? '\\\\' : char;
@@ -68,13 +109,18 @@ function replacement(content: string, edit: Edit): string {
   const { start, end, quote } = entry;
   if (newText === entry.text) return content.slice(start, end);
   switch (entry.kind) {
+    case 'number': {
+      const digits = plainNumber(newText);
+      if (digits === null) throw new Error('not a number');
+      return digits;
+    }
     case 'jsx-text':
       return jsxText(content.slice(start, end), newText);
     case 'jsx-attr':
       return escapeAttribute(escapeEntities(newText), quote);
     case 'string':
     case 'template':
-      return jsString(newText, quote!);
+      return entry.inside ? escapeAttribute(escapeEntities(jsString(newText, quote!)), entry.inside) : jsString(newText, quote!);
     case 'json-string':
       return JSON.stringify(newText).slice(1, -1);
     case 'markup-text':

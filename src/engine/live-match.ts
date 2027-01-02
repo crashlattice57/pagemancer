@@ -65,8 +65,9 @@ function nearAnchors(ids: number[], entries: SourceEntry[], position: number, re
 
 export function matchPage(nodes: PageText[], entries: SourceEntry[], opts?: { preferFiles?: string[]; excludeFiles?: Set<string>; posts?: PagePosts }): MatchResult[] {
   const byText = new Map<string, number[]>();
-  entries.forEach(({ norm, file }, index) => {
-    if (opts?.excludeFiles?.has(file)) return;
+  entries.forEach(({ norm, file, part, kind }, index) => {
+    // One stretch of a `text with ${something} in it` is never all that a page says in one place, and a number by itself could be any number.
+    if (opts?.excludeFiles?.has(file) || (part && kind === 'template') || kind === 'number') return;
     const ids = byText.get(norm);
     if (ids) ids.push(index);
     else byText.set(norm, [index]);

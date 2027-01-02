@@ -5,23 +5,30 @@ import { safeRelative } from './config.ts';
 import { isServerFile } from './guard.ts';
 import { ELEVENTY_CONFIGS, eleventyFolders, eleventyPages, eleventyReads, usesEleventy, type EleventyFolders, type EleventyPages } from '../engine/eleventy.ts';
 import type { SourceEntry, SourceFile } from '../engine/live-types.ts';
+import { explainPage, explainWords, wordServices, type UnreadFile } from '../engine/why.ts';
 import { templateWords } from '../engine/template-words.ts';
 import { writeEntries } from '../engine/live-write.ts';
 import { blockSite } from '../engine/block-site.ts';
 import { routerPages } from '../engine/page-copy.ts';
-import { collectionRoutes, routesFromFiles } from '../engine/routes.ts';
+import { otherFiles, otherPages } from '../engine/impact-scope.ts';
+import { collectionRoutes, routesFromFiles, type Route } from '../engine/routes.ts';
 import type { SourceReader } from './app.ts';
 import { readText, tryText } from './text.ts';
 import type { FileEntry, Storage } from './types.ts';
 
 const BIGGEST = 1_500_000;
+/** The admin itself, when it lives next to the site's own source files. */
+const ADMIN = /^(?:(?:public|static|(?:src\/)?app)\/)?(?:site-admin|pagemancer|pagemancer-vendor)\//;
+/** Kinds of file that can hold the words of a page, which the editor does not change. */
+const HOLDS_WORDS = /\.(?:njk|nunjucks|liquid|hbs|handlebars|mustache|ejs|pug|jade|twig|php|phtml|py|rb|erb|haml|slim|go|gohtml|tmpl|rs|java|kt|cs|cshtml|razor|vb|ex|eex|heex|cfm|aspx?|jsp|csv|tsv|txt|toml|xml|xhtml|rst|adoc|org|graphql|sql|po|pot|properties|strings|resx|ftl)$/i;
+/** Notes for people who work on the code, what a build or a tool makes, and files with passwords in them. */
+const NO_WORDS = /(?:^|\/)(?:node_modules|\.[^/]+|dist|build|out|coverage|vendor|target|__pycache__|venv|tests?|__tests__|spec|e2e|cypress|playwright|storybook-static)\/|(?:^|\/)(?:\.|(?:readme|changelog|license|contributing|agents|claude|security|code_of_conduct|robots|requirements|llms(?:-full)?)[^/]*$)|[-.](?:test|spec|stories|min|d)\.[^/]+$|lock\.(?:json|ya?ml)$|sitemap[^/]*\.xml$/i;
 
 export function createSourceReader(storage: Storage, dirs?: string[]): SourceReader {
-  let cached: { key: string; entries: SourceEntry[]; impact: ImpactMap; files: SourceFile[]; made?: EleventyPages; eleventy?: { files: SourceFile[]; site: EleventyFolders }; router?: boolean } | null = null;
+  let cached: { key: string; entries: SourceEntry[]; impact: ImpactMap; files: SourceFile[]; made?: EleventyPages; eleventy?: { files: SourceFile[]; site: EleventyFolders }; router?: boolean; rest: FileEntry[]; unread?: UnreadFile[]; services?: string[]; pages?: Route[]; owned?: Map<string, { entries: SourceEntry[]; files: SourceFile[] }> } | null = null;
   let listed = 0;
   const inDirs = (p: string) => {
-    // The static admin can live next to the site's own source files.
-    if (!safeRelative(p) || /^(?:(?:public|static|(?:src\/)?app)\/)?(?:site-admin|pagemancer|pagemancer-vendor)\//.test(p)) return false;
+    if (!safeRelative(p) || ADMIN.test(p)) return false;
     if (/^(?:(?:src\/)?(?:app|pages)\/api\/|site-admin\.config\.json$)/.test(p) || isServerFile(p)) return false;
     return !dirs || !dirs.length || dirs.some((d) => p === d || p.startsWith(d.replace(/\/+$/, '') + '/'));
   };
@@ -62,6 +69,43 @@ export function createSourceReader(storage: Storage, dirs?: string[]): SourceRea
     return { said: [config, pkg, await text('.eleventyignore')], reads: files.filter((f) => eleventyReads(f.path) && f.size < BIGGEST) };
   }
 
+  /** Files outside what the index reads that could hold a page's words. Read only when some words were not found. */
+  async function unread(): Promise<UnreadFile[]> {
+    const at = cached!;
+    if (!at.unread) {
+      const setting = (p: string) => isIndexable(p) && !isServerFile(p) && !/^(?:src\/)?(?:app|pages)\/api\//.test(p);
+      const files = [...at.rest].sort((a, b) => Number(setting(b.path)) - Number(setting(a.path))).slice(0, 300);
+      at.unread = (await readAll(files).catch(() => [])).map((f) => ({ ...f, setting: setting(f.path) }));
+    }
+    return at.unread;
+  }
+
+  /** What the index holds without the files that only other pages use. Words found in one of those are not where this page got them. */
+  function owned(url: string | undefined): { entries: SourceEntry[]; files: SourceFile[] } {
+    const at = cached!;
+    if (!url) return at;
+    at.owned ??= new Map();
+    let mine = at.owned.get(url);
+    if (!mine) {
+      const pages = at.pages ?? [];
+      const skip = otherPages(at.impact, url);
+      for (const file of otherFiles(at.impact, pages, url)) skip.add(file);
+      mine = { entries: at.entries.filter((e) => !skip.has(e.file)), files: at.files.filter((f) => !skip.has(f.path)) };
+      if (at.owned.size > 8) at.owned.clear();
+      at.owned.set(url, mine);
+    }
+    return mine;
+  }
+
+  /** A finished HTML page for an address the site's code makes a page for too: that file, then the one with the code. */
+  async function copies(url: string | undefined): Promise<string[]> {
+    const name = url?.split(/[?#]/)[0].replace(/^\/+|\/+$/g, '');
+    const old = name && cached!.rest.find((f) => [`${name}.html`, `${name}/index.html`, `public/${name}.html`, `public/${name}/index.html`].includes(f.path));
+    if (!old) return [];
+    const made = routerPages(blockSite(cached!.files), cached!.files).get('/' + name) ?? routesFromFiles(cached!.files.map((f) => f.path), !!cached!.router).find((r) => r.url === '/' + name)?.file;
+    return made && made !== old.path ? [old.path, made] : [];
+  }
+
   return {
     async index() {
       const [head, files] = await Promise.all([storage.head(), storage.list()]);
@@ -85,7 +129,9 @@ export function createSourceReader(storage: Storage, dirs?: string[]): SourceRea
       // A single-page app whose own code lists its pages, as React Router does. Its home page file sits at the top.
       const router = !made && out.some((f) => f.path === 'index.html') && routerPages(blockSite(out), out).size > 0;
       const impact = buildImpact(out, imports, made, router);
-      cached = { key, entries, impact, files: out, made, eleventy: templates, router };
+      const used = new Set(wanted.map((f) => f.path));
+      const rest = files.filter((f) => !used.has(f.path) && f.size < 400_000 && !NO_WORDS.test(f.path) && !ADMIN.test(f.path) && safeRelative(f.path) && (isIndexable(f.path) || HOLDS_WORDS.test(f.path)));
+      cached = { key, entries, impact, files: out, made, eleventy: templates, router, rest };
       return { head, entries, impact, ...(templates ? { templates: true } : {}) };
     },
     async files(recent?: boolean) {
@@ -98,6 +144,19 @@ export function createSourceReader(storage: Storage, dirs?: string[]): SourceRea
     async words(spot) {
       if (!cached || Date.now() - listed > 30_000) await this.index();
       return cached?.eleventy ? templateWords(cached.eleventy.files, cached.made!.routes, cached.eleventy.site, spot) : {};
+    },
+    async explain(texts, counts, all) {
+      if (!cached || Date.now() - listed > 30_000) await this.index();
+      cached!.pages ??= await this.routes();
+      const { entries, files } = owned(counts.url);
+      let reasons = explainWords(texts, entries, files);
+      if (reasons.some((r) => r.why === 'none' || r.why === 'older' || r.why === 'pieces')) {
+        const rest = await unread();
+        if (rest.length) reasons = explainWords(texts, entries, files, all ? rest : rest.filter((f) => f.setting));
+      }
+      cached!.services ??= wordServices(await text('package.json'), files);
+      const page = explainPage(texts, reasons, counts, cached!.services, await copies(counts.url));
+      return { reasons, page, services: cached!.services };
     },
     async read(path) {
       const f = await storage.read(path);

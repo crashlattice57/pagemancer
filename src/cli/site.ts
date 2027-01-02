@@ -137,7 +137,7 @@ export function packagesInstalled(dir: string): boolean {
 export const OPTIONS: Record<string, { value: string[]; on: string[]; folders: number }> = {
   start: { value: ['port', 'host', 'proxy'], on: ['open', 'no-open', 'no-published-with'], folders: 1 },
   setup: { value: ['mode', 'storage', 'host', 'repo', 'branch', 'url'], on: ['yes', 'json', 'dry-run'], folders: 1 },
-  doctor: { value: ['mode', 'storage', 'host', 'repo', 'branch', 'url'], on: ['yes', 'json', 'dry-run'], folders: 1 },
+  doctor: { value: ['mode', 'storage', 'host', 'repo', 'branch', 'url', 'pages'], on: ['yes', 'json', 'dry-run'], folders: 1 },
   init: { value: ['url', 'branch'], on: ['force'], folders: 1 },
   shell: { value: ['hub', 'out'], on: [], folders: 1 },
   hub: { value: ['port', 'host'], on: [], folders: 1 },

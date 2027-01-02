@@ -684,3 +684,23 @@ body:has(.dz) .toasts { bottom: 200px; }
 .change .design-change b { font-weight: 600; flex: 0 0 100%; }
 .change .design-change .was, .change .design-change .now { display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 13px; white-space: normal; }
 .change .sw { display: inline-block; width: 14px; height: 14px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(13, 16, 22, 0.18); flex: none; }
+
+/* 0.12: why some words can't be changed here, for the page, for one piece and as a list. */
+.why-page { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 12px; font-size: 13.5px; line-height: 1.45; }
+.why-page .head { display: flex; align-items: flex-start; gap: 8px; }
+.why-page .head b { flex: 1; min-width: 0; font-size: 14.5px; font-weight: 640; line-height: 1.35; text-wrap: balance; }
+.why-page p { margin: 0; overflow-wrap: anywhere; color: var(--ink-2); }
+.why-page p b { color: var(--ink); font-weight: 580; }
+.ed-hint button { all: unset; pointer-events: auto; cursor: pointer; text-decoration: underline; text-decoration-color: rgba(255, 255, 255, 0.45); text-underline-offset: 3px; }
+.ed-hint button:hover { text-decoration-color: #fff; }
+.ed-hint button:focus-visible { outline: 2px solid #8fa5ff; outline-offset: 3px; border-radius: 4px; }
+.why-list section { display: flex; flex-direction: column; gap: 6px; flex: none; }
+.why-list h3 { font-size: 13px; font-weight: 620; margin: 8px 0 2px; }
+.why-item { display: flex; flex-direction: column; gap: 3px; width: 100%; padding: 9px 11px; text-align: left; font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; cursor: pointer; transition: border-color 0.12s, background 0.12s; }
+.why-item:hover { border-color: var(--accent-line); background: color-mix(in srgb, var(--accent) 4%, #fff); }
+.why-item b { font-size: 13.5px; font-weight: 560; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.why-item span { font-size: 12.5px; line-height: 1.4; color: var(--ink-3); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+@media (max-width: 640px) {
+  .ed-notes { left: 10px; right: 10px; width: auto; max-width: none; transform: none; }
+  .ed-hint { white-space: normal; border-radius: 16px; width: max-content; text-align: center; }
+}

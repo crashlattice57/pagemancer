@@ -41,7 +41,10 @@ const HELP: Record<string, string> = {
       --path /edit                   Check a custom admin path
       --json                         Print the result for a script`,
   doctor: `  pagemancer doctor [folder]                Check compatibility without changing files
-      --url https://example.com      Check live preview headers with setup or doctor
+      --url https://example.com      Check live preview headers with setup or doctor. Doctor also opens the
+                                     pages, and says how much of each can be changed and why the rest can't.
+                                     The address can be your site on this computer, such as http://localhost:3000
+      --pages 30                     How many pages doctor opens: a number, all or none
       --json                         Print the plan for a script`,
   init: `  pagemancer init [folder]                  Look at the site and set the admin up for it
       --url https://example.com       The site's address     --branch main   The branch the host publishes

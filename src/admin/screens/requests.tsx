@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { get, patch, post, type ChangeRequest } from '../api.ts';
+import { takeAsk } from '../ask.ts';
 import { pageName } from '../lib.ts';
+import { routeTitle } from '../lib.ts';
 import { loadSite, toast, useStore } from '../store.ts';
 import { Btn, Field, timeAgo } from '../ui.tsx';
 
@@ -47,7 +49,19 @@ export function RequestsScreen() {
   const [busy, setBusy] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
   const earlier = useRef<HTMLElement>(null);
-  const pages = new Map(site?.pages.map((p) => [p.path, pageName(p)]));
+  const pages = new Map<string, string>([...(site?.pages.map((p) => [p.path, pageName(p)] as const) ?? []), ...(site?.routes?.map((r) => [r.url, routeTitle(r.url, [r])] as const) ?? [])]);
+  // Opened from words on a page: the page and what is known about them are filled in, and the new words go first.
+  useEffect(() => {
+    const ask = takeAsk();
+    if (!ask) return;
+    setPage(ask.page);
+    setText(ask.text);
+    setTimeout(() => {
+      const gap = ask.text.indexOf('\n\n') + 2;
+      field.current?.focus();
+      field.current?.setSelectionRange(gap > 1 ? gap : ask.text.length, gap > 1 ? gap : ask.text.length);
+    }, 0);
+  }, []);
 
   async function load() {
     setLoading(true);
@@ -95,12 +109,13 @@ export function RequestsScreen() {
         <Field label="Page (optional)" for="sa-request-page">
           <select id="sa-request-page" class="select" aria-label="Page" disabled={!site || busy} value={page} onChange={(e) => setPage(e.currentTarget.value)}>
             <option value="">All pages</option>
+            {page && !pages.has(page) ? <option value={page}>{page}</option> : null}
             {Array.from(pages, ([path, name]) => <option key={path} value={path}>{name}</option>)}
           </select>
           {!site && !siteLoading && <Btn onClick={() => loadSite()}>Reload pages</Btn>}
         </Field>
         <Field label="What should change?">
-          <textarea class="textarea" aria-label="What should change?" ref={field} required maxLength={4000} rows={4} disabled={busy} value={text} onInput={(e) => setText(e.currentTarget.value)} />
+          <textarea class="textarea" aria-label="What should change?" ref={field} required maxLength={4000} rows={text.includes('\n') ? 9 : 4} disabled={busy} value={text} onInput={(e) => setText(e.currentTarget.value)} />
         </Field>
         <div class="row between wrap">
           <span class="small muted num">{text.length} / 4000</span>

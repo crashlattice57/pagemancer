@@ -163,10 +163,28 @@ function readRouters(site: BlockSite, files: SourceFile[]): Map<string, Found[]>
       const pick = inner.length ? inner.sort((p, q) => q[1][0][0] - p[1][0][0])[0] : last[0];
       if (!pick) return;
       const target = site.resolve(f.path, names.get(pick[0])!)[0];
+      // <><Hero /><Services /><Contact /></>: a page made of sections right here. None of them is the page, and each may be on others too.
+      if (beside(page, pick[1][0], x => uses.has(x)) && !namedAsPage(target, url)) return;
       all.set(url, [...(all.get(url) || []), { kind: 'list', file: target, prefix: '/', router: { file: f.path, node: [n.start!, n.end!], path: [path.start! + 1, path.end! - 1], text: path.value, name: pick[0], uses: pick[1] } }]);
     });
   }
   return all;
+}
+
+/** True when another of these components stands next to the one at this spot, and not around it. */
+function beside(page: Node, at: [number, number], known: (name: string) => boolean): boolean {
+  let found = false;
+  eachNode(page, x => {
+    if (x.type !== 'JSXElement' || x.openingElement.name.type !== 'JSXIdentifier' || !known(x.openingElement.name.name)) return;
+    if (x.start! > at[0] || x.end! < at[1]) found = true;
+  });
+  return found;
+}
+
+/** True when a file is called a page: by its folder, by its own name, or by the address. */
+function namedAsPage(file: string, url: string): boolean {
+  const stem = file.split('/').pop()!.replace(/\.[^.]+$/, '').toLowerCase();
+  return /(?:^|\/)(?:pages|views|screens|routes)\//i.test(file) || /page$/.test(stem) || stem === (url.split('/').pop() || 'home').replace(/-/g, '').toLowerCase();
 }
 
 /** Address -> file, for every page that a route list names exactly once. */

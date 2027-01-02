@@ -14,6 +14,7 @@ export type EntryKind =
   | 'markup-attr' // quoted attribute value in those files
   | 'json-string' // string value in a .json file
   | 'md-text' // a run of text in Markdown or MDX prose
+  | 'number' // a price, a count or a year written as a number: price: 24.99
   | 'yaml-text'; // a list item or a line of a text block in YAML (front matter or a data file)
 
 export interface SourceEntry {
@@ -28,6 +29,8 @@ export interface SourceEntry {
   /** `text` prepared for matching: Unicode NFC, every run of whitespace turned into one space, trimmed. */
   norm: string;
   quote?: '"' | "'" | '`';
+  /** The quotes of the attribute around a string, as in Vue's :label="'Park guide'". */
+  inside?: '"' | "'";
   /** A line inside a YAML text block, which is written back as it is with no quoting. */
   block?: boolean;
   /** Attribute or property name when the string is the value of one (alt, href, title, label ...). */
@@ -38,6 +41,12 @@ export interface SourceEntry {
   outside?: boolean;
   /** A value in the settings block at the top of a Markdown file, which lists of posts show too. */
   header?: boolean;
+  /** Something is filled in right before these words ('<'), right after them ('>'), or both, as in "Hello {name}, welcome". */
+  part?: '<' | '>' | '<>';
+  /** With `part`: where the sentence begins that these words are one stretch of. */
+  whole?: number;
+  /** For a number: where the record it belongs to begins and ends, as in { name: 'Honey', price: 24.99 }. */
+  within?: [number, number];
   /** Opening offset shared by attributes of one literal image tag. */
   imageStart?: number;
 }

@@ -28,6 +28,10 @@ import { MediaPicker, stageOver } from '../media-lib.tsx';
 import { flushDrafts, getState, loadSite, setState, toast, unsavedWork, unstageFile, useStore, type Draft, type NewPage } from '../store.ts';
 import { Btn, Field, NotKept, Trouble, go } from '../ui.tsx';
 import { words } from '../wording.ts';
+import type { PageReport } from '../../engine/why.ts';
+import { sayWhy } from '../../engine/why-words.ts';
+import { plainNumber } from '../../engine/plain-number.ts';
+import { FixedPanel, NextSteps, PageNotice, type Known } from '../why-notes.tsx';
 
 type Device = 'desktop' | 'tablet' | 'phone';
 const WIDTHS: Record<Device, string> = { desktop: '100%', tablet: '820px', phone: '390px' };
@@ -112,6 +116,13 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
   /** Where words that can't be changed here come from. undefined while that is being looked up, null on a site without templates. */
   const [origin, setOrigin] = useState<TemplateWords | null | undefined>(null);
   const templates = useRef(false);
+  /** Why words on this page can't be changed, by what they say. */
+  const [known, setKnown] = useState<Known | null>(null);
+  const knownRef = useRef<Known | null>(null);
+  knownRef.current = known;
+  const asked = useRef({ url: '', key: '', times: 0, at: 0, timer: 0 });
+  /** Pages whose notice was closed. */
+  const [quiet, setQuiet] = useState<string[]>([]);
   const [value, setValue] = useState('');
   const [panel, setPanel] = useState<string>('');
   const components = useRef(new Map<string, BoundComponent>());
@@ -230,6 +241,37 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
       else toast(say(e), 'error');
       return 'failed';
     }
+  }
+
+  /** Find out why the words on this page that can't be changed can't be. Said before anybody runs into it. */
+  function lookInto(now = false): void {
+    const a = asked.current;
+    clearTimeout(a.timer);
+    const wait = now ? 0 : Math.max(700, a.at + 5000 - Date.now());
+    a.timer = window.setTimeout(async () => {
+      const ed = live.current;
+      if (!ed || !indexedOnce.current || waiting.current) return;
+      const url = standing.current?.from ?? pathOf(curRef.current);
+      if (a.url !== url) Object.assign(a, { url, key: '', times: 0 });
+      const texts = [...new Set(ed.fixed().map((t) => t.replace(/\s+/g, ' ')))].filter(Boolean).slice(0, 300);
+      const status = ed.status();
+      const key = [status, loadedHead.current, ...texts].join('\n');
+      const gone = status === 404 || status === 410;
+      // A page that writes its words letter by letter is a new page every moment. It is asked about a few times, not for ever.
+      if (key === a.key || (a.times >= 6 && !now)) return;
+      a.key = key;
+      if (!texts.length && !gone) return setKnown(null);
+      a.times++;
+      a.at = Date.now();
+      try {
+        const r = await post<PageReport>('source/why', { texts, url, status, ...ed.stats() });
+        if (a.key !== key || live.current !== ed) return;
+        setKnown({ ...r, url, words: new Map(texts.flatMap((t, i) => (r.reasons[i] ? [[t, r.reasons[i]] as const] : []))) });
+      } catch {
+        // The page can be worked on without this. The next reading of it asks again.
+        if (a.key === key) a.key = '';
+      }
+    }, wait);
   }
 
   function endSession(): void {
@@ -353,6 +395,7 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
         setActive([]);
         setLayouts([]);
         setOutside(false);
+        setKnown(null);
         history.replaceState(null, '', `#/live/${encodeURIComponent(u)}`);
       },
       onScan: () => {
@@ -362,6 +405,7 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
         setActive([...new Set(Array.from(roots, root => root.dataset.pagemancerComponent!).filter(id => components.current.has(id) && components.current.get(id)?.fields[0].type !== 'order'))]);
         preview();
         looks.noticed();
+        lookInto();
         if (!waiting.current) setReady(true);
         bump();
       },
@@ -527,7 +571,7 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
     setValue(v);
     if (!entry || piece!.entry === null) return;
     // Empty text would leave a hole in the page, so the saved words stay until something is typed.
-    const next = v.trim() ? withSpaces(entry.text, v) : entry.text;
+    const next = entry.kind === 'number' ? plainNumber(v) ?? entry.text : v.trim() ? withSpaces(entry.text, v) : entry.text;
     if (!setEdit(entry, next)) {
       toast(moving.current === entry.file ? WAIT_FOR_PART : 'This part of the site has a change waiting that has to be published first.', 'info');
       return;
@@ -763,6 +807,8 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
   const arranging = panel === 'arrange' && layouts.length > 0 && mode === 'edit' && (boot.user?.role === 'owner' || boot.editor.structure);
   const stats = live.current?.stats() || { total: 0, editable: 0 };
   const hasDraft = pending > 0;
+  const notice = !!known?.page && mode === 'edit' && ready && indexed && !outside && !pick && panel !== 'fixed' && !quiet.includes(known.url);
+  const why = piece ? known?.words.get(piece.original.replace(/\s+/g, ' ').trim()) : undefined;
   const linkPiece = pick && pick.link && live.current ? live.current.attrPiece(pick.link, 'href') : null;
   const linkEntry = linkPiece ? entryAt(linkPiece.entry) : null;
   const altPiece = pick && pick.image && live.current ? live.current.attrPiece(pick.image, 'alt') : null;
@@ -879,6 +925,7 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
           <div class="ed-notes">
             <NotKept />
             <LostNotice />
+            {notice ? <PageNotice known={known!} counts={stats} page={path} owner={boot.user?.role === 'owner'} onShow={() => { close(); setPanel('fixed'); }} onClose={() => setQuiet([...quiet, known!.url])} /> : null}
           </div>
           {loadFailed && !indexed ? (
             <div class="ed-load">
@@ -934,6 +981,21 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
                     </Field>
                   ) : null}
                 </>
+              ) : pick.kind === 'other' ? (
+                <>
+                  <div class="head">
+                    <b>{pick.other!.what === 'embed' ? 'This comes from another website' : pick.other!.what === 'page' ? 'This is a page inside the page' : pick.other!.what === 'drawing' ? 'This is a drawing' : 'This is a code sample'}</b>
+                    <Btn kind="quiet" size="sm" icon="x" label="Close" onClick={close} />
+                  </div>
+                  <p class="small muted" style="overflow-wrap:anywhere">
+                    {pick.other!.what === 'embed' ? <>{pick.other!.from ? <><b>{pick.other!.from}</b> shows it here. </> : null}Change what it says over there.</>
+                      : pick.other!.what === 'page' ? 'Open it on its own to change its words.'
+                      : pick.other!.what === 'drawing' ? "The words in it are part of the picture, so they can't be changed by clicking."
+                      : "Pagemancer leaves code samples as they are, so a slip can't break them."}
+                  </p>
+                  {pick.other!.what === 'page' ? <Btn size="sm" icon="external" onClick={() => { const to = pick.other!.from!; close(); ed().go(to); }}>Open that page</Btn>
+                    : <NextSteps page={path} owner={boot.user?.role === 'owner'} text={pick.other!.what === 'embed' ? `the part shown by ${pick.other!.from || 'another website'}` : (pick.other!.el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 300)} />}
+                </>
               ) : entry ? (
                 <>
                   <div class="head">
@@ -964,6 +1026,9 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
                       if (e.key === 'Escape') close();
                     }}
                   />
+                  {entry.kind === 'number' ? <p class="small muted">{plainNumber(value) === null && value.trim() ? <b role="alert">Use digits only, like 24.99. </b> : null}This is a number the site works with, so it can't hold words.</p> : null}
+                  {piece!.joined ? <p class="small muted">Some of this sentence is a link or looks different. Keep those words the same if you want to keep that.</p> : null}
+                  {piece!.filled ? <p class="small muted">The site fills in the rest of this sentence by itself.</p> : null}
                   {!value.trim() ? <p class="small muted">Type the new words. {mayMove ? 'To take it away, use the remove button below.' : 'To take this text away completely, ask for a change.'}</p> : null}
                 </>
               ) : piece && piece.candidates.length ? (
@@ -999,9 +1064,11 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
                     <Btn kind="quiet" size="sm" icon="x" label="Close" onClick={close} />
                   </div>
                   {origin === undefined ? <p class="small muted" role="status">Looking for the file these words come from…</p>
+                    : origin?.file ? <TemplateNote from={origin} />
+                    : why ? <p class="small muted" style="overflow-wrap:anywhere">{sayWhy(why, known?.services)}</p>
                     : origin ? <TemplateNote from={origin} />
                     : <p class="small muted">These words are not written in the site's own files. They may come from another service, or the site puts them together as it loads.</p>}
-                  <a class="btn" href="#/requests">Ask for a change</a>
+                  {piece ? <NextSteps page={path} text={piece.original} why={why} services={known?.services} owner={boot.user?.role === 'owner'} /> : null}
                 </>
               )}
               {linkEntry ? (
@@ -1040,11 +1107,10 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
 
           {ready && indexed && !outside && !pick && !arranging && mode !== 'design' ? (
             <div class="ed-hint">
-              {mode === 'browse'
-                ? 'Browsing. Switch to Edit to change what you see.'
-                : stats.total && stats.editable < stats.total
-                  ? `Click any text or picture to change it · ${stats.editable} of ${stats.total} pieces of text can be changed here`
-                  : 'Click any text or picture to change it'}
+              {mode === 'browse' ? 'Browsing. Switch to Edit to change what you see.' : 'Click any text or picture to change it'}
+              {mode !== 'browse' && stats.total && stats.editable < stats.total ? (
+                <> · <button type="button" onClick={() => setPanel('fixed')}>{stats.editable} of {stats.total} pieces of text can be changed here</button></>
+              ) : null}
             </div>
           ) : null}
         </div>
@@ -1056,6 +1122,10 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
         ) : null}
         {selected ? <ComponentPanel key={selected.id} component={selected} change={changeComponent} finish={endSession}
           close={() => { endSession(); setPanel(''); }} /> : null}
+        {panel === 'fixed' && live.current ? (
+          <FixedPanel pieces={live.current.fixedPieces()} known={known} counts={stats} page={path} owner={boot.user?.role === 'owner'}
+            onPick={(p) => ed().reveal(p)} onClose={() => setPanel('')} />
+        ) : null}
         {panel === 'components' ? (
           <aside class="ed-panel">
             <header><h2>Editable sections</h2><Btn label="Close" icon="x" onClick={() => setPanel('')} /></header>

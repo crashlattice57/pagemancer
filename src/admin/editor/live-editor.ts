@@ -4,8 +4,11 @@
  * in the site's code it came from, and an edit is written back to that spot.
  */
 import { matchPage } from '../../engine/live-match.ts';
+import { matchWords, spread, type PlacedText, type Segment } from '../../engine/page-match.ts';
+import { normalize } from '../../engine/live-normalize.ts';
+import { readPage, type PagePiece } from '../../engine/page-read.ts';
 import type { PagePosts } from '../../engine/posts.ts';
-import type { PageText, SourceEntry } from '../../engine/live-types.ts';
+import type { SourceEntry } from '../../engine/live-types.ts';
 import type { Around } from '../../engine/template-words.ts';
 import { locate, perform, type PartStep, type Pin, type Pins } from './parts.ts';
 import { stillPage, worthReading, type StillPage } from './motion.ts';
@@ -27,6 +30,12 @@ export interface Piece {
   trail: string;
   /** The page wraps this text in punctuation that is not part of the wording in the code. */
   wrapped?: boolean;
+  /** One sentence in the code that the page shows in several pieces, because some of it is a link or bold: every piece, and what it said. */
+  joined?: { nodes: Text[]; shown: string[]; depth: number[]; showing?: string[] };
+  /** Something is filled in beside the words: the whole text in order, as what is filled in and as entries. */
+  filled?: Segment[];
+  /** Where those entries are in the files, to find them again when the files are read again. */
+  ids?: Record<number, { file: string; start: number; text: string }>;
   /** 'title' and 'description' are the page's name and summary for Google, which are not on the page itself. */
   meta?: 'title' | 'description';
 }
@@ -35,8 +44,10 @@ export interface Picked {
   piece: Piece | null;
   /** Position inside the frame. */
   rect: { top: number; left: number; width: number; height: number };
-  kind: 'text' | 'image';
+  /** 'other' is a thing the editor does not look inside: a page from elsewhere, a drawing, a code sample. */
+  kind: 'text' | 'image' | 'other';
   image?: HTMLImageElement;
+  other?: { el: Element; what: 'embed' | 'page' | 'drawing' | 'code'; from?: string };
   /** The picture's address as the site gave it, before any replacement. */
   imageSrc?: string;
   /** The link around the picked thing, when it has one. */
@@ -80,9 +91,10 @@ export interface LiveHost {
   onTap?(el: Element): void;
 }
 
-const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'TEXTAREA', 'IFRAME', 'CODE', 'PRE', 'SVG', 'svg']);
-const ATTRS = ['alt', 'placeholder', 'title', 'aria-label'];
-const WRAP = /^([\s,.;:!?·•|/\\()[\]{}"'\u2018\u2019\u201c\u201d\u2013\u2014*#+-]*)([\s\S]*?)([\s,.;:!?·•|/\\()[\]{}"'\u2018\u2019\u201c\u201d\u2013\u2014*+-]*)$/;
+/** Keeps an emptied piece of a sentence on the page, where the next reading can find it again. */
+const EMPTY = '\u200b';
+/** A page shown inside this one would keep every click for itself, and nothing would happen here. */
+const EDITING = '*{cursor:default!important}iframe{pointer-events:none!important}';
 const spaces = (t: string) => ({ lead: /^\s*/.exec(t)![0], trail: /\s*$/.exec(t)![0] });
 
 // Vite can turn a public image into a data URL. Only pair it with a literal
@@ -329,7 +341,7 @@ export class LiveEditor {
     // so a page that is still starting up (React, Vue and the rest) finds what it expects.
     const edit = d.createElement('style');
     edit.setAttribute('data-sa-ui', '');
-    edit.textContent = '*{cursor:default!important}';
+    edit.textContent = EDITING;
     d.head.appendChild(edit);
     this.editStyle = edit;
     const on = (type: string, fn: (e: any) => void, target: EventTarget = d) => {
@@ -412,7 +424,7 @@ export class LiveEditor {
     if (this.editStyle) {
       this.editStyle.media = mode === 'edit' || this.design ? 'all' : 'not all';
       // A different pointer for a different kind of tap.
-      const cursor = this.design ? '*{cursor:crosshair!important}' : '*{cursor:default!important}';
+      const cursor = this.design ? '*{cursor:crosshair!important}' : EDITING;
       if (this.editStyle.textContent !== cursor) this.editStyle.textContent = cursor;
     }
     if (mode !== 'edit') {
@@ -450,8 +462,13 @@ export class LiveEditor {
       const at = this.host.place?.(p.entry, before);
       if (!at) continue;
       const list = this.pins.get(p.node) ?? new Map<string, Pin>();
-      if (!list.has(p.attr || '')) list.set(p.attr || '', { ...at, text: p.original, lead: p.lead, trail: p.trail, wrapped: p.wrapped });
+      const beside = p.filled ? this.beside(p, p.entry) : p;
+      const pin: Pin = { ...at, text: p.original, lead: beside.lead, trail: beside.trail, wrapped: p.filled ? true : p.wrapped };
+      if (!list.has(p.attr || '')) list.set(p.attr || '', p.joined ? { ...pin, join: { at: 0, shown: p.joined.shown } } : pin);
       this.pins.set(p.node, list);
+      p.joined?.nodes.forEach((node, i) => {
+        if (i && !this.pins.has(node)) this.pins.set(node, new Map([['', { ...pin, join: { at: i, shown: p.joined!.shown } }]]));
+      });
     }
   }
 
@@ -544,90 +561,89 @@ export class LiveEditor {
 
   private read(entries: SourceEntry[], before = false): void {
     const d = this.doc!;
-    const found: { node: Text | Element; attr?: string; shown: string; meta?: 'title' | 'description' }[] = [];
-    const title = d.querySelector('head > title');
-    if (title && title.firstChild && title.firstChild.nodeType === 3 && title.textContent!.trim()) found.push({ node: title.firstChild as Text, shown: title.textContent!, meta: 'title' });
-    const desc = d.querySelector('head > meta[name="description"]');
-    if (desc && (desc.getAttribute('content') || '').trim()) found.push({ node: desc, attr: 'content', shown: desc.getAttribute('content')!, meta: 'description' });
-    const walk = (el: Element) => {
+    for (const img of Array.from(d.images)) {
+      // Remember the address the site gave the picture before any replacement was shown in its place.
+      if (!this.sources.has(img) || !this.swapped.has(img)) this.sources.set(img, img.currentSrc || img.getAttribute('src') || '');
+    }
+    const found = readPage(d, (el) => {
       const id = el.getAttribute('data-pagemancer-component');
-      if (id && this.host.hasComponent?.(id) && el.tagName !== 'IMG') {
-        // Keep image replacement available inside site-managed components.
-        for (const image of el.querySelectorAll('img')) walk(image);
-        return;
-      }
-      if (SKIP.has(el.tagName) || el.hasAttribute('data-sa-ui') || el.hasAttribute('data-sa-gone')) return;
-      for (const a of ATTRS) {
-        const v = el.getAttribute(a);
-        if (v && v.trim()) found.push({ node: el, attr: a, shown: v });
-      }
-      if (el.tagName === 'A' && el.getAttribute('href')) found.push({ node: el, attr: 'href', shown: el.getAttribute('href')! });
-      if (el.tagName === 'IMG') {
-        const img = el as HTMLImageElement;
-        const src = img.getAttribute('src') || '';
-        // Remember the address the site gave the picture before any replacement was shown in its place.
-        if (!this.sources.has(img) || !this.swapped.has(img)) this.sources.set(img, img.currentSrc || src);
-        if (src) found.push({ node: el, attr: 'src', shown: src });
-      }
-      for (const c of Array.from(el.childNodes)) {
-        if (c.nodeType === 3) {
-          if ((c as Text).data.trim()) found.push({ node: c as Text, shown: (c as Text).data });
-        } else if (c.nodeType === 1) walk(c as Element);
-      }
-    };
-    walk(d.body);
+      return !!id && !!this.host.hasComponent?.(id) && el.tagName !== 'IMG';
+    }) as (PagePiece & { node: Text | Element })[];
+    const index = new Map(found.flatMap((f, i) => (f.attr ? [] : [[f.node as Node, i] as const])));
 
     // Text this editor changed on the page is matched by what the code says, not by what is showing.
     const known = this.byNode;
-    const olds = found.map((f) => (known.get(f.node) || []).find((p) => p.attr === f.attr && p.showing !== undefined && p.showing === f.shown));
-    const texts: PageText[] = found.map((f, i) => {
-      const text = olds[i] ? olds[i]!.original : f.shown;
-      if (f.meta === 'description') return { text, kind: 'attr', attr: 'description' };
-      return f.attr ? { text, kind: 'attr', attr: f.attr } : { text, kind: 'text' };
+    const olds = found.map((f) => (known.get(f.node) || []).find((p) => p.attr === f.attr && !p.joined && p.showing !== undefined && p.showing === f.shown));
+    const filled = new Map<number, Segment[]>();
+    olds.forEach((p, i) => {
+      if (!p?.filled) return;
+      const again = p.filled.map((s) => (typeof s === 'string' ? s : this.sameEntry(p.ids![s], entries)));
+      // Published or changed since: what the page shows now is read as new.
+      if (again.includes(-1)) olds[i] = undefined;
+      else filled.set(i, again);
     });
-    const opts = { preferFiles: this.host.preferFiles(), excludeFiles: this.host.excludeFiles?.(), posts: this.host.posts?.() };
-    let res = matchPage(texts, entries, opts);
-    const aliased = new Set<number>();
+    // Sentences in several pieces, kept together from the last reading or through a change of parts.
+    const groups = new Map<number, { at: number[]; shown: string[]; old?: Piece; pin?: Pin }>();
+    const later = new Set<number>();
+    const keep = (at: number[], shown: string[], from: { old?: Piece; pin?: Pin }) => {
+      groups.set(at[0], { at, shown, ...from });
+      at.slice(1).forEach((i) => later.add(i));
+    };
     // Pieces followed through a part change say which entry they are. Their words do not have to match.
     const pinned = new Map<number, Pin>();
     if (!before) found.forEach((f, i) => {
       const pin = this.pins.get(f.node)?.get(f.attr || '');
-      const entry = pin && this.host.entryFor?.(pin.file, pin.ord);
-      if (!pin || entry === undefined) return;
+      if (!pin || later.has(i) || this.host.entryFor?.(pin.file, pin.ord) === undefined) return;
+      if (pin.join) {
+        if (pin.join.at) return;
+        const at = [i];
+        for (let j = i + 1; j < found.length && at.length < pin.join.shown.length; j++) {
+          if (found[j].attr) continue;
+          const next = this.pins.get(found[j].node)?.get('');
+          if (next?.join?.at !== at.length || next.file !== pin.file || next.ord !== pin.ord) break;
+          at.push(j);
+        }
+        if (at.length !== pin.join.shown.length) return;
+        keep(at, pin.join.shown, { pin });
+      }
       pinned.set(i, pin);
+    });
+    for (const p of new Set([...known.values()].flat())) {
+      const at = p.joined?.showing ? p.joined.nodes.map((n) => index.get(n) ?? -1) : [];
+      if (at.length && at.every((i, n) => i >= 0 && !later.has(i) && !groups.has(i) && found[i].shown === p.joined!.showing![n])) keep(at, p.joined!.shown, { old: p });
+    }
+    const has = (text: string) => matchPage([{ text, kind: 'text' }], entries)[0];
+    const page: PlacedText[] = found.map((f, i) => {
+      if (later.has(i)) return { text: '\u0000', kind: 'text', settled: true };
+      const was = groups.get(i)?.old;
+      if (was) {
+        const hit = has(was.original);
+        const gone = hit.entry === null && !hit.candidates.length;
+        return { text: (gone && this.host.alias(was.original)) || was.original, kind: 'text', settled: true };
+      }
+      const text = olds[i] ? olds[i]!.original : f.shown;
+      const settled = !!olds[i] || pinned.has(i) || !!f.meta || before;
+      if (f.meta === 'description') return { text, kind: 'attr', attr: 'description', settled };
+      return f.attr ? { text, kind: 'attr', attr: f.attr, settled } : { text, kind: 'text', run: f.run, settled };
+    });
+    const opts = { preferFiles: this.host.preferFiles(), excludeFiles: this.host.excludeFiles?.(), posts: this.host.posts?.() };
+    const match = matchWords(page, entries, opts, before ? undefined : (text) => this.host.alias(text));
+    const { texts, results: res, around: wraps } = match;
+    for (const [i, pin] of pinned) {
+      const entry = this.host.entryFor!(pin.file, pin.ord)!;
       res[i] = { entry, candidates: [] };
       texts[i] = { ...texts[i], text: entries[entry].text };
-    });
-    res.forEach((r, i) => {
-      if (r.entry !== null || r.candidates.length || olds[i] || before) return;
-      const to = this.host.alias(texts[i].text);
-      if (to === undefined) return;
-      texts[i] = { ...texts[i], text: to };
-      aliased.add(i);
-    });
-    if (aliased.size) {
-      const again = matchPage(texts, entries, opts);
-      res = again.map((r, i) => (pinned.has(i) ? res[i] : r));
     }
-    // Words the page wraps in punctuation (a comma and a space before a company name, a quote in quote marks) are matched without it.
-    const wraps = new Map<number, { lead: string; trail: string }>();
-    res.forEach((r, i) => {
-      if (r.entry !== null || r.candidates.length || olds[i] || found[i].attr || found[i].meta) return;
-      const m = WRAP.exec(texts[i].text);
-      if (!m || !m[2] || m[2].length < 4 || (!m[1].trim() && !m[3].trim())) return;
-      texts[i] = { ...texts[i], text: m[2] };
-      wraps.set(i, { lead: m[1], trail: m[3] });
-    });
-    if (wraps.size) {
-      const again = matchPage(texts, entries, opts);
-      for (const i of wraps.keys()) {
-        if (again[i].entry !== null || again[i].candidates.length) res[i] = again[i];
-        else {
-          texts[i] = { ...texts[i], text: found[i].shown };
-          wraps.delete(i);
-        }
-      }
+    for (const [i, list] of match.filled) filled.set(i, list);
+    for (const [i, list] of filled) {
+      const ids = list.filter((s): s is number => typeof s === 'number');
+      const was = olds[i]?.entry;
+      const entry = (typeof was === 'number' && olds[i]!.filled ? list[olds[i]!.filled!.indexOf(was)] : ids[0]) as number;
+      res[i] = { entry, candidates: [] };
+      texts[i] = { kind: 'text', text: entries[entry].text };
     }
+    for (const at of match.joined.values()) keep(at, at.map((i) => found[i].shown), {});
+    const aliased = new Set(page.flatMap((p, i) => (olds[i] || groups.has(i) || filled.has(i) || p.settled || normalize(p.text) === normalize(texts[i].text) || wraps.has(i) || this.host.alias(p.text) === undefined ? [] : [i])));
 
     found.forEach((f, i) => {
       if (f.attr !== 'src' || res[i].entry !== null || !/^data:image\//i.test(texts[i].text)) return;
@@ -640,10 +656,12 @@ export class LiveEditor {
     this.byNode = new Map();
     this.meta = { title: null, description: null };
     this.own = true;
-    this.pieces = found.map((f, i) => {
-      const old = olds[i];
+    this.pieces = found.flatMap((f, i) => {
+      if (later.has(i)) return [];
+      const group = groups.get(i);
+      const old = olds[i] ?? group?.old;
       const pin = pinned.get(i);
-      const sp = pin ? pin : old ? { lead: old.lead, trail: old.trail } : wraps.get(i) || spaces(f.shown);
+      const sp = pin ? pin : old ? { lead: old.lead, trail: old.trail } : group ? { lead: '', trail: '' } : wraps.get(i) || spaces(f.shown);
       let { entry, candidates } = res[i];
       const picked = f.attr ? undefined : this.chosen.get(f.node);
       if (entry === null && picked !== undefined && candidates.includes(picked)) {
@@ -651,11 +669,17 @@ export class LiveEditor {
         candidates = [];
       }
       const piece: Piece = { node: f.node, attr: f.attr, original: texts[i].text, entry, candidates, showing: old?.showing, lead: sp.lead, trail: sp.trail, wrapped: pin ? pin.wrapped : old ? old.wrapped : wraps.has(i), meta: f.meta };
-      this.byNode.set(f.node, [...(this.byNode.get(f.node) || []), piece]);
+      if (group) piece.joined = { nodes: group.at.map((n) => found[n].node as Text), shown: group.shown, depth: group.at.map((n) => found[n].depth), showing: group.old?.joined?.showing };
+      if (filled.has(i) && !pin) {
+        piece.filled = filled.get(i);
+        piece.ids = Object.fromEntries(piece.filled!.flatMap((s) => (typeof s === 'number' ? [[s, { file: entries[s].file, start: entries[s].start, text: entries[s].text }]] : [])));
+      }
+      for (const node of piece.joined?.nodes ?? [f.node]) this.byNode.set(node, [...(this.byNode.get(node) || []), piece]);
       if (f.meta) this.meta[f.meta] = piece;
       const edited = piece.entry !== null ? this.host.editedText(piece.entry) : undefined;
       if (before) return piece;
-      if (edited !== undefined) this.write(piece, edited);
+      const beside = piece.filled?.some((s) => typeof s === 'number' && this.host.editedText(s) !== undefined);
+      if (edited !== undefined || beside) this.write(piece, edited ?? piece.original);
       else if (pin) {
         // A fresh copy can say something new ("Zion copy"), and an earlier edit is now what the file says.
         if (pin.text !== piece.original || old) this.write(piece, piece.original);
@@ -664,7 +688,10 @@ export class LiveEditor {
       else if (old || aliased.has(i)) {
         // The change was published or taken back: show what the code says now.
         this.write(piece, piece.original);
-        if (!aliased.has(i)) piece.showing = undefined;
+        if (!aliased.has(i)) {
+          piece.showing = undefined;
+          if (piece.joined) piece.joined.showing = undefined;
+        }
       }
       return piece;
     });
@@ -680,9 +707,37 @@ export class LiveEditor {
     if (!before) this.refreshBoxes();
   }
 
+  /** The entry that says the same in the same file, nearest to where it was. -1 when it is gone. */
+  private sameEntry(was: { file: string; start: number; text: string }, entries: SourceEntry[]): number {
+    let best = -1;
+    entries.forEach((e, i) => {
+      if (e.file === was.file && e.text === was.text && (best < 0 || Math.abs(e.start - was.start) < Math.abs(entries[best].start - was.start))) best = i;
+    });
+    return best;
+  }
+
+  /** What the page shows before and after one stretch of a filled-in text, with every unpublished change in it. */
+  private beside(p: Piece, entry: number): { lead: string; trail: string } {
+    const entries = this.host.entries();
+    const say = (s: Segment) => (typeof s === 'string' ? s : (this.host.editedText(s) ?? entries[s]?.text ?? '').trim());
+    const at = p.filled!.indexOf(entry);
+    return { lead: p.filled!.slice(0, at).map(say).join(''), trail: p.filled!.slice(at + 1).map(say).join('') };
+  }
+
   private write(p: Piece, text: string): void {
     let value = text;
-    if (p.attr === 'src') {
+    if (p.joined) {
+      const { nodes, shown, depth } = p.joined;
+      p.joined.showing = spread(p.original, shown, text, depth).map((t) => t || EMPTY);
+      nodes.forEach((node, i) => {
+        if (node.data !== p.joined!.showing![i]) node.data = p.joined!.showing![i];
+      });
+      value = p.joined.showing[0];
+    } else if (p.filled && p.entry !== null) {
+      const { lead, trail } = this.beside(p, p.entry);
+      value = lead + text.trim() + trail;
+      if ((p.node as Text).data !== value) (p.node as Text).data = value;
+    } else if (p.attr === 'src') {
       const img = p.node as HTMLImageElement;
       value = this.host.pictureFor(text) || text;
       if (img.getAttribute('src') !== value) {
@@ -702,9 +757,35 @@ export class LiveEditor {
   /** Put text on the page without saving it (while typing). Every spot that shows the same piece of code follows. */
   show(entry: number, text: string): void {
     this.own = true;
-    for (const p of this.pieces) if (p.entry === entry) this.write(p, text);
+    for (const p of this.pieces) {
+      if (p.filled?.includes(entry)) this.focus(p, entry);
+      if (p.entry === entry) this.write(p, text);
+    }
     setTimeout(() => (this.own = false), 0);
     this.refreshBoxes();
+  }
+
+  /** Work on this stretch of a text with something filled in. */
+  private focus(p: Piece, entry: number): void {
+    p.entry = entry;
+    p.original = this.host.entries()[entry]?.text ?? p.original;
+  }
+
+  /** Choose the stretch of a filled-in text that was clicked, or the one nearest to it. */
+  private stretchAt(p: Piece, offset: number): void {
+    let at = 0;
+    let best = -1;
+    let near = Infinity;
+    for (const s of p.filled!) {
+      const words = typeof s === 'string' ? s : (this.host.editedText(s) ?? this.host.entries()[s]?.text ?? '').trim();
+      const away = offset < at ? at - offset : Math.max(0, offset - at - words.length);
+      if (typeof s === 'number' && away < near) {
+        near = away;
+        best = s;
+      }
+      at += words.length;
+    }
+    if (best >= 0) this.focus(p, best);
   }
 
   private pieceAt(e: MouseEvent): { piece: Piece | null; image?: HTMLImageElement; el: Element } | null {
@@ -717,12 +798,23 @@ export class LiveEditor {
     }
     // The exact text under the pointer.
     let node: Node | null = null;
+    let offset = 0;
     const anyDoc = d as any;
-    if (anyDoc.caretPositionFromPoint) node = anyDoc.caretPositionFromPoint(e.clientX, e.clientY)?.offsetNode || null;
-    else if (anyDoc.caretRangeFromPoint) node = anyDoc.caretRangeFromPoint(e.clientX, e.clientY)?.startContainer || null;
+    if (anyDoc.caretPositionFromPoint) {
+      const at = anyDoc.caretPositionFromPoint(e.clientX, e.clientY);
+      node = at?.offsetNode || null;
+      offset = at?.offset ?? 0;
+    } else if (anyDoc.caretRangeFromPoint) {
+      const at = anyDoc.caretRangeFromPoint(e.clientX, e.clientY);
+      node = at?.startContainer || null;
+      offset = at?.startOffset ?? 0;
+    }
     if (node && node.nodeType === 3) {
       const p = (this.byNode.get(node) || []).find((x) => !x.meta);
-      if (p && this.near(node as Text, e)) return { piece: p, el };
+      if (p && this.near(node as Text, e)) {
+        if (p.filled && e.type === 'click') this.stretchAt(p, offset);
+        return { piece: p, el };
+      }
     }
     // Otherwise the first text directly inside the element (buttons, short labels).
     for (const c of Array.from(el.childNodes)) {
@@ -732,6 +824,29 @@ export class LiveEditor {
     const ph = (this.byNode.get(el) || []).find((p) => p.attr === 'placeholder');
     if (ph) return { piece: ph, el };
     return null;
+  }
+
+  /** Something on the page that is shown but not read: what it is, and whose. */
+  private otherAt(e: MouseEvent): Picked['other'] | undefined {
+    const d = this.doc!;
+    for (const frame of Array.from(d.querySelectorAll('iframe'))) {
+      const r = frame.getBoundingClientRect();
+      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom || r.width < 20 || r.height < 20) continue;
+      try {
+        const at = new URL(frame.src || 'about:blank', d.baseURI);
+        if (at.origin === location.origin) return { el: frame, what: 'page', from: at.pathname };
+        return { el: frame, what: 'embed', from: /^https?:$/.test(at.protocol) ? at.hostname.replace(/^www\./, '') : undefined };
+      } catch {
+        return { el: frame, what: 'embed' };
+      }
+    }
+    const el = d.elementFromPoint(e.clientX, e.clientY);
+    const code = el?.closest('pre, code');
+    if (code?.textContent?.trim()) return { el: code, what: 'code' };
+    const drawing = el?.closest('svg, canvas');
+    // A small drawing is an icon. Only one with words of its own is worth a word.
+    if (drawing && (drawing.querySelector('text')?.textContent?.trim() || (drawing.tagName === 'CANVAS' && drawing.clientWidth > 200))) return { el: drawing, what: 'drawing' };
+    return undefined;
   }
 
   private near(node: Text, e: MouseEvent): boolean {
@@ -752,6 +867,12 @@ export class LiveEditor {
     if (node.nodeType === 3) {
       const range = d.createRange();
       range.selectNodeContents(node);
+      // A sentence in several pieces is outlined as the one sentence it is.
+      const all = (this.byNode.get(node) || []).find((p) => p.joined)?.joined!.nodes;
+      if (all?.every((n) => n.isConnected)) {
+        range.setStart(all[0], 0);
+        range.setEnd(all[all.length - 1], all[all.length - 1].data.length);
+      }
       r = range.getBoundingClientRect();
     } else r = (node as Element).getBoundingClientRect();
     if (!r.width && !r.height) return null;
@@ -830,8 +951,11 @@ export class LiveEditor {
       return;
     }
     const hit = this.pieceAt(e as MouseEvent);
-    if (!hit || (!hit.piece && !hit.image)) {
-      this.pick(null);
+    const other = this.otherAt(e as MouseEvent);
+    const onWords = !!hit && (!!hit.image || (!!hit.piece && (!!hit.piece.attr || this.near(hit.piece.node as Text, e as MouseEvent))));
+    if (!hit || (!hit.piece && !hit.image) || (other && !onWords)) {
+      const at = other && this.rectOf(other.el);
+      this.pick(at ? { piece: null, rect: at, kind: 'other', other } : null);
       return;
     }
     const node = hit.image || (hit.piece!.attr ? hit.el : hit.piece!.node);
@@ -844,7 +968,7 @@ export class LiveEditor {
     if (p) this.boxes();
     this.picked = p;
     if (this.design && !p) return this.host.onPick(p);
-    this.place(this.pickBox, p ? p.image || (p.piece ? (p.piece.attr ? (p.piece.node as Element) : p.piece.node) : null) : null, 'pick');
+    this.place(this.pickBox, p ? p.image || p.other?.el || (p.piece ? (p.piece.attr ? (p.piece.node as Element) : p.piece.node) : null) : null, 'pick');
     this.host.onPick(p);
   }
 
@@ -856,14 +980,14 @@ export class LiveEditor {
   private refreshBoxes(): void {
     if (this.hovered) this.place(this.box, this.hovered);
     const p = this.picked;
-    if (p) this.place(this.pickBox, p.image || (p.piece ? p.piece.node : null));
+    if (p) this.place(this.pickBox, p.image || p.other?.el || (p.piece ? p.piece.node : null));
     else if (this.marked) this.place(this.pickBox, this.marked);
   }
 
   /** Where a picked thing is on screen, relative to the frame's top left corner. */
   screenRect(p: Picked): { top: number; left: number; width: number; height: number } {
     const w = this.frame.contentWindow!;
-    const node = p.image || (p.piece ? p.piece.node : null);
+    const node = p.image || p.other?.el || (p.piece ? p.piece.node : null);
     const r = (node && this.rectOf(node)) || p.rect;
     return { top: r.top - w.scrollY, left: r.left - w.scrollX, width: r.width, height: r.height };
   }
@@ -909,6 +1033,31 @@ export class LiveEditor {
   /** The wording on this page that cannot be changed here. */
   fixed(): string[] {
     return this.pieces.filter((p) => !p.attr && !p.meta && p.entry === null && !p.candidates.length).map((p) => p.original.trim());
+  }
+
+  /** The pieces that wording is in, for a list of them. */
+  fixedPieces(): Piece[] {
+    return this.pieces.filter((p) => !p.attr && !p.meta && p.entry === null && !p.candidates.length);
+  }
+
+  /** What the site answered when this page was loaded. Nothing is known after the page changed its own address. */
+  status(): number | undefined {
+    const w = this.frame.contentWindow;
+    try {
+      const nav = w?.performance.getEntriesByType('navigation')[0] as (PerformanceNavigationTiming & { responseStatus?: number }) | undefined;
+      return nav?.responseStatus && new URL(nav.name).pathname === w!.location.pathname ? nav.responseStatus : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Bring a piece into view and open it, as if it was clicked. */
+  reveal(p: Piece): void {
+    const el = p.node.nodeType === 3 ? p.node.parentElement : (p.node as Element);
+    if (!el?.isConnected) return;
+    el.scrollIntoView({ block: 'center', behavior: 'instant' as ScrollBehavior });
+    const rect = this.rectOf(p.node);
+    this.pick(rect ? { piece: p, rect, kind: 'text', link: (el.closest('a[href]') as HTMLAnchorElement) || undefined } : null);
   }
 
   /** Settle a piece of wording that appears in several places in the code. */

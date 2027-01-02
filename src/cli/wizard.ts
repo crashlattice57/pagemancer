@@ -2,7 +2,77 @@ import { createInterface } from 'node:readline/promises';
 import { randomBytes } from 'node:crypto';
 import { self } from './self.ts';
 import { applySetup, planSetup, siteMissing, tokenPage, type SetupOptions, type SetupPlan } from './setup.ts';
-import { checkOptions, siteFolder } from './site.ts';
+import { createSourceReader } from '../server/source.ts';
+import { createLocalStorage } from '../server/storage/local.ts';
+import { sayPage, sayWhy } from '../engine/why-words.ts';
+import { siteOrigin } from './compatibility.ts';
+import { detect } from './detect.ts';
+import { checkPages, type PageCheck, type SiteCheck } from './page-report.ts';
+import { checkOptions, readSettings, siteFolder } from './site.ts';
+
+/** How many pages `doctor` opens. */
+function pagesWanted(value: string | boolean | undefined): number {
+  if (value === undefined) return 30;
+  if (value === 'all') return Infinity;
+  if (value === 'none') return 0;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1) throw new Error('Give --pages a number, or the word all or none.');
+  return n;
+}
+
+/** How much of each page can be changed, and why the rest can't. Null for a site whose pages are HTML files: every one is read in full. */
+async function pageReport(dir: string, url: string, most: number): Promise<SiteCheck | null> {
+  const settings = readSettings(dir);
+  const found = detect(dir);
+  if ((settings?.kind ?? (settings?.root === undefined ? found.kind : 'html')) !== 'source') return null;
+  const dirs = Array.isArray(settings?.sourceDirs) ? settings!.sourceDirs as string[] : found.sourceDirs;
+  return checkPages(siteOrigin(url), createSourceReader(createLocalStorage({ dir }), dirs), { most });
+}
+
+const cut = (text: string, most: number) => (text.length > most ? text.slice(0, most - 1) + '…' : text);
+
+/** Exported for its tests. */
+export function pageLines(check: SiteCheck): string[] {
+  const out: string[] = [];
+  const read = check.pages.filter((p) => !p.problem && p.cause?.cause !== 'missing');
+  const total = read.reduce((n, p) => n + p.total, 0);
+  const editable = read.reduce((n, p) => n + p.editable, 0);
+  const wide = Math.min(44, Math.max(8, ...check.pages.map((p) => p.url.length))) + 2;
+  out.push('', `Words on your pages    ${editable} of ${total} pieces of text can be changed`);
+  const old = read.filter((p) => p.cause?.cause === 'older');
+  /** The same words are on many pages (a menu, a footer). Each is explained once. */
+  const told = new Set<string>();
+  for (const p of check.pages) {
+    const name = '  ' + cut(p.url, 44).padEnd(wide);
+    if (p.problem) {
+      out.push(`${name}Not checked. ${p.problem}`);
+      continue;
+    }
+    if (p.cause?.cause === 'missing') {
+      out.push(`${name}The site has no page here.`);
+      continue;
+    }
+    out.push(`${name}${p.editable} of ${p.total}${p.to ? `   leads to ${p.to}` : ''}`);
+    if (p.cause && !(p.cause.cause === 'older' && old.length > 1)) {
+      const said = sayPage(p.cause, p);
+      if (p.cause.cause !== 'mixed') out.push(`      ${said.title}. ${said.text}`, `      ${said.fix}`);
+    }
+    const rest = p.cause && p.cause.cause !== 'mixed' ? [] : p.fixed.filter((f) => f.why !== 'number' && !told.has(f.text));
+    for (const f of rest.slice(0, 3)) {
+      told.add(f.text);
+      out.push(`      “${cut(f.text, 60)}”`, `        ${cut(sayWhy(f), 200)}`);
+    }
+    if (rest.length > 3) out.push(`      and ${rest.length - 3} more`);
+  }
+  if (old.length > 1) {
+    const said = sayPage(old[0].cause!, old[0]);
+    out.push('', `  ${old.length} pages don't match these files. ${said.title}. ${said.text}`, `  ${said.fix}`);
+  }
+  if (check.more) out.push('', `  ${check.more} more ${check.more === 1 ? 'page was' : 'pages were'} not opened. Add --pages all to open every page.`);
+  if (!check.browser) out.push('', '  No Chrome, Edge or Chromium was found, so the pages were read without running them. Set CHROME_PATH to use one.');
+  if (read.some((p: PageCheck) => p.fixed.length)) out.push('', '  Add --json for the whole list.');
+  return out;
+}
 
 function describe(plan: SetupPlan) {
   const git = { local: 'Local repository', github: 'GitHub remote found', missing: 'No repository found' };
@@ -22,6 +92,7 @@ function describe(plan: SetupPlan) {
 export async function runWizard(command: 'setup' | 'doctor', args: string[], flags: Record<string, string | boolean>): Promise<number> {
   checkOptions(command, args, flags);
   const dir = siteFolder(args[0]);
+  const most = pagesWanted(flags.pages);
   const options: SetupOptions = {};
   for (const [key, value] of Object.entries(flags)) {
     if (['mode', 'storage', 'host', 'repo', 'branch', 'url'].includes(key)) Object.assign(options, { [key]: value });
@@ -71,6 +142,8 @@ export async function runWizard(command: 'setup' | 'doctor', args: string[], fla
     const unasked = command === 'setup' && !bad && !reviewOnly && !rl && flags.yes !== true && waiting;
     if (unasked) console.error('Nothing was written, because setup could not ask its questions here. Add --yes to create the listed files, or --dry-run to only review them.');
     if (!flags.json) describe(plan);
+    const report = command === 'doctor' && options.url && most ? await pageReport(dir, options.url, most) : undefined;
+    if (report && !flags.json) console.log(pageLines(report).join('\n'));
     let install = !bad && !reviewOnly && flags.yes === true;
     if (rl && !bad && plan.files.some(file => file.action !== 'keep')) {
       const changes = plan.files.some(file => file.action === 'change');
@@ -78,7 +151,7 @@ export async function runWizard(command: 'setup' | 'doctor', args: string[], fla
     }
     const token = tokenPage(plan);
     const created = install ? applySetup(plan) : [];
-    if (flags.json) console.log(JSON.stringify({ ...plan, created }));
+    if (flags.json) console.log(JSON.stringify({ ...plan, created, ...(report ? { pages: report.pages, morePages: report.more } : {}) }));
     else {
       if (bad) console.log(command === 'doctor' ? '\nResolve the items marked Fix, then run doctor again. Nothing was changed.' : '\nResolve the items marked Fix and run setup again. No files changed.');
       else {
