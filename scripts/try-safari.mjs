@@ -9,6 +9,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { npm } from './npx-archive.mjs';
@@ -33,17 +34,20 @@ async function until(what, why, within = 45_000) {
 }
 
 // ---- The browser, spoken to directly ----
-let driver = process.env.PAGEMANCER_DRIVER;
-if (!driver) {
-  running.push(spawn('safaridriver', ['-p', '4799'], { stdio: 'inherit' }));
-  // Safari's driver answers on the IPv6 address only.
-  driver = 'http://localhost:4799';
+// Safari's driver answers on the IPv6 address only.
+const driver = process.env.PAGEMANCER_DRIVER || 'http://localhost:4799';
+let safari;
+async function startDriver() {
+  if (process.env.PAGEMANCER_DRIVER) return;
+  safari = spawn('safaridriver', ['-p', '4799'], { stdio: 'inherit' });
+  running.push(safari);
   await until(() => fetch(driver + '/status').then(() => true, () => false), "Safari's driver did not start", 60_000);
 }
+await startDriver();
 let session = '';
 async function ask(method, path, body) {
   const res = await fetch(driver + (session ? '/session/' + session : '') + path, {
-    method, headers: { 'content-type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(300_000),
+    method, headers: { 'content-type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(path === '/session' ? 300_000 : 90_000),
   });
   const { value } = await res.json();
   if (!res.ok) throw new Error(`${path}: ${value?.error} ${value?.message}`);
@@ -67,6 +71,19 @@ async function open() {
     }
   }
   if (!phone) await ask('POST', '/window/rect', { width: 1280, height: 900 }).catch(() => {});
+}
+
+/** A fresh browser. After a finger has moved, Safari's driver on an iPhone may never answer again until Safari itself starts over (bugs.webkit.org/322937). */
+async function reopen() {
+  await Promise.race([ask('DELETE', '').catch(() => {}), sleep(5000)]);
+  session = '';
+  if (safari) {
+    safari.kill('SIGKILL');
+    try { execFileSync('xcrun', ['simctl', 'terminate', process.env.PAGEMANCER_SIMULATOR || 'booted', 'com.apple.mobilesafari']); } catch { /* it is not running */ }
+    await sleep(3000);
+    await startDriver();
+  }
+  await open();
 }
 
 let shot = 0;
@@ -169,6 +186,7 @@ async function type(css, text, { clear = true, inside = false } = {}) {
 }
 
 // ---- The editor ----
+let signsInAs = '';
 async function start(dir, port) {
   const env = { ...process.env, SITE_ADMIN_DATA_DIR: join(scratch, 'data-' + port), GIT_AUTHOR_NAME: 'Jane Doe', GIT_COMMITTER_NAME: 'Jane Doe', GIT_AUTHOR_EMAIL: 'jane@example.com', GIT_COMMITTER_EMAIL: 'jane@example.com' };
   const child = spawn(process.execPath, [resolve('dist/cli.mjs'), 'start', dir, '--port', String(port), '--no-open'], { cwd: dir, env, detached: true });
@@ -185,6 +203,7 @@ async function start(dir, port) {
   if (phone) await run('const field = document.querySelector("input[type=password]"); field.type = "text"; field.autocomplete = "off"; field.id = "the-password"');
   // A computer with no name set in Git is asked for one.
   for (const [css, text] of [['input[autocomplete=name]', 'Jane Doe'], ['input.input[type=email]', 'jane@example.com']]) if (await there(css)) await type(css, text);
+  signsInAs = await run('return document.querySelector("input[type=email]")?.value');
   await type(phone ? '#the-password' : 'input[type=password]', 'the-first-one-1');
   await tap('button', '^Create account');
   await tap('button, a', '^Edit the home page');
@@ -215,6 +234,70 @@ async function publish(dir, file, before, now) {
   step('Undo put the file back to the byte');
 }
 
+/** How everything in the page looks, as one string. */
+const LOOK = `[...document.querySelector('iframe.ed-frame').contentDocument.querySelectorAll('body *')].map((e) => { const s = getComputedStyle(e); return [s.color, s.backgroundColor, s.borderRadius, s.padding, s.fontSize].join(); }).join('|')`;
+async function brandDial() {
+  await tap('.dz-tabs *', '^Colors');
+  await tap('.dz-dial', 'Brand');
+  return find('.dz input[type=range]', '', { nth: -1 });
+}
+const along = dial => [to(dial.left + dial.width * 0.3, dial.y), DOWN, to(dial.left + dial.width * 0.6, dial.y, 200), to(dial.left + dial.width * 0.9, dial.y, 200), UP];
+
+/** A finger that moves, on a phone: a swipe over the page, and a dial. The page sends what it saw itself, as the driver may be gone by then. */
+async function fingers() {
+  let told;
+  const ear = createServer((req, res) => {
+    let body = '';
+    req.on('data', part => { body += part; }).on('end', () => { told = JSON.parse(body); res.writeHead(204, { 'access-control-allow-origin': '*' }).end(); });
+  });
+  await new Promise(done => ear.listen(4784, done));
+  const tell = 'const tell = (what) => fetch("http://localhost:4784/", { method: "POST", mode: "no-cors", body: JSON.stringify(what) }); ';
+  const moved = async moves => {
+    told = undefined;
+    await pointer(moves).catch(error => console.log('  (the driver went quiet: ' + error.message + ')'));
+    return until(() => told, 'The page sent nothing back', 30_000);
+  };
+  const back = async () => {
+    await reopen();
+    await ask('POST', '/url', { url: 'http://localhost:4781/pagemancer' });
+    await find('input[type=password]');
+    await run(`fetch('/pagemancer/api/login', { method: 'POST', credentials: 'same-origin', headers: { 'x-site-admin': '1', 'content-type': 'application/json' }, body: JSON.stringify({ email: arguments[0], password: 'the-first-one-1' }) }).then((r) => { window.__in = r.status; }, String)`, signsInAs);
+    assert.equal(await until(() => run('return window.__in'), 'No answer to signing in'), 200);
+    await run('location.hash = "/live/%2F"; location.reload()').catch(() => {});
+    await sleep(2000);
+    await until(() => run('return !!document.querySelector("iframe.ed-frame")?.contentDocument?.querySelector("h1")').catch(() => false), 'The page never showed in the editor', 90_000);
+    await sleep(3500);
+  };
+  try {
+    await back();
+    const at = await find('h1', '', { inside: true });
+    await run(tell + 'const page = document.querySelector("iframe.ed-frame"); const from = page.contentWindow.scrollY; const end = Date.now() + 8000; const look = setInterval(() => { const by = page.contentWindow.scrollY - from; if (!by && Date.now() < end) return; clearInterval(look); setTimeout(() => tell({ by, opened: !!document.querySelector(".live-pop") }), 1200); }, 100)');
+    const swipe = await moved([to(at.x, at.y + 160), DOWN, to(at.x, at.y + 20, 250), UP]);
+    screen('swipe');
+    assert.ok(swipe.by > 20, 'the swipe did not scroll the page');
+    assert.equal(swipe.opened, false, 'a swipe opened something');
+    step(`a swipe scrolls the page (by ${Math.round(swipe.by)}) and opens nothing`);
+
+    await back();
+    await tap('.ed-bar button', '^Design');
+    await sleep(1500);
+    const dial = await brandDial();
+    await run(tell + `const look = () => ${LOOK}; const was = look(); const end = Date.now() + 8000;
+      const wait = setInterval(() => {
+        const followed = look() !== was;
+        if (!followed && Date.now() < end) return;
+        clearInterval(wait);
+        setTimeout(() => { document.querySelector('button.dz-reset').click(); setTimeout(() => tell({ followed, reset: look() === was }), 1500); }, 2500);
+      }, 100)`);
+    const turned = await moved(along(dial));
+    assert.ok(turned.followed, 'The page did not follow the dial');
+    assert.ok(turned.reset, 'Reset did not put the look back');
+    step('a dial moved by a finger changes the page, and Reset puts it back');
+  } finally {
+    ear.close();
+  }
+}
+
 async function components() {
   const dir = join(scratch, 'react');
   cpSync('fixtures/vite-react', dir, { recursive: true, filter: from => !/[\\/](?:node_modules|dist)$/.test(from) });
@@ -227,17 +310,6 @@ async function components() {
   await start(dir, 4781);
   await picture('editor');
 
-  if (phone) {
-    // A swipe scrolls the page and opens nothing.
-    const at = await find('h1', '', { inside: true });
-    const scrolled = () => run('return document.querySelector("iframe.ed-frame").contentWindow.scrollY');
-    const from = await scrolled();
-    await pointer([to(at.x, at.y + 160), DOWN, to(at.x, at.y + 20, 250), UP]);
-    await sleep(1200);
-    assert.notEqual(await scrolled(), from, 'the swipe did not scroll the page');
-    assert.equal(await there('.live-pop'), false, 'a swipe opened something');
-    step('a swipe scrolls the page and opens nothing');
-  }
   await tap('h1', '', { inside: true });
   await find('.live-pop textarea');
   step((phone ? 'a tap' : 'a click') + ' on ordinary words opens them');
@@ -251,18 +323,17 @@ async function components() {
   await tap('h1', '', { inside: true });
   await find('.dz-dial.hit');
   step('with Design open, it jumps to the dials of what you chose');
-  const look = () => run(`return [...document.querySelector('iframe.ed-frame').contentDocument.querySelectorAll('body *')].map((e) => { const s = getComputedStyle(e); return [s.color, s.backgroundColor, s.borderRadius, s.padding, s.fontSize].join(); }).join('|')`);
-  await tap('.dz-tabs *', '^Colors');
-  await tap('.dz-dial', 'Brand');
-  await find('.dz input[type=range]');
-  const was = await look();
-  const dial = await find('.dz input[type=range]', '', { nth: -1 });
-  await pointer([to(dial.left + dial.width * 0.3, dial.y), DOWN, to(dial.left + dial.width * 0.6, dial.y, 200), to(dial.left + dial.width * 0.9, dial.y, 200), UP]);
-  await until(async () => (await look()) !== was, 'The page did not follow the dial');
-  await picture('dial');
-  await tap('button.dz-reset');
-  await until(async () => (await look()) === was, 'Reset did not put the look back');
-  step('a dial changes the page as it moves, and Reset puts it back');
+  if (!phone) {
+    const look = () => run('return ' + LOOK);
+    const dial = await brandDial();
+    const was = await look();
+    await pointer(along(dial));
+    await until(async () => (await look()) !== was, 'The page did not follow the dial');
+    await picture('dial');
+    await tap('button.dz-reset');
+    await until(async () => (await look()) === was, 'Reset did not put the look back');
+    step('a dial changes the page as it moves, and Reset puts it back');
+  }
   await tap('.ed-bar button', '^Edit');
   await publish(dir, file, before, text => text.replace(WAS, 'Parks of the west'));
 }
@@ -292,7 +363,7 @@ try {
   await control();
   await bareField();
   const only = process.argv[3];
-  for (const [name, part] of Object.entries({ 'Vite with React': components, 'Plain HTML': html })) {
+  for (const [name, part] of Object.entries({ 'Vite with React': components, 'Plain HTML': html, ...(phone ? { 'A moving finger, on the React site': fingers } : {}) })) {
     if (only && !name.toLowerCase().includes(only)) continue;
     console.log('\n' + name);
     await part();
