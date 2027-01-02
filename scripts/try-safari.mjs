@@ -76,6 +76,18 @@ async function picture(name) {
   writeFileSync(join(SHOTS, `${process.argv[2]}-${String(++shot).padStart(2, '0')}-${name}.png`), Buffer.from(await ask('GET', '/screenshot'), 'base64'));
 }
 
+/** The whole screen of the Mac, as a person sees it, and a page with nothing of ours on it: they tell a page that is not drawn from a picture that is. */
+async function control() {
+  if (!SHOTS || phone) return;
+  await ask('POST', '/url', { url: 'data:text/html,<body style="background:white"><h1 style="font-size:80px">A plain page</h1>' });
+  await sleep(1500);
+  await picture('plain-page');
+}
+function screen(name) {
+  if (!SHOTS || process.platform !== 'darwin') return;
+  try { execFileSync('screencapture', ['-x', join(SHOTS, `${process.argv[2]}-${String(++shot).padStart(2, '0')}-${name}-screen.png`)], { timeout: 30_000 }); } catch (error) { console.error(String(error)); }
+}
+
 /** In the page: the middle of something on screen, in the editor or in the page it shows. Scrolled to first, and only once it holds still. */
 const FIND = `
   const [css, words, inside, nth] = arguments;
@@ -132,6 +144,9 @@ async function start(dir, port) {
   await run('window.__wrong = []; for (const kind of ["error", "unhandledrejection"]) addEventListener(kind, (e) => __wrong.push(String(e.message || e.reason)));');
   await find('input[type=password]');
   await picture('first-screen');
+  screen('first-screen');
+  // A computer with no name set in Git is asked for one.
+  for (const [css, text] of [['input[autocomplete=name]', 'Jane Doe'], ['input.input[type=email]', 'jane@example.com']]) if (await there(css)) await type(css, text, false);
   await type('input[type=password]', 'the-first-one-1', false);
   await tap('button', '^Create account');
   await tap('button, a', '^Edit the home page');
@@ -226,6 +241,7 @@ async function html() {
 let failed;
 try {
   await open();
+  await control();
   const only = process.argv[3];
   for (const [name, part] of Object.entries({ 'Vite with React': components, 'Plain HTML': html })) {
     if (only && !name.toLowerCase().includes(only)) continue;
@@ -236,6 +252,7 @@ try {
 } catch (error) {
   failed = error;
   await picture('failed').catch(() => {});
+  screen('failed');
   // What the page holds, without the one-time link.
   console.error(await run('return { at: location.pathname + location.hash.replace(/setup.*/, "setup"), ready: document.readyState, visible: document.visibilityState, size: [innerWidth, innerHeight, scrollY, document.documentElement.scrollHeight], wrong: window.__wrong, elements: document.querySelectorAll("body *").length, text: document.body.innerText.slice(0, 600), inputs: [...document.querySelectorAll("input")].map((e) => e.type + ":" + e.value.length) }').catch(String));
   console.error(error);
