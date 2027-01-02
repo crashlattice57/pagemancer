@@ -6,7 +6,7 @@ on:
       version:
         description: Try this released version instead of the code here, such as 0.12.1
         default: ''
-      on:
+      where:
         description: Where to run it, as a list
         default: '["mac", "iphone"]'
 
@@ -15,13 +15,13 @@ permissions:
 
 jobs:
   safari:
-    name: Safari (${{ matrix.on }})
+    name: Safari (${{ matrix.where }})
     runs-on: macos-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        on: ${{ fromJSON(inputs.on) }}
+        where: ${{ fromJSON(inputs.where) }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -38,7 +38,7 @@ jobs:
           rm -rf dist && tar xzf "$RUNNER_TEMP"/pagemancer-*.tgz package/dist && mv package/dist dist && rmdir package
           node dist/cli.mjs --version
       - run: sudo safaridriver --enable
-      - if: matrix.on == 'iphone'
+      - if: matrix.where == 'iphone'
         run: |
           ID=$(xcrun simctl list devices available -j | node -e '
             const { devices } = JSON.parse(require("fs").readFileSync(0, "utf8"));
@@ -50,13 +50,13 @@ jobs:
           xcrun simctl boot "$ID"
           xcrun simctl bootstatus "$ID" -b
           echo "PAGEMANCER_SIMULATOR=$ID" >> "$GITHUB_ENV"
-      - run: npm run try:safari -- ${{ matrix.on }}
+      - run: npm run try:safari -- ${{ matrix.where }}
         env:
           PAGEMANCER_SHOTS: ${{ runner.temp }}/shots
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: safari-${{ matrix.on }}
+          name: safari-${{ matrix.where }}
           path: ${{ runner.temp }}/shots
           retention-days: 14
           if-no-files-found: ignore
