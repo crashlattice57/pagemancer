@@ -1,5 +1,6 @@
 @font-face{font-family:Inter;src:url(@INTER@) format('woff2');font-weight:100 900}
 @font-face{font-family:Grenze;src:url(@GRENZE@) format('woff2');font-weight:400 900}
+@font-face{font-family:Grenze;src:url(@CAPITALS@) format('woff2');font-weight:400 900;unicode-range:U+41-5A}
 :root{color-scheme:light;--ink:#18133f;--muted:#595277;--border:#dccba6;--purple:#5536ce;--sun:#ffc444}
 *{box-sizing:border-box}
 body{margin:0;background:#fbf2df;color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-wrap:anywhere}
