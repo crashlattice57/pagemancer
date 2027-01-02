@@ -33,7 +33,8 @@ type Listener = { type: string; fn: (e: Event) => void; options: unknown };
 
 function fakeWindow(more: Record<string, unknown> = {}) {
   const listeners: Listener[] = [];
-  const frames: FrameRequestCallback[] = [];
+  const frames: { id: number; fn: FrameRequestCallback }[] = [];
+  let asked = 0;
   const win = {
     listeners,
     frames,
@@ -45,13 +46,16 @@ function fakeWindow(more: Record<string, unknown> = {}) {
       if (at >= 0) listeners.splice(at, 1);
     },
     requestAnimationFrame(fn: FrameRequestCallback) {
-      frames.push(fn);
-      return frames.length;
+      frames.push({ id: ++asked, fn });
+      return asked;
     },
-    cancelAnimationFrame(_id: number) {},
+    cancelAnimationFrame(id: number) {
+      const at = frames.findIndex((f) => f.id === id);
+      if (at >= 0) frames.splice(at, 1);
+    },
     /** Let the browser draw one frame. */
     draw() {
-      for (const fn of frames.splice(0)) fn(0);
+      for (const f of frames.splice(0)) f.fn(0);
     },
     ...more,
   };
@@ -237,11 +241,12 @@ test('smooth scrolling lets go of the wheel and never locks the page', () => {
   assert.equal(stops, 0);
   assert.equal(resets, 1);
   // The wheel and touch are taken before the page's scripts see them, and nothing cancels them, so the browser scrolls.
-  assert.deepEqual(win.listeners.map((l) => l.type), ['wheel', 'touchstart', 'touchmove', 'touchend']);
-  for (const l of win.listeners) assert.deepEqual(l.options, { capture: true, passive: true });
+  const taken = win.listeners.filter((l) => l.type !== 'scroll');
+  assert.deepEqual(taken.map((l) => l.type), ['wheel', 'touchstart', 'touchmove', 'touchend']);
+  for (const l of taken) assert.deepEqual(l.options, { capture: true, passive: true });
   let kept = 0;
   let cancelled = 0;
-  win.listeners[0].fn({ stopImmediatePropagation: () => kept++, preventDefault: () => cancelled++ } as unknown as Event);
+  taken[0].fn({ stopImmediatePropagation: () => kept++, preventDefault: () => cancelled++ } as unknown as Event);
   assert.deepEqual([kept, cancelled], [1, 0]);
   held.release();
   assert.deepEqual(lenis.options, { smoothWheel: true, syncTouch: false, lerp: 0.1 });
@@ -258,7 +263,7 @@ test('a loop that keeps asking for the next frame waits until release, and a sin
   win.requestAnimationFrame(loop);
   win.draw();
   assert.equal(turns, 1);
-  const release = holdFrames(win as unknown as Window);
+  const { release } = holdFrames(win as unknown as Window);
   // The request made before holding still runs, and a few more after it.
   for (let i = 0; i < 10; i++) win.draw();
   assert.equal(turns, 5);
@@ -281,6 +286,67 @@ test('a loop that keeps asking for the next frame waits until release, and a sin
   assert.equal(never, 0);
   // The loop carries on from where it was.
   assert.equal(turns, 8);
+});
+
+test('a held page moves while it is scrolled and for a moment after, then is still again', () => {
+  const win = fakeWindow();
+  let time = 1000;
+  let turns = 0;
+  const loop = () => {
+    turns++;
+    win.requestAnimationFrame(loop);
+  };
+  const frames = holdFrames(win as unknown as Window, () => time);
+  win.requestAnimationFrame(loop);
+  for (let i = 0; i < 10; i++) win.draw();
+  assert.equal(turns, 3);
+  // Scrolled: what comes into view gets the time to arrive.
+  frames.breathe(1200);
+  for (let i = 0; i < 10; i++) {
+    time += 100;
+    win.draw();
+  }
+  assert.equal(turns, 13);
+  time += 300;
+  for (let i = 0; i < 10; i++) win.draw();
+  // The time is up: the turn already asked for runs, and the loop is held at the one after it, not three turns later.
+  assert.equal(turns, 14);
+  // A request that waited, was let go and is then called off by the page never runs.
+  let never = 0;
+  const deep = (left: number): number => (left ? win.requestAnimationFrame(() => (waitingId = deep(left - 1))) : win.requestAnimationFrame(() => never++));
+  let waitingId = deep(3);
+  for (let i = 0; i < 4; i++) win.draw();
+  assert.ok(waitingId < 0);
+  frames.breathe(50);
+  win.cancelAnimationFrame(waitingId);
+  win.draw();
+  assert.equal(never, 0);
+  frames.release();
+});
+
+test('holding a page listens for scrolling, and a page that has just arrived may finish coming in', () => {
+  const win = fakeWindow();
+  let turns = 0;
+  const loop = () => {
+    turns++;
+    win.requestAnimationFrame(loop);
+  };
+  const held = holdStill(asDoc(fakeDocument(win)), 60_000);
+  win.requestAnimationFrame(loop);
+  for (let i = 0; i < 10; i++) win.draw();
+  assert.equal(turns, 10);
+  held.release();
+  assert.deepEqual(win.listeners, []);
+
+  turns = 0;
+  const again = holdStill(asDoc(fakeDocument(win)));
+  for (let i = 0; i < 10; i++) win.draw();
+  assert.equal(turns, 4);
+  (win.listeners as Listener[]).find((l) => l.type === 'scroll')!.fn(new Event('scroll'));
+  for (let i = 0; i < 10; i++) win.draw();
+  assert.equal(turns, 14);
+  again.release();
+  assert.deepEqual(win.listeners, []);
 });
 
 test('old scrolling text and drawings that move by their own markup are stopped and started again', () => {

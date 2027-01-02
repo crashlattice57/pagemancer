@@ -7,6 +7,7 @@
  *
  * Sites drive motion in more ways than one, so each way has its own part below: what the browser
  * animates, GSAP and its scroll reveals, smooth scrolling, and loops a script keeps running itself.
+ * The last one is the catch-all: it also stops an animation library that cannot be reached by name.
  */
 
 type Undo = () => void;
@@ -68,6 +69,10 @@ const LOOP = 3;
 const ENDLESS = 1e8;
 /** How often a held page is looked at again, for motion that started since. */
 const LOOK_AGAIN = 400;
+/** How long a held page keeps moving after it was scrolled, so what scrolls into view can finish arriving. */
+const AFTER_SCROLL = 1200;
+/** How long a page that loads while holding is on may take to come in. */
+const ARRIVAL = 2500;
 
 const quietly = (fn: () => void): void => {
   try {
@@ -164,9 +169,13 @@ function holdMarkup(doc: Document): { look: Undo; release: Undo } {
 }
 
 /**
- * GSAP. Its one clock is stopped, which stops everything that never ends. Motion that does end is
- * moved to its end first, or a page caught while it fades in would stay half there. Content that
- * waits for a scroll before it shows is shown, and no longer listens to the scroll until release.
+ * GSAP, on a site where it can be reached: one that loads it with a script tag, or puts it on the
+ * window itself. Its one clock is stopped, which stops everything that never ends. Motion that does
+ * end is moved to its end first, or a page caught while it fades in would stay half there. Content
+ * that waits for a scroll before it shows is shown, and no longer listens to the scroll until release.
+ *
+ * A site that builds GSAP into its own bundles keeps it to itself, and nothing here can reach it.
+ * Such a page is brought to rest by `holdFrames` instead.
  */
 function holdGsap(win: PageWindow): { look: Undo; release: Undo } {
   const undo: Undo[] = [];
@@ -307,47 +316,79 @@ function holdScroll(win: PageWindow): { look: Undo; release: Undo } {
   return { look, release: () => undo.splice(0).reverse().forEach(quietly) };
 }
 
+export interface HeldFrames {
+  /** Let the waiting loops run for this many milliseconds, then hold them again. */
+  breathe(ms: number): void;
+  release(): void;
+}
+
 /**
  * Loops a script keeps going by asking for the next frame from inside the last one: a marquee, a
- * canvas, a cursor trail. A few frames in a row are let through, because plenty of code asks for two
- * to show something once. After that the request waits here until release, which is what a browser
- * does with a tab nobody is looking at, so pages already cope with it.
+ * canvas, a cursor trail, and the one clock an animation library such as GSAP runs everything on.
+ * A few frames in a row are let through, because plenty of code asks for two to show something once.
+ * After that the request waits here until release, which is what a browser does with a tab nobody
+ * is looking at, so pages already cope with it.
+ *
+ * This is the part that works on a site whose animation library cannot be reached from outside,
+ * which is every site that is built into bundles.
  */
-export function holdFrames(win: Window): Undo {
+export function holdFrames(win: Window, clock: () => number = Date.now): HeldFrames {
   const real = win.requestAnimationFrame;
   const cancel = win.cancelAnimationFrame;
-  if (typeof real !== 'function') return () => undefined;
+  if (typeof real !== 'function') return { breathe: () => undefined, release: () => undefined };
   let depth = 0;
   let id = 0;
-  const waiting = new Map<number, FrameRequestCallback>();
-  const ask = (fn: FrameRequestCallback): number => {
-    const mine = depth + 1;
-    if (mine > LOOP) {
-      waiting.set(--id, fn);
-      return id;
-    }
-    return real.call(win, (time) => {
-      const was = depth;
+  let openUntil = 0;
+  const waiting = new Map<number, { fn: FrameRequestCallback; depth: number }>();
+  /** A request that waited and was let go again is known to the page by the number it was given while waiting. */
+  const moved = new Map<number, number>();
+  const run = (fn: FrameRequestCallback, mine: number, was?: number): number => {
+    const given = real.call(win, (time) => {
+      if (was !== undefined) moved.delete(was);
+      const before = depth;
       depth = mine;
       try {
         fn(time);
       } finally {
-        depth = was;
+        depth = before;
       }
     });
+    if (was !== undefined) moved.set(was, given);
+    return given;
+  };
+  const ask = (fn: FrameRequestCallback): number => {
+    const mine = depth + 1;
+    if (mine > LOOP && clock() >= openUntil) {
+      waiting.set(--id, { fn, depth: mine });
+      return id;
+    }
+    return run(fn, mine);
   };
   const drop = (n: number): void => {
-    if (n < 0) waiting.delete(n);
-    else cancel.call(win, n);
+    if (n >= 0) return void cancel.call(win, n);
+    if (waiting.delete(n)) return;
+    const given = moved.get(n);
+    moved.delete(n);
+    if (given !== undefined) cancel.call(win, given);
   };
   win.requestAnimationFrame = ask;
   win.cancelAnimationFrame = drop;
-  return () => {
-    // A script that put its own in place meanwhile keeps it.
-    if (win.requestAnimationFrame === ask) win.requestAnimationFrame = real;
-    if (win.cancelAnimationFrame === drop) win.cancelAnimationFrame = cancel;
-    for (const fn of waiting.values()) real.call(win, fn);
-    waiting.clear();
+  return {
+    breathe(ms) {
+      openUntil = Math.max(openUntil, clock() + ms);
+      const due = [...waiting];
+      waiting.clear();
+      // Each keeps its place in its loop, so it is held again once the time is up.
+      for (const [was, w] of due) run(w.fn, w.depth, was);
+    },
+    release() {
+      // A script that put its own in place meanwhile keeps it.
+      if (win.requestAnimationFrame === ask) win.requestAnimationFrame = real;
+      if (win.cancelAnimationFrame === drop) win.cancelAnimationFrame = cancel;
+      const due = [...waiting];
+      waiting.clear();
+      for (const [was, w] of due) run(w.fn, 0, was);
+    },
   };
 }
 
@@ -358,13 +399,24 @@ export interface Held {
   release(): void;
 }
 
-/** Bring the motion on a page to rest. Call `release` on what is returned to let it go again. */
-export function holdStill(doc: Document): Held {
+/**
+ * Bring the motion on a page to rest. Call `release` on what is returned to let it go again.
+ *
+ * `settle` is how long a page that has only just arrived may keep moving first, so that it finishes
+ * coming in instead of being caught half way.
+ */
+export function holdStill(doc: Document, settle = 0): Held {
   const win = doc.defaultView as PageWindow | null;
   if (!win) return { look: () => undefined, release: () => undefined };
   // GSAP first: a reveal moved to its end may start a CSS transition, which the part after it then settles.
   const parts = [holdGsap(win), holdScroll(win), holdMarkup(doc), holdAnimations(doc)];
   const frames = holdFrames(win);
+  if (settle > 0) frames.breathe(settle);
+  // Content that comes in as it is scrolled to has to be able to come in, or it could never be clicked.
+  // So the page moves while it is being scrolled and for a moment after, and is still the rest of the time.
+  const scrolled = () => frames.breathe(AFTER_SCROLL);
+  const early = { capture: true, passive: true };
+  win.addEventListener('scroll', scrolled, early);
   const look = () => parts.forEach((p) => quietly(p.look));
   const timer = setInterval(look, LOOK_AGAIN);
   let over = false;
@@ -374,7 +426,8 @@ export function holdStill(doc: Document): Held {
       if (over) return;
       over = true;
       clearInterval(timer);
-      quietly(frames);
+      win.removeEventListener('scroll', scrolled, early);
+      quietly(frames.release);
       [...parts].reverse().forEach((p) => quietly(p.release));
     },
   };
@@ -435,7 +488,7 @@ export class PageMotion {
     if (slow) quietly(slow);
     this.doc = doc;
     if (!doc) return;
-    if (this.wanted.still) this.held = holdStill(doc);
+    if (this.wanted.still) this.held = holdStill(doc, ARRIVAL);
     if (this.wanted.rate !== 1) this.slow = setSpeed(doc, this.wanted.rate);
   }
 
