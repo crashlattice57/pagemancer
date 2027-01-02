@@ -49,6 +49,8 @@ jobs:
             console.log(one.udid);')
           xcrun simctl boot "$ID"
           xcrun simctl bootstatus "$ID" -b
+          # Safari's first-start tips lie over the page and hold the keys back.
+          xcrun simctl spawn "$ID" defaults write -g com.apple.TipKit.HideAllTips -bool YES
           echo "PAGEMANCER_SIMULATOR=$ID" >> "$GITHUB_ENV"
       - run: npm run try:safari -- ${{ matrix.where }}
         env:

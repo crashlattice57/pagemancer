@@ -126,10 +126,20 @@ const DOWN = { type: 'pointerDown', button: 0 };
 const UP = { type: 'pointerUp', button: 0 };
 const press = at => pointer([to(at.x, at.y), DOWN, { type: 'pause', duration: 60 }, UP]);
 const tap = async (...args) => press(await find(...args));
-async function type(css, text, clear = true) {
+/** Type into a field, and see that the words went in: a tip of Safari's own can hold the keys back until something else is tapped. */
+async function type(css, text, { clear = true, inside = false } = {}) {
   const el = await ask('POST', '/element', { using: 'css selector', value: css });
-  if (clear) await ask('POST', `/element/${el[KEY]}/clear`, {});
-  await ask('POST', `/element/${el[KEY]}/value`, { text, value: [...text] });
+  const held = () => run('return arguments[0].value ?? arguments[0].textContent', el);
+  for (let left = 4; ; await sleep(1500)) {
+    if (clear) await ask('POST', `/element/${el[KEY]}/clear`, {});
+    await ask('POST', `/element/${el[KEY]}/value`, { text, value: [...text] });
+    await sleep(300);
+    const now = await held();
+    if (now.includes(text)) return;
+    if (!--left) assert.fail(`Typing did not go in: ${css} holds ${now.length} letters`);
+    console.log(`  (typing again in ${css})`);
+    if (!inside) await tap(css);
+  }
 }
 
 // ---- The editor ----
@@ -146,8 +156,8 @@ async function start(dir, port) {
   await picture('first-screen');
   screen('first-screen');
   // A computer with no name set in Git is asked for one.
-  for (const [css, text] of [['input[autocomplete=name]', 'Jane Doe'], ['input.input[type=email]', 'jane@example.com']]) if (await there(css)) await type(css, text, false);
-  await type('input[type=password]', 'the-first-one-1', false);
+  for (const [css, text] of [['input[autocomplete=name]', 'Jane Doe'], ['input.input[type=email]', 'jane@example.com']]) if (await there(css)) await type(css, text);
+  await type('input[type=password]', 'the-first-one-1');
   await tap('button', '^Create account');
   await tap('button, a', '^Edit the home page');
   await until(() => run('return !!document.querySelector("iframe.ed-frame")?.contentDocument?.querySelector("h1")'), 'The page never showed in the editor', 90_000);
@@ -230,7 +240,7 @@ async function html() {
   await until(() => run(`return !!document.querySelector('iframe.ed-frame').contentDocument.querySelector('h1[data-sa-editing]')`), 'The heading did not open for typing');
   step((phone ? 'a tap' : 'a click') + ' on a heading in a plain HTML page opens it for typing');
   await ask('POST', '/frame', { id: await ask('POST', '/element', { using: 'css selector', value: 'iframe.ed-frame' }) });
-  await type('h1[data-sa-editing]', 'Zion', false);
+  await type('h1[data-sa-editing]', 'Zion', { clear: false, inside: true });
   const shown = await run('return document.querySelector("h1").textContent');
   await ask('POST', '/frame', { id: null });
   assert.equal(shown.replace('Zion', ''), WAS);
