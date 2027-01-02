@@ -1,0 +1,243 @@
+// The editor in real Safari: tap words, type, publish, undo, and turn a design dial. On a Mac, and by touch on an iPhone simulator.
+//
+//   npm run build && npm run try:safari -- mac
+//   npm run build && npm run try:safari -- iphone
+//
+// It needs a Mac with Safari's driver switched on (safaridriver --enable), and Xcode for the iPhone. Every touch goes through
+// Apple's own touch handling, which is what Playwright's WebKit on Linux only imitates.
+// PAGEMANCER_SHOTS names a folder for pictures. PAGEMANCER_DRIVER and PAGEMANCER_CAPABILITIES try this script with another browser.
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { npm } from './npx-archive.mjs';
+
+const phone = process.argv[2] === 'iphone';
+if (!phone && process.argv[2] !== 'mac') throw new Error('Say which one: mac or iphone.');
+const SHOTS = process.env.PAGEMANCER_SHOTS;
+const WAS = 'Geysers, granite and sandstone';
+const KEY = 'element-6066-11e4-a52e-4f735466cecf';
+const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'pagemancer-safari-')));
+const sleep = ms => new Promise(done => setTimeout(done, ms));
+const step = text => console.log('  ' + text);
+const running = [];
+const git = (dir, ...args) => execFileSync('git', ['-c', 'user.name=Jane Doe', '-c', 'user.email=jane@example.com', ...args], { cwd: dir, encoding: 'utf8' }).trim();
+
+async function until(what, why, within = 45_000) {
+  for (const end = Date.now() + within; ; await sleep(250)) {
+    const got = await what();
+    if (got) return got;
+    if (Date.now() > end) assert.fail(why);
+  }
+}
+
+// ---- The browser, spoken to directly ----
+let driver = process.env.PAGEMANCER_DRIVER;
+if (!driver) {
+  running.push(spawn('safaridriver', ['-p', '4799'], { stdio: 'inherit' }));
+  driver = 'http://127.0.0.1:4799';
+  await sleep(2000);
+}
+let session = '';
+async function ask(method, path, body) {
+  const res = await fetch(driver + (session ? '/session/' + session : '') + path, {
+    method, headers: { 'content-type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(300_000),
+  });
+  const { value } = await res.json();
+  if (!res.ok) throw new Error(`${path}: ${value?.error} ${value?.message}`);
+  return value;
+}
+const run = (script, ...args) => ask('POST', '/execute/sync', { script, args });
+
+async function open() {
+  const caps = process.env.PAGEMANCER_CAPABILITIES ? JSON.parse(process.env.PAGEMANCER_CAPABILITIES)
+    : phone ? { browserName: 'Safari', platformName: 'iOS', 'safari:useSimulator': true, 'safari:deviceType': 'iPhone', ...(process.env.PAGEMANCER_SIMULATOR ? { 'safari:deviceUDID': process.env.PAGEMANCER_SIMULATOR } : {}) }
+    : { browserName: 'safari' };
+  for (let left = 3; ; await sleep(5000)) {
+    try {
+      const made = await ask('POST', '/session', { capabilities: { alwaysMatch: caps } });
+      session = made.sessionId;
+      step(`${made.capabilities.browserName} ${made.capabilities.browserVersion} on ${made.capabilities.platformName}`);
+      break;
+    } catch (error) {
+      console.error(String(error));
+      if (!--left) throw error;
+    }
+  }
+  if (!phone) await ask('POST', '/window/rect', { width: 1280, height: 900 }).catch(() => {});
+}
+
+let shot = 0;
+async function picture(name) {
+  if (!SHOTS) return;
+  mkdirSync(SHOTS, { recursive: true });
+  writeFileSync(join(SHOTS, `${process.argv[2]}-${String(++shot).padStart(2, '0')}-${name}.png`), Buffer.from(await ask('GET', '/screenshot'), 'base64'));
+}
+
+/** In the page: the middle of something on screen, in the editor or in the page it shows. Scrolled to first, and only once it holds still. */
+const FIND = `
+  const [css, words, inside, nth] = arguments;
+  const frame = document.querySelector('iframe.ed-frame');
+  const doc = inside ? frame?.contentDocument : document;
+  if (!doc) return null;
+  const all = [...doc.querySelectorAll(css)].filter((e) => (!words || new RegExp(words).test((e.textContent || '').trim() + '|' + (e.getAttribute('aria-label') || ''))) && e.getClientRects().length);
+  const el = nth === -1 ? all.at(-1) : all[nth || 0];
+  if (!el || el.disabled) return null;
+  let r = el.getBoundingClientRect();
+  const view = doc.defaultView;
+  if (r.top < 60 || r.bottom > view.innerHeight - 60) el.scrollIntoView({ block: 'center', behavior: 'instant' });
+  r = el.getBoundingClientRect();
+  const from = inside ? frame.getBoundingClientRect() : { left: 0, top: 0 };
+  const scale = inside ? from.width / view.innerWidth : 1;
+  return { x: from.left + (r.left + r.width / 2) * scale, y: from.top + (r.top + r.height / 2) * scale, left: from.left + r.left * scale, width: r.width * scale, text: el.textContent.trim().slice(0, 80) };`;
+async function find(css, words = '', { inside = false, nth = 0, within } = {}) {
+  let last = '';
+  return until(async () => {
+    const at = await run(FIND, css, words, inside, nth);
+    const now = JSON.stringify(at);
+    const still = at && now === last;
+    last = now;
+    return still && at;
+  }, `Not on the screen: ${css} ${words}`, within);
+}
+const there = async (css, words = '', inside = false) => !!(await run(FIND, css, words, inside, 0));
+
+async function pointer(moves) {
+  const kind = phone ? 'touch' : 'mouse';
+  await ask('POST', '/actions', { actions: [{ type: 'pointer', id: kind, parameters: { pointerType: kind }, actions: moves }] });
+  await ask('DELETE', '/actions').catch(() => {});
+}
+const to = (x, y, duration = 0) => ({ type: 'pointerMove', duration, x: Math.round(x), y: Math.round(y), origin: 'viewport' });
+const DOWN = { type: 'pointerDown', button: 0 };
+const UP = { type: 'pointerUp', button: 0 };
+const press = at => pointer([to(at.x, at.y), DOWN, { type: 'pause', duration: 60 }, UP]);
+const tap = async (...args) => press(await find(...args));
+async function type(css, text, clear = true) {
+  const el = await ask('POST', '/element', { using: 'css selector', value: css });
+  if (clear) await ask('POST', `/element/${el[KEY]}/clear`, {});
+  await ask('POST', `/element/${el[KEY]}/value`, { text, value: [...text] });
+}
+
+// ---- The editor ----
+async function start(dir, port) {
+  const env = { ...process.env, SITE_ADMIN_DATA_DIR: join(scratch, 'data-' + port), GIT_AUTHOR_NAME: 'Jane Doe', GIT_COMMITTER_NAME: 'Jane Doe', GIT_AUTHOR_EMAIL: 'jane@example.com', GIT_COMMITTER_EMAIL: 'jane@example.com' };
+  const child = spawn(process.execPath, [resolve('dist/cli.mjs'), 'start', dir, '--port', String(port), '--no-open'], { cwd: dir, env, detached: true });
+  running.push(child);
+  let said = '';
+  for (const out of [child.stdout, child.stderr]) out.on('data', text => { said += text; });
+  const link = await until(() => /http:\S+#\/setup\/\S+/.exec(said)?.[0], 'The editor never started', 120_000).catch(error => { throw new Error(error.message + '\n' + said); });
+  await ask('POST', '/url', { url: link });
+  await find('input[type=password]');
+  await type('input[type=password]', 'the-first-one-1', false);
+  await tap('button', '^Create account');
+  await tap('button, a', '^Edit the home page');
+  await until(() => run('return !!document.querySelector("iframe.ed-frame")?.contentDocument?.querySelector("h1")'), 'The page never showed in the editor', 90_000);
+  await sleep(3500);
+}
+
+async function publish(dir, file, before, now) {
+  await tap('.ed-bar button', '^Publish');
+  await find('[role=dialog]', 'Only on this computer');
+  await picture('review');
+  await tap('[role=dialog] button', '^(Publish|Save)', { nth: -1 });
+  await find('[role=dialog]', 'Saved on this computer');
+  assert.deepEqual(git(dir, 'show', '--numstat', '--format=', 'HEAD').split('\n'), [`1\t1\t${file}`], 'one line of one file');
+  assert.equal(readFileSync(join(dir, file), 'utf8'), now(before));
+  step('published: one commit, one line');
+  await tap('[role=dialog] button', 'History and undo');
+  await tap('article.item button', '^Undo');
+  await tap('[role=dialog] button', '^Undo', { nth: -1 });
+  await until(() => readFileSync(join(dir, file), 'utf8') === before, 'Undo did not put the file back');
+  step('Undo put the file back to the byte');
+}
+
+async function components() {
+  const dir = join(scratch, 'react');
+  cpSync('fixtures/vite-react', dir, { recursive: true, filter: from => !/[\\/](?:node_modules|dist)$/.test(from) });
+  // A port of its own, so a sample that is already running is left alone.
+  for (const name of ['package.json', 'vite.config.ts']) writeFileSync(join(dir, name), readFileSync(join(dir, name), 'utf8').replaceAll('4721', '4783'));
+  git(dir, 'init', '-q', '-b', 'main'); git(dir, 'add', '-A'); git(dir, 'commit', '-qm', 'The site as it is today');
+  npm(['ci', '--no-fund', '--no-audit'], dir);
+  const file = 'src/Home.tsx';
+  const before = readFileSync(join(dir, file), 'utf8');
+  await start(dir, 4781);
+  await picture('editor');
+
+  if (phone) {
+    // A swipe scrolls the page and opens nothing.
+    const at = await find('h1', '', { inside: true });
+    await pointer([to(at.x, at.y + 160), DOWN, to(at.x, at.y + 20, 250), UP]);
+    await sleep(1200);
+    assert.equal(await there('.live-pop'), false, 'a swipe opened something');
+    step('a swipe opens nothing');
+  }
+  await tap('h1', '', { inside: true });
+  await find('.live-pop textarea');
+  step((phone ? 'a tap' : 'a click') + ' on ordinary words opens them');
+  await type('.live-pop textarea', 'Parks of the west');
+  await until(() => there('h1', '^Parks of the west', true), 'The page did not follow the typing');
+  await picture('typing');
+  await tap('.live-pop button', '^Done');
+
+  await tap('.ed-bar button', '^Design');
+  await sleep(1500);
+  await tap('h1', '', { inside: true });
+  await find('.dz-dial.hit');
+  step('with Design open, it jumps to the dials of what you chose');
+  const look = () => run(`return [...document.querySelector('iframe.ed-frame').contentDocument.querySelectorAll('body *')].map((e) => { const s = getComputedStyle(e); return [s.color, s.backgroundColor, s.borderRadius, s.padding, s.fontSize].join(); }).join('|')`);
+  await tap('.dz-tabs *', '^Colors');
+  await tap('.dz-dial', 'Brand');
+  await find('.dz input[type=range]');
+  const was = await look();
+  const dial = await find('.dz input[type=range]', '', { nth: -1 });
+  await pointer([to(dial.left + dial.width * 0.3, dial.y), DOWN, to(dial.left + dial.width * 0.6, dial.y, 200), to(dial.left + dial.width * 0.9, dial.y, 200), UP]);
+  await until(async () => (await look()) !== was, 'The page did not follow the dial');
+  await picture('dial');
+  await tap('button.dz-reset');
+  await until(async () => (await look()) === was, 'Reset did not put the look back');
+  step('a dial changes the page as it moves, and Reset puts it back');
+  await tap('.ed-bar button', '^Edit');
+  await publish(dir, file, before, text => text.replace(WAS, 'Parks of the west'));
+}
+
+async function html() {
+  const dir = join(scratch, 'html');
+  cpSync('fixtures/static-html/site', dir, { recursive: true, filter: from => !/[\\/](?:api|vercel\.json)$/.test(from) });
+  git(dir, 'init', '-q', '-b', 'main'); git(dir, 'add', '-A'); git(dir, 'commit', '-qm', 'The site as it is today');
+  const file = 'index.html';
+  const before = readFileSync(join(dir, file), 'utf8');
+  await start(dir, 4782);
+  await tap('h1', '', { inside: true });
+  await until(() => run(`return !!document.querySelector('iframe.ed-frame').contentDocument.querySelector('h1[data-sa-editing]')`), 'The heading did not open for typing');
+  step((phone ? 'a tap' : 'a click') + ' on a heading in a plain HTML page opens it for typing');
+  await ask('POST', '/frame', { id: await ask('POST', '/element', { using: 'css selector', value: 'iframe.ed-frame' }) });
+  await type('h1[data-sa-editing]', 'Zion', false);
+  const shown = await run('return document.querySelector("h1").textContent');
+  await ask('POST', '/frame', { id: null });
+  assert.equal(shown.replace('Zion', ''), WAS);
+  await picture('html-typing');
+  await publish(dir, file, before, text => text.replace(WAS, shown));
+}
+
+let failed;
+try {
+  await open();
+  const only = process.argv[3];
+  for (const [name, part] of Object.entries({ 'Vite with React': components, 'Plain HTML': html })) {
+    if (only && !name.toLowerCase().includes(only)) continue;
+    console.log('\n' + name);
+    await part();
+  }
+  console.log(`\nThe editor works in Safari on ${phone ? 'an iPhone simulator' : 'a Mac'}.`);
+} catch (error) {
+  failed = error;
+  await picture('failed').catch(() => {});
+  console.error(error);
+} finally {
+  if (session) await ask('DELETE', '').catch(() => {});
+  for (const child of running) try { child.spawnargs.includes('start') ? process.kill(-child.pid, 'SIGTERM') : child.kill(); } catch { /* it has ended */ }
+  await sleep(1000);
+  rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 });
+}
+process.exit(failed ? 1 : 0);

@@ -1,0 +1,59 @@
+name: Safari
+# Started by hand, before a release that changes the editor. Real Safari on a Mac, and by touch in the iPhone simulator.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Try this released version instead of the code here, such as 0.12.1
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  safari:
+    name: Safari (${{ matrix.on }})
+    runs-on: macos-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [mac, iphone]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - if: inputs.version != ''
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          npm pack "pagemancer@$VERSION" --pack-destination "$RUNNER_TEMP"
+          rm -rf dist && tar xzf "$RUNNER_TEMP"/pagemancer-*.tgz package/dist && mv package/dist dist && rmdir package
+          node dist/cli.mjs --version
+      - run: sudo safaridriver --enable
+      - if: matrix.on == 'iphone'
+        run: |
+          ID=$(xcrun simctl list devices available -j | node -e '
+            const { devices } = JSON.parse(require("fs").readFileSync(0, "utf8"));
+            const all = Object.entries(devices).filter(([os]) => /iOS/.test(os)).sort(([a], [b]) => b.localeCompare(a, "en", { numeric: true }));
+            const [os, list] = all.find(([, l]) => l.some((d) => /^iPhone/.test(d.name)));
+            const one = list.find((d) => /^iPhone/.test(d.name));
+            console.error(os.split(".").pop(), one.name);
+            console.log(one.udid);')
+          xcrun simctl boot "$ID"
+          xcrun simctl bootstatus "$ID" -b
+          echo "PAGEMANCER_SIMULATOR=$ID" >> "$GITHUB_ENV"
+      - run: npm run try:safari -- ${{ matrix.on }}
+        env:
+          PAGEMANCER_SHOTS: ${{ runner.temp }}/shots
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: safari-${{ matrix.on }}
+          path: ${{ runner.temp }}/shots
+          retention-days: 14
+          if-no-files-found: ignore
