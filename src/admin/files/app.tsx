@@ -55,6 +55,10 @@ function App() {
   const dirty = (edit !== undefined && draft !== values[edit]) || (saved ? saved.some((v,i) => v !== values[i]) : changes.length > 0);
   const sheet = !!doc && !doc.source;
 
+  async function sample() {
+    try { open(await openSource('index.html', SAMPLE)); setOnPage(true); } catch { setError('Couldn’t open the sample. Try a page file.'); }
+  }
+  useEffect(() => { if (location.hash === '#sample') void sample(); }, []);
   useEffect(() => {
     if (!dirty) return;
     const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
@@ -139,10 +143,10 @@ function App() {
         <div class="actions">
           <button class="primary" disabled={busy} onClick={()=>folder.current?.click()}>Open website folder</button>
           <button disabled={busy} onClick={()=>zip.current?.click()}>Open ZIP</button>
+          <button disabled={busy} onClick={sample}>Try a sample page</button>
         </div>
         <div class="actions secondary">
           <button disabled={busy} onClick={() => pick('open')}>Open a file</button>
-          <button disabled={busy} onClick={async () => { try { open(await openSource('index.html', SAMPLE)); setOnPage(true); } catch { setError('Couldn’t open the sample. Try a page file.'); } }}>Try a sample page</button>
         </div>
         {reports}
         <p class="muted">Use Open a file for one page or a .pagemancer wording sheet. You can edit a copy without signing in. Publishing requires access to your host.</p>
@@ -174,7 +178,7 @@ function App() {
         </div>
       </div> : <>
         {onPage !== undefined && <div class="switch"><button aria-pressed={onPage} onClick={() => setOnPage(true)}>On the page</button><button aria-pressed={!onPage} onClick={() => setOnPage(false)}>As a list</button></div>}
-        {onPage ? <p>This is a sample. Click any words to change them, then choose Review.</p> : <><p>{sheet ? 'Choose a line to edit. Review your changes, then return the updated sheet.' : 'Select a line to edit it. This list skips words stored in scripts, data lists or other files.'}</p>
+        {onPage ? <p>This is a sample. Click any words and a small box opens to change them. Then choose Review.</p> : <><p>{sheet ? 'Choose a line to edit. Review your changes, then return the updated sheet.' : 'Select a line to edit it. This list skips words stored in scripts, data lists or other files.'}</p>
         <input type="search" aria-label="Find wording" placeholder="Find wording" value={query} onInput={e => { setQuery(e.currentTarget.value); setLimit(size); }} />
         {!sheet && <details><summary>Work with someone else</summary>
           <p>A wording sheet contains this filename, the editable words and your edits. Check the wording before sharing. The other person can open it here without your code.</p>
