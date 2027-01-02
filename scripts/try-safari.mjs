@@ -126,20 +126,45 @@ const DOWN = { type: 'pointerDown', button: 0 };
 const UP = { type: 'pointerUp', button: 0 };
 const press = at => pointer([to(at.x, at.y), DOWN, { type: 'pause', duration: 60 }, UP]);
 const tap = async (...args) => press(await find(...args));
-/** Type into a field, and see that the words went in: a tip of Safari's own can hold the keys back until something else is tapped. */
-async function type(css, text, { clear = true, inside = false } = {}) {
-  const el = await ask('POST', '/element', { using: 'css selector', value: css });
-  const held = () => run('return arguments[0].value ?? arguments[0].textContent', el);
-  for (let left = 4; ; await sleep(1500)) {
-    if (clear) await ask('POST', `/element/${el[KEY]}/clear`, {});
-    await ask('POST', `/element/${el[KEY]}/value`, { text, value: [...text] });
-    await sleep(300);
-    const now = await held();
-    if (now.includes(text)) return;
-    if (!--left) assert.fail(`Typing did not go in: ${css} holds ${now.length} letters`);
-    console.log(`  (typing again in ${css})`);
-    if (!inside) await tap(css);
+/** The ways to type, the most like a person first: the driver's own, one key at a time, and the words handed to the field as a keyboard's suggestion is. */
+const TYPING = {
+  "the driver's typing": (el, text) => ask('POST', `/element/${el[KEY]}/value`, { text, value: [...text] }),
+  'single keys': async (el, text) => {
+    await ask('POST', '/actions', { actions: [{ type: 'key', id: 'keys', actions: [...text].flatMap(value => [{ type: 'keyDown', value }, { type: 'keyUp', value }]) }] });
+    await ask('DELETE', '/actions').catch(() => {});
+  },
+  'words handed over': (el, text) => run('arguments[0].focus(); document.execCommand("insertText", false, arguments[1])', el, text),
+};
+let typing = Object.keys(TYPING)[0];
+const held = el => run('return arguments[0].value ?? arguments[0].textContent', el);
+
+/** Which way of typing reaches a page with nothing of ours on it. The rest of the run types that way. */
+async function bareField() {
+  const works = [];
+  for (const way of Object.keys(TYPING)) {
+    await ask('POST', '/url', { url: 'data:text/html,<meta name=viewport content="width=device-width"><input style="margin:150px 20px;font-size:30px;width:250px">' });
+    await tap('input');
+    await sleep(800);
+    const el = await ask('POST', '/element', { using: 'css selector', value: 'input' });
+    await TYPING[way](el, 'Zion').catch(error => console.log('  ' + way + ': ' + error.message));
+    await sleep(500);
+    if (await held(el) === 'Zion') works.push(way);
   }
+  screen('bare-field');
+  step('on a bare page, these reach the field: ' + (works.join(', ') || 'none'));
+  assert.ok(works.length, 'Nothing can be typed in this browser, on any page');
+  typing = works[0];
+}
+
+/** Tap a field, type, and see that the words went in. */
+async function type(css, text, { clear = true, inside = false } = {}) {
+  if (!inside) await tap(css);
+  const el = await ask('POST', '/element', { using: 'css selector', value: css });
+  if (clear) await ask('POST', `/element/${el[KEY]}/clear`, {});
+  // Clearing takes the cursor out of the field.
+  if (clear && typing !== Object.keys(TYPING)[0]) await tap(css);
+  await TYPING[typing](el, text);
+  await until(async () => (await held(el)).includes(text), `Typing did not go in: ${css}`, 5000);
 }
 
 // ---- The editor ----
@@ -252,6 +277,7 @@ let failed;
 try {
   await open();
   await control();
+  await bareField();
   const only = process.argv[3];
   for (const [name, part] of Object.entries({ 'Vite with React': components, 'Plain HTML': html })) {
     if (only && !name.toLowerCase().includes(only)) continue;

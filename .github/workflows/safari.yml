@@ -47,6 +47,8 @@ jobs:
             const one = list.find((d) => /^iPhone/.test(d.name));
             console.error(os.split(".").pop(), one.name);
             console.log(one.udid);')
+          # With a hardware keyboard connected, the simulator drops what the driver types.
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
           xcrun simctl boot "$ID"
           xcrun simctl bootstatus "$ID" -b
           # Safari's first-start tips lie over the page and hold the keys back.
