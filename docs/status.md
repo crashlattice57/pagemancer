@@ -99,7 +99,7 @@ The account you make stays on your computer. If you forget its password, run `np
 
 ## Known limits
 
-- Content that comes from a database or another service can't be changed by clicking. Neither can wording the code builds from scratch. When the code fills a name or a number into a sentence, you can change the words around it, and the filled-in part stays. The editor says what it found when you click something it can't change, and offers **Ask for a change**.
+- Content that comes from a database or another service can't be changed by clicking. Neither can wording the code builds from scratch. When the code fills a name or a number into a sentence, you can change the words around it, and the filled-in part stays. The editor says what it found when you click something it can't change, and offers **Ask for a change**. A sentence the code puts together away from the page's own markup can only be published by an owner.
 - A publish also saves other website files that changed in the folder outside the editor, as a separate commit named "Code update". In a project that has never committed its `package-lock.json`, the first publish adds that file this way. Undo takes back your edit and leaves that commit.
 - `setup` doesn't recognize a site that deploys to GitHub Pages. It plans a server of your own, which GitHub Pages can't run. Follow [the steps for a host that can't run code](install.md#a-site-on-a-host-that-cannot-run-code) for those sites.
 - A real deployment on Vercel has not been run yet. Netlify and Cloudflare Pages were run with one plain HTML site each.

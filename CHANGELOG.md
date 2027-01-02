@@ -11,6 +11,7 @@ More words open for editing, and the editor says why the rest don't.
   - words the site shows with curly quotes, longer dashes or in capitals
   - prices and counts kept as numbers in a data file. They take digits only
   - text bound in a Vue template, and Markdown around a `{{ value }}`
+- People with the editor role can change filled-in sentences, bound text and prices where the code plainly puts them on a page. Where the code uses the same kind of text for something else, such as a database query or a cookie setting, publishing it takes an owner.
 - Click words that still can't be changed, and the editor says what it found: the file and the line when they are in the files, or that they aren't there at all. **Ask for a change** opens with that filled in. Owners can also choose **Copy for your coding agent**.
 - When something is wrong with a whole page, one notice over the page says so, with what to do. Examples: the files are an older version of the site, the words are in a folder the settings leave out, or the site has the page twice.
 - "18 of 24 pieces of text can be changed here" is now a button. It lists the other six, with the reason for each. Press one to go to it on the page.
