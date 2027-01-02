@@ -507,8 +507,8 @@ export async function wordingOf(file: string): Promise<string | undefined> {
   return (await post<{ content: string }>('source/apply', { path: file, edits: list })).content;
 }
 
-/** A draft with no wording to read back piece by piece: a page made here, or a plain HTML page. */
-const wordless = (d: Draft) => (d.baseSha === null && d.shape === undefined) || /\.html?$/i.test(d.path);
+/** A draft with no wording to read back piece by piece: a page made here, a plain HTML page, or a stylesheet with a new design value. */
+const wordless = (d: Draft) => (d.baseSha === null && d.shape === undefined) || /\.(?:html?|css)$/i.test(d.path);
 
 /**
  * Read one draft's wording changes back from the site and fold in a code change that landed since.
