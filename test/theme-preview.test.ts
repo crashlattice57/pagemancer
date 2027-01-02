@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { confirmDials, declarations, needs, pageDials, searchable, ThemePreview, themeUse, variablesFor } from '../src/admin/editor/theme-preview.ts';
+import { confirmDials, declarations, dialsFor, needs, pageDials, searchable, shownAt, ThemePreview, themeUse, variablesFor } from '../src/admin/editor/theme-preview.ts';
 import { themeVariables } from '../src/engine/theme.ts';
 import { el, keyframes, layer, locked, media, page, rule, sheet } from './fake-page.ts';
 
@@ -303,4 +303,93 @@ test('a rule written out by the browser is split into its values', () => {
     ['content', '":"'],
   ]);
   assert.deepEqual(declarations(''), []);
+});
+
+test('while a value is dragged the page\'s own easing is off, so it shows on the next frame', () => {
+  const p = page([el('h1')]);
+  const preview = new ThemePreview();
+  preview.attach(p.doc);
+  const brand = themeVariables({ path: 'src/app.css', content: ':root { --brand: #1f6f43; }' })[0];
+  // Nothing is being tried, so nothing is put on the page.
+  preview.follow(true);
+  assert.equal(tried(p).length, 0);
+  assert.equal(preview.set(brand, '#0a4'), null);
+  assert.equal(tried(p)[0].textContent, '*,*::before,*::after{transition:none!important}\n:root{--brand: #0a4 !important}');
+  preview.follow(false);
+  assert.equal(tried(p)[0].textContent, ':root{--brand: #0a4 !important}');
+});
+
+/** A page with a button, and a browser that works each property out from the value a variable has last been given. */
+function buttonPage() {
+  const css = ':root { --brand: #153d35; --accent: #924024; --text: #222222; --radius: 1rem; --time: 300ms; --edge: #cccccc; }';
+  const list = themeVariables({ path: 'src/app.css', content: css });
+  const button = el('a', { class: 'button' });
+  const card = el('article', {}, [el('p'), button]);
+  const far = el('a', { class: 'button low' });
+  const p = page(
+    [el('h1'), card, far],
+    [
+      sheet([
+        rule(':root', '--brand: #153d35; --accent: #924024; --text: #222222; --radius: 1rem; --time: 300ms; --edge: #cccccc;'),
+        rule('body', 'color: var(--text);'),
+        rule('a', 'color: var(--accent);'),
+        rule('.button', 'color: white; background: var(--brand); border-radius: var(--radius); border-color: var(--edge); transition: background var(--time);'),
+        rule('.button:hover', 'background: var(--accent);'),
+      ]),
+    ],
+  );
+  const last = (name: string): string => {
+    const text = p.head.children.filter((e) => e.hasAttribute('data-sa-ui')).map((e) => e.textContent).join('');
+    const found = [...text.matchAll(new RegExp(name + ':\\s*([^!}]+)', 'g'))].pop();
+    return found ? found[1].trim() : 'own';
+  };
+  const asked: string[] = [];
+  p.computed = (e, drawn, prop) => {
+    if (drawn) return prop === 'content' ? 'none' : '';
+    asked.push(`${e.localName} ${prop}`);
+    if (e.matches('.button')) {
+      // The mouse is on the button, so its background is the color it has while pointed at.
+      if (prop === 'background') return `hover ${last('--accent')}`;
+      if (prop === 'color') return 'white';
+      if (prop === 'border-radius') return last('--radius');
+      // The border is not drawn, so its color changes nothing to see.
+      if (prop === 'border-color') return last('--edge');
+      if (prop === 'border-style') return 'none';
+    }
+    if (prop === 'color') return e.localName === 'a' ? last('--accent') : last('--text');
+    return '';
+  };
+  return { p, list, button, far, asked };
+}
+
+test('a tapped thing gets the controls that change it as the page stands, its own first', () => {
+  const { p, list, button, asked } = buttonPage();
+  const use = themeUse(p.doc, list.map((v) => v.name));
+  const dials = pageDials(p.doc, list, use);
+  asked.length = 0;
+  // The corners and the time of its own rule. Not the link color its own rule overrules, not the text
+  // color of the page around it, not a border that is not drawn, and not the color it only has while
+  // the mouse is on it, although that is the color showing at this moment.
+  assert.deepEqual(dialsFor(p.doc, button, dials, use).map((d) => d.variable.name), ['--radius', '--time']);
+  // Only the button was asked, and only about what its rules build from a variable.
+  assert.deepEqual([...new Set(asked)].filter((a) => !a.startsWith('html ')).sort(), ['a background', 'a border-color', 'a border-radius', 'a border-style', 'a color']);
+  assert.equal(p.head.children.filter((e) => e.hasAttribute('data-sa-ui')).length, 0);
+  // A paragraph takes its color from the page around it.
+  assert.deepEqual(dialsFor(p.doc, p.body.querySelector('p')! as unknown as Element, dials, use).map((d) => d.variable.name), ['--text']);
+  assert.deepEqual(dialsFor(p.doc, button, [], use), []);
+});
+
+test('the things one control changes are found, so one of them can be brought into view', () => {
+  const { p, list, button, far } = buttonPage();
+  const use = themeUse(p.doc, list.map((v) => v.name));
+  const dials = pageDials(p.doc, list, use);
+  const shows = (name: string) => shownAt(p.doc, dials.find((d) => d.variable.name === name)!, use).map((e) => (e as unknown as { localName: string }).localName + (e === (far as unknown as Element) ? ' low' : ''));
+  assert.deepEqual(shows('--radius'), ['a', 'a low']);
+  // The page's text color shows on the body. The buttons set their own.
+  assert.deepEqual(shows('--text'), ['body']);
+  // A border that is not drawn shows nowhere, and a time cannot be seen in one instant.
+  assert.deepEqual(shows('--edge'), []);
+  assert.deepEqual(shows('--time'), []);
+  assert.equal(p.head.children.filter((e) => e.hasAttribute('data-sa-ui')).length, 0);
+  assert.equal(button.isConnected, true);
 });

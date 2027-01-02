@@ -102,6 +102,10 @@ export class FakeElement {
     return this.attrs.get('id') ?? '';
   }
 
+  get tagName(): string {
+    return this.localName.toUpperCase();
+  }
+
   get isConnected(): boolean {
     let top: FakeElement = this;
     while (top.parentElement) top = top.parentElement;

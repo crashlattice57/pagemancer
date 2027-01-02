@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { changeName, colorDial, dialName, fontFamilies, fontLabel, builtFont, movementChoices, rangeFor, rgbToOklch, oklchToRgb, tabOf, thingName, TABS } from '../src/admin/dials.ts';
+import { changeName, colorDial, designChanges, dialName, fontFamilies, fontLabel, builtFont, movementChoices, rangeFor, rgbToOklch, oklchToRgb, tabOf, thingName, TABS } from '../src/admin/dials.ts';
 import { themeValueProblem, themeVariables } from '../src/engine/theme.ts';
 
 const names = 'variable|token|css|property|selector';
@@ -232,4 +232,19 @@ test('a kind of movement is chosen by what it looks like, and the site\'s own st
     assert.equal(themeValueProblem({ name: '--ease', kind: 'easing' }, c.value), null);
     assert.doesNotMatch(c.label, /ease|bezier|linear/i);
   }
+});
+
+test('a change to a stylesheet is read back as named design values, with a dot for each color', () => {
+  const before = ':root {\n  --brand: #153d35;\n  --radius: 1rem;\n  --card: 210 40% 98%;\n}\n@media (prefers-color-scheme: dark) {\n  :root { --brand: #7fd1b9; }\n}\nh1 { color: var(--brand) }\n';
+  const after = before.replace('#153d35', '#151e3d').replace('1rem', '0.8rem').replace('210 40% 98%', '210 40% 90%').replace('#7fd1b9', '#9fe0cc');
+  const changes = designChanges('src/style.css', before, after)!;
+  assert.deepEqual(changes.map((c) => `${c.name}: ${c.was} to ${c.now}`), ['Brand color: #153d35 to #151e3d', 'Corners: 1rem to 0.8rem', 'Card color: 210 40% 98% to 210 40% 90%', 'Brand color, dark: #7fd1b9 to #9fe0cc']);
+  // Each color comes with something a browser can draw, also when the site writes three bare numbers.
+  assert.deepEqual(changes.map((c) => [c.wasColor, c.nowColor]), [['hsl(168 48.78% 16.08%)', 'hsl(226.5 48.78% 16.08%)'], [undefined, undefined], ['hsl(210 40% 98%)', 'hsl(210 40% 90%)'], ['hsl(162.44 47.13% 65.88%)', 'hsl(161.54 51.18% 75.1%)']]);
+  assert.equal(before.slice(changes[1].start, changes[1].start + 4), '1rem');
+  for (const c of changes) assert.doesNotMatch(c.name, new RegExp(names, 'i'));
+  // Anything else changed too, or nothing at all: not a design change.
+  assert.equal(designChanges('src/style.css', before, after.replace('h1 {', 'h2 {')), null);
+  assert.equal(designChanges('src/style.css', before, before), null);
+  assert.equal(designChanges('src/style.css', before, before.replace('#153d35', 'red; } body { display: none')), null);
 });
