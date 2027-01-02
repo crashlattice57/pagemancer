@@ -292,7 +292,7 @@ test('a value can never leave its own line, start a rule or bring in something f
   for (const [name, value] of bad) {
     const said = themeValueProblem(of(name), value);
     assert.equal(typeof said, 'string', `${name}: ${JSON.stringify(value)} is turned away`);
-    assert.doesNotMatch(said!, /[—]|token|declaration|syntax|CSS|parse/i, 'said in plain words');
+    assert.doesNotMatch(said!, /\u2014|token|declaration|syntax|CSS|parse/i, 'said in plain words');
     assert.throws(() => writeThemeValue(css, of(name), value), ThemeError, `${name}: ${JSON.stringify(value)} is not written`);
   }
   const good: [string, string][] = [
