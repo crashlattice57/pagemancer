@@ -1,5 +1,19 @@
 # Changes
 
+## 0.11.0
+
+Owners can adjust the site's look.
+
+- **Design**, in the top bar of the live editor, opens a strip of dials under the page: colors, fonts, spacing, corner roundness and motion timings. The page follows a dial while you drag it, and stays in view above the strip. Only owners see **Design**, on sites built from components.
+- A dial exists for each value the site's stylesheet sets once as a variable on `:root`, or in a Tailwind `@theme` block, and the open page shows. A value written straight into a rule gets none. Neither does a shadow, a color that only shows while something is pointed at, or a font the page doesn't already load. A site with no such values gets a short note that says what to ask its developer for, and `docs/for-coding-agents.md` has the line to paste.
+- Tap anything on the page while the strip is open. The strip goes to the dials that change it, marks them, and says what you tapped, for example "Button". Close the strip to click words again.
+- Pick a dial whose change is further down the page, and the page moves to where it shows.
+- **Hold to see before** shows the page as it is published for as long as you press it, with the mouse, a finger or the space bar. **Reset** puts one dial back.
+- A changed dial is an unpublished change like any other. **Review and publish** lists it as, for example, "Brand color" with the old and the new value, and you can leave it out or discard it there. Publishing writes the new value in the form the site already uses, so hex stays hex and rem stays rem, as one changed line in the stylesheet. History shows the same names, and Undo works as it does for wording.
+- On a site with a dark set of values, the dials change whichever set the page is showing.
+- **Hold still**, in the same bar, pauses a page's animations and smooth scrolling while you work. You can still scroll, click and edit. Everyone who edits has it.
+- The Vite with React sample names its colors, heading font, corner radius, spacing and one motion time, so there is a page to try the dials on.
+
 ## 0.10.2
 
 No change to the editor. This release corrects the guides and the page npm shows.

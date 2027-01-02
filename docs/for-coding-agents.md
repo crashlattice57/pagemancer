@@ -13,6 +13,7 @@ Paste the block below into the project's `AGENTS.md` or `CLAUDE.md`.
 - Give each section its own element or component on the page, next to the others. Owners can then rearrange them.
 - Keep one file per page, named in the framework's folder routes or once in the route list. Owners can then copy and delete pages.
 - Keep text the owner should be able to change as plain text: in the markup, in a string, or in a JSON, YAML or Markdown file. A sentence glued together from several values in code cannot be edited by clicking.
+- Keep colors, fonts, spacing, corner radius and motion timings as CSS variables on `:root` in the stylesheet, and use those variables in the rules. The owner can then adjust each one under Design. A value written straight into a rule can only be changed in code.
 - Reformatting a whole file is fine. The owner's unpublished edits are carried over to the new version.
 - Pictures the owner uploads go to the media folder named in the admin settings. Do not rename or tidy that folder without checking where the files are used.
 - Do not edit or delete `site-admin.config.json`, the configured editor route or function, or the `site-admin-state` branch.
