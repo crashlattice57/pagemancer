@@ -8,6 +8,7 @@ import type { PagePosts } from '../../engine/posts.ts';
 import type { PageText, SourceEntry } from '../../engine/live-types.ts';
 import type { Around } from '../../engine/template-words.ts';
 import { locate, perform, type PartStep, type Pin, type Pins } from './parts.ts';
+import { stillPage, worthReading, type StillPage } from './motion.ts';
 
 export interface Piece {
   /** The text node or (for alt, placeholder, link address ...) the element that carries this text. */
@@ -72,6 +73,8 @@ export interface LiveHost {
   frameFor?(url: string): string;
   /** What has to finish before a page is loaded, or null. It never fails. */
   before?(): Promise<void> | null;
+  /** A page is in the frame and ready to be worked on. Called once for each page that loads. */
+  onDocument?(doc: Document): void;
 }
 
 const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'TEXTAREA', 'IFRAME', 'CODE', 'PRE', 'SVG', 'svg']);
@@ -215,6 +218,23 @@ export class LiveEditor {
     }
   }
 
+  /** The page in the frame, for the design controls that try values on it. Null while nothing is loaded. */
+  get page(): Document | null {
+    const d = this.doc;
+    return d && d === this.attached ? d : null;
+  }
+
+  /**
+   * Say that the page's motion is being held still, or has been let go. While it is held, changes the
+   * page makes to itself no longer set off a fresh reading unless they bring in something new.
+   */
+  setStill(on: boolean): void {
+    if (on === !!this.still) return;
+    this.still = on ? stillPage() : null;
+    // Whatever was passed over while it was held is read now.
+    if (!on) this.rescanSoon(0);
+  }
+
   private watchLocation(): void {
     const w = this.frame.contentWindow;
     if (!w) return;
@@ -235,6 +255,7 @@ export class LiveEditor {
     }
   }
 
+  private still: StillPage | null = null;
   private detachDoc: (() => void)[] = [];
 
   private detach(): void {
@@ -302,8 +323,12 @@ export class LiveEditor {
     for (const t of ['click', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'submit', 'auxclick', 'dblclick']) on(t, (e: Event) => this.onPointer(e));
     on('scroll', () => this.refreshBoxes(), this.frame.contentWindow!);
     on('resize', () => this.refreshBoxes(), this.frame.contentWindow!);
-    const mo = new MutationObserver(() => {
-      if (!this.own) this.rescanSoon(350);
+    const mo = new MutationObserver((records) => {
+      if (this.own) return;
+      if (!this.still) return this.rescanSoon(350);
+      // A page held still is only read again for content that is new to it, not for a marquee or letters being shuffled.
+      const wait = worthReading(records, this.still);
+      if (wait !== null) this.rescanSoon(wait);
     });
     mo.observe(d.body, { childList: true, subtree: true, characterData: true });
     this.detachDoc.push(() => mo.disconnect());
@@ -315,6 +340,8 @@ export class LiveEditor {
       this.pickBox?.remove();
     });
     this.setMode(this.mode);
+    if (this.still) this.still = stillPage();
+    this.host.onDocument?.(d);
     this.lastUrl = '';
     this.watchLocation();
     // Give the page a moment to finish starting up before reading it, then read it once more when it has settled.
