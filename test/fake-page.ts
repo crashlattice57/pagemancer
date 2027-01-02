@@ -154,7 +154,7 @@ export class FakeElement {
       if (a.op === '=' && have !== a.value) return false;
       if (a.op === '*=' && !have.includes(a.value!)) return false;
     }
-    return c.is.every((list) => this.matches(list)) && !c.not.some((list) => this.matches(list));
+    return c.is.every((list) => this.matches(list)) && !c.not.some((list) => list === '*' || this.matches(list));
   }
 
   matches(selector: string): boolean {
@@ -170,6 +170,11 @@ export class FakeElement {
       };
       return from(this, compounds.length - 1);
     });
+  }
+
+  closest(selector: string): FakeElement | null {
+    for (let at: FakeElement | null = this; at; at = at.parentElement) if (at.matches(selector)) return at;
+    return null;
   }
 
   querySelectorAll(selector: string): FakeElement[] {
@@ -207,6 +212,8 @@ export interface FakePage {
   /** Media conditions that hold. Everything else does not. */
   holds: Set<string>;
   searches: string[];
+  /** What the browser would say a property of an element comes to. Set by the test. */
+  computed: (el: FakeElement, drawn: string | null, prop: string) => string;
 }
 
 export function page(body: FakeElement[], styleSheets: unknown[] = [], htmlAttrs: Record<string, string> = {}): FakePage {
@@ -215,13 +222,23 @@ export function page(body: FakeElement[], styleSheets: unknown[] = [], htmlAttrs
   const html = el('html', htmlAttrs, [head, bodyEl]);
   const holds = new Set<string>(['screen', '(min-width: 768px)']);
   const searches: string[] = [];
+  const fake = { computed: (_el: FakeElement, _drawn: string | null, _prop: string): string => '' };
   const within = (selector: string) => [html, ...html.getElementsByTagName('*')].filter((e) => e.matches(selector));
   const doc = {
     documentElement: html,
     head,
     body: bodyEl,
     styleSheets,
-    defaultView: { matchMedia: (text: string) => ({ matches: holds.has(text) }), performance },
+    defaultView: {
+      matchMedia: (text: string) => ({ matches: holds.has(text) }),
+      performance,
+      getComputedStyle: (e: FakeElement, drawn?: string | null) => ({
+        get content() {
+          return drawn ? fake.computed(e, drawn, 'content') : 'normal';
+        },
+        getPropertyValue: (prop: string) => fake.computed(e, drawn ?? null, prop),
+      }),
+    },
     createElement: (tag: string) => el(tag),
     getElementsByTagName: () => [html, ...html.getElementsByTagName('*')],
     querySelectorAll: within,
@@ -230,5 +247,19 @@ export function page(body: FakeElement[], styleSheets: unknown[] = [], htmlAttrs
       return within(selector)[0] ?? null;
     },
   };
-  return { doc: doc as unknown as Document, html, head, body: bodyEl, styleSheets, holds, searches };
+  return {
+    doc: doc as unknown as Document,
+    html,
+    head,
+    body: bodyEl,
+    styleSheets,
+    holds,
+    searches,
+    get computed() {
+      return fake.computed;
+    },
+    set computed(fn) {
+      fake.computed = fn;
+    },
+  };
 }

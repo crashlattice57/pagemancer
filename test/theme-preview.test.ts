@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { declarations, needs, pageDials, searchable, ThemePreview, themeUse, variablesFor } from '../src/admin/editor/theme-preview.ts';
+import { confirmDials, declarations, needs, pageDials, searchable, ThemePreview, themeUse, variablesFor } from '../src/admin/editor/theme-preview.ts';
 import { themeVariables } from '../src/engine/theme.ts';
 import { el, keyframes, layer, locked, media, page, rule, sheet } from './fake-page.ts';
 
@@ -148,7 +148,8 @@ test('an element is mapped to the variables that affect it', () => {
   const use = themeUse(p.doc);
   const button = p.body.querySelector('.btn')!;
   // "--btn-bg" is built from "--brand", so changing either changes the button.
-  assert.deepEqual(variablesFor(button as unknown as Element, use).own, ['--btn-bg', '--brand', '--ring', '--halo']);
+  // The motion it runs is described elsewhere, and its variable counts for the button all the same.
+  assert.deepEqual(variablesFor(button as unknown as Element, use).own, ['--btn-bg', '--brand', '--ring', '--halo', '--glow']);
   const title = variablesFor(p.body.querySelector('.title') as unknown as Element, use);
   assert.deepEqual(title.own, ['--wide', '--nested']);
   assert.deepEqual(title.inherited, ['--ink']);
@@ -173,6 +174,109 @@ test('controls are offered for what this page shows, in the version it is showin
   assert.deepEqual(dials(page([el('a')], [sheet([rule(':root', '--brand: #1f6f43;'), rule('a', 'color: #1f6f43;')])])), []);
 });
 
+test('a page-wide value that a part of the page overrules everywhere it is used gets no control', () => {
+  const css = ':root { --ink: #111111; --paper: #ffffff; --accent: #b00020; --btn: var(--accent); --edge: #cccccc; }';
+  const list = themeVariables({ path: 'src/app.css', content: css });
+  const rules = [
+    rule(':root', '--ink: #111111; --paper: #ffffff; --accent: #b00020; --btn: var(--accent); --edge: #cccccc;'),
+    // One section of the page has its own palette.
+    rule('.home', '--ink: #222222; --accent: #1f6f43; --edge: #dddddd;'),
+    rule('.home h2', 'color: var(--ink);'),
+    rule('.cta', 'background: var(--btn); border-color: var(--edge);'),
+    rule('footer p', 'background: var(--paper);'),
+  ];
+  const body = () => [el('section', { class: 'home' }, [el('h2'), el('a', { class: 'cta' })]), el('footer', {}, [el('p')])];
+  const p = page(body(), [sheet(rules)]);
+  const use = themeUse(p.doc, list.map((v) => v.name));
+  assert.deepEqual([...use.used].sort(), ['--accent', '--btn', '--edge', '--ink', '--paper']);
+  // "--ink" and "--edge" are only used inside the section that sets its own. "--accent" is too, but the
+  // button color is built from it at the top of the page, so the page-wide value is the one that shows.
+  assert.deepEqual([...use.overruled].sort(), ['--edge', '--ink']);
+  assert.deepEqual(pageDials(p.doc, list, use).map((d) => d.variable.name), ['--paper', '--accent', '--btn']);
+  // The same styles on a page where something outside the section uses it too.
+  const wider = page(body(), [sheet([...rules, rule('footer p', 'color: var(--ink);')])]);
+  assert.deepEqual([...themeUse(wider.doc).overruled], ['--edge']);
+  // Written on an element outside the section.
+  const inline = page([...body(), el('hr', { style: 'border-color: var(--edge)' })], [sheet(rules)]);
+  assert.deepEqual([...themeUse(inline.doc).overruled], ['--ink']);
+});
+
+test('each control is seen to change the page before it is offered, without a flicker', () => {
+  const css = ':root { --brand: #1f6f43; --radius: 8px; --ring: #d4a017; --lead: 1.5; --pulse: #b00020; --odd: url(leaf.svg); }';
+  const list = themeVariables({ path: 'src/app.css', content: css });
+  const p = page(
+    [el('a', { class: 'btn' }), el('p')],
+    [
+      sheet([
+        rule(':root', '--brand: #1f6f43; --radius: 8px; --ring: #d4a017; --lead: 1.5; --pulse: #b00020; --odd: url(leaf.svg); --btn-bg: var(--brand);'),
+        rule('.btn', 'background: var(--btn-bg); border-radius: var(--radius); animation: 1s ease 0s infinite normal none running pulse;'),
+        rule('.btn:hover', 'outline-color: var(--ring);'),
+        rule('p', 'line-height: var(--lead); list-style-image: var(--odd);'),
+        rule('p::after', 'color: var(--brand);'),
+        keyframes('pulse', ['color: var(--pulse);']),
+      ]),
+    ],
+  );
+  const probe = () => p.head.children.filter((e) => e.hasAttribute('data-sa-ui')).map((e) => e.textContent).join('');
+  const asked: string[] = [];
+  p.computed = (e, drawn, prop) => {
+    if (e.localName === 'html') {
+      asked.push(probe());
+      return '';
+    }
+    if (drawn) return prop === 'content' ? 'none' : '';
+    asked.push(`${e.localName} ${prop}`);
+    // The button's background follows "--brand" through "--btn-bg". Its corners are set by a stronger rule, so "--radius" changes nothing.
+    if (e.localName === 'a' && prop === 'background') return probe().includes('--brand:') ? 'probe' : 'rgb(31, 111, 67)';
+    if (e.localName === 'a' && prop === 'border-radius') return '0px';
+    if (e.localName === 'p' && prop === 'line-height') return probe().includes('--lead:') ? '10px' : '24px';
+    return '';
+  };
+  const use = themeUse(p.doc, list.map((v) => v.name));
+  const dials = pageDials(p.doc, list, use);
+  assert.deepEqual(dials.map((d) => d.variable.name), ['--brand', '--radius', '--ring', '--lead', '--pulse', '--odd']);
+  const sure = confirmDials(p.doc, dials, use);
+  // Seen to change, or motion taken on trust, first. Then what could not be tried: shown on pointing only, or of a kind with no second value.
+  assert.deepEqual(sure.map((d) => `${d.variable.name}${d.proven ? ' proven' : ''}`), ['--brand proven', '--lead proven', '--pulse proven', '--ring', '--odd']);
+  // Only the elements the rules apply to were asked, and only about the properties that use the variable.
+  assert.deepEqual([...new Set(asked.filter((a) => !a.includes('{')))].sort(), ['a background', 'a border-radius', 'p color', 'p line-height']);
+  // The values were taken back while easing was still off, and nothing is left on the page.
+  assert.deepEqual(asked.filter((a) => a.includes('{')), ['*,*::before,*::after{transition:none!important}']);
+  assert.equal(probe(), '');
+  assert.equal(dials[0].proven, undefined);
+  // Nothing to try: the list comes back as it is.
+  assert.deepEqual(confirmDials(p.doc, [], use), []);
+});
+
+test('a variable is not credited with a change that another variable made', () => {
+  const list = themeVariables({ path: 'src/app.css', content: ':root { --clay: #28513d; --signal: #102b25; --edge: #d5ddd9; }' });
+  // One rule builds "--signal" from "--clay", and a later one gives "--signal" a color of its own, which wins.
+  const rules = [rule(':root', '--clay: #28513d; --signal: var(--clay); --edge: #d5ddd9;'), rule(':root', '--signal: #102b25;'), rule('a', 'color: var(--signal);')];
+  for (let i = 0; i < 9; i++) rules.push(rule(`.row${i}`, 'border-color: var(--edge);'));
+  const p = page([el('a'), ...Array.from({ length: 9 }, (_, i) => el('div', { class: `row${i}` }))], [sheet(rules)]);
+  const probe = () => p.head.children.filter((e) => e.hasAttribute('data-sa-ui')).map((e) => e.textContent).join('');
+  p.computed = (e, drawn, prop) => {
+    if (drawn) return prop === 'content' ? 'none' : '';
+    if (e.localName === 'a' && prop === 'color') return probe().includes('--signal:') ? 'probe' : 'rgb(16, 43, 37)';
+    // Only the last of the nine rows is not overruled by a stronger rule.
+    if (e.matches('.row8') && prop === 'border-color') return probe().includes('--edge:') ? 'probe' : 'rgb(213, 221, 217)';
+    return 'same';
+  };
+  const use = themeUse(p.doc, list.map((v) => v.name));
+  const dials = pageDials(p.doc, list, use);
+  assert.deepEqual(dials.map((d) => d.variable.name), ['--clay', '--signal', '--edge']);
+  // "--clay" is tried again on its own and changes nothing. "--edge" shows no change in the first rules, and does in a later one.
+  assert.deepEqual(confirmDials(p.doc, dials, use).map((d) => d.variable.name), ['--signal', '--edge']);
+  // The color of a border that is not drawn can change without anything to see.
+  p.computed = (e, drawn, prop) => {
+    if (drawn) return prop === 'content' ? 'none' : '';
+    if (prop === 'border-style') return 'none';
+    return prop === 'border-color' && probe().includes('--edge:') ? 'probe' : 'same';
+  };
+  assert.deepEqual(confirmDials(p.doc, dials, use).map((d) => d.variable.name), []);
+  assert.equal(probe(), '');
+});
+
 test('selectors are read for what they cannot match without', () => {
   assert.deepEqual(needs('.card > h2.title'), ['.card', '.title', 'h2']);
   assert.deepEqual(needs('.md\\:p-4:hover'), ['.md:p-4']);
@@ -182,7 +286,10 @@ test('selectors are read for what they cannot match without', () => {
   assert.deepEqual(needs(':root'), []);
   assert.deepEqual(needs('*'), []);
   assert.deepEqual(searchable('.btn:hover::after'), { plain: '.btn:hover', loose: '.btn' });
-  assert.deepEqual(searchable('::selection'), { plain: '*', loose: '*' });
+  // Selected text is only there while someone selects it.
+  assert.deepEqual(searchable('::selection'), { plain: ':not(*)', loose: '*' });
+  assert.deepEqual(searchable('p::selection'), { plain: ':not(*)', loose: 'p' });
+  assert.deepEqual(searchable('li::marker'), { plain: 'li', loose: 'li' });
   assert.deepEqual(searchable('.list > :focus'), { plain: '.list > :focus', loose: '.list > *' });
   assert.deepEqual(searchable('.hover\\:bg:hover'), { plain: '.hover\\:bg:hover', loose: '.hover\\:bg' });
   assert.deepEqual(searchable('.a:before'), { plain: '.a', loose: '.a' });
