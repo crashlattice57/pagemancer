@@ -665,6 +665,11 @@ test('sizes, pickers and tables: a price is never taken for the one of something
   only(priced("export const t = { name: 'Park shirt', price: 22, sizes: [{ size: 'S', price: 22 }, { size: 'M', price: 24 }] };", ['Park shirt', 'S', '$22', 'M', '$24']), [2, 3]);
   // A short word above the cards is not one of them.
   assert.deepEqual(priced(list('name', [['Day pass', 26.75], ['Season pass', 1300]]), ['Zion', 'Day pass', '$26.75', 'Season pass', '$1,300']), [1, 2]);
+  // Nor are the letters of a heading that comes in one by one.
+  const code = list('name', [['Day pass', 26.75], ['Season pass', 1300]]);
+  const { entries } = buildIndex([file('src/t.ts', code), file('src/a.tsx', 'export const A = () => <h1>Wide skies</h1>;')]);
+  const shown = page([...'Wideskies'], 'Day pass', '$26.75', 'Season pass', '$1,300');
+  assert.deepEqual(matchWords(shown, entries).results.flatMap((r) => (r.entry !== null && entries[r.entry].kind === 'number' ? [entries[r.entry].text] : [])), ['26.75', '1300']);
   // One price after all the names: whichever is picked.
   assert.deepEqual(priced(list('name', [['Small', 25], ['Medium', 25], ['Large', 25]]), ['Small', 'Medium', 'Large', '$25']), [null]);
   assert.deepEqual(priced(list('name', [['Adult', 12], ['Senior', 8], ['Student', 8]]), ['Adult', 'Senior', 'Student', '$8']), [null]);

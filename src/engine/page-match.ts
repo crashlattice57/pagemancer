@@ -440,7 +440,7 @@ function matchOnce(page: PlacedText[], entries: SourceEntry[], options?: Options
   });
 
   // A price or a count. The same number can be anywhere, so it is only taken from the record of the words it stands with.
-  if (numbers.size) for (const [i, [id, m]] of pairNumbers(page, results, entries, usable, (i) => open(i) && plain(i) && !held.has(i))) {
+  if (numbers.size) for (const [i, [id, m]] of pairNumbers(page, results, entries, usable, held, (i) => open(i) && plain(i) && !held.has(i))) {
     results[i] = { entry: id, candidates: [] };
     texts[i] = { kind: 'text', text: entries[id].text };
     around.set(i, { lead: m[1], trail: m[3], number: m[2] });
@@ -533,7 +533,7 @@ function recordsIn(entries: SourceEntry[], file: string) {
  * near to the next card's number as to its own. A wrong guess changes the price of something else, so a number is only
  * taken from a name when nothing unknown stands between them, and when no other reading of the cards around it fits.
  */
-function pairNumbers(page: PlacedText[], results: MatchResult[], entries: SourceEntry[], usable: (id: number) => boolean, free: (i: number) => boolean) {
+function pairNumbers(page: PlacedText[], results: MatchResult[], entries: SourceEntry[], usable: (id: number) => boolean, held: Set<number>, free: (i: number) => boolean) {
   type Rec = ReturnType<typeof recordsIn>[number];
   const say = (i: number) => page[i].attr !== 'href' && page[i].attr !== 'src';
   const number = page.map((p) => (p.kind === 'text' ? NUMBER.exec(p.text) : null));
@@ -543,6 +543,8 @@ function pairNumbers(page: PlacedText[], results: MatchResult[], entries: Source
     const id = results[i].entry;
     // "$29 per month" and "128 reviews" are numbers. "Week pass (7 days)" and "3 Day pass" can be names.
     const named = (p.text.match(/\p{L}+/gu) ?? []).some((w) => !PRICED.test(w) && !MONEY.test(w) && !(number[i] && fields.has(stem(w)))) || (!number[i] && /\p{N}/u.test(p.text));
+    // The letters of an animated heading are one text, and the first of them stands for it.
+    if (id === null && held.has(i)) return null;
     if (id === null) return say(i) && (results[i].candidates.length || named) ? 'stop' : null;
     if (!say(i) || entries[id].kind === 'number') return null;
     const all = recordsIn(entries, entries[id].file);
