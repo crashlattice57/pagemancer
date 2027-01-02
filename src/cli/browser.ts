@@ -52,8 +52,8 @@ export async function openBrowser(path: string): Promise<Browser> {
     process.exit(signal === 'SIGINT' ? 130 : 143);
   };
   process.once('exit', leave);
-  process.once('SIGINT', interrupted);
-  process.once('SIGTERM', interrupted);
+  process.on('SIGINT', interrupted);
+  process.on('SIGTERM', interrupted);
   const waiting = new Map<number, { done: (v: any) => void; fail: (e: Error) => void }>();
   const loads = new Map<string, () => void>();
   /** What each page is still fetching. A dev server can take its time over the first visit. */

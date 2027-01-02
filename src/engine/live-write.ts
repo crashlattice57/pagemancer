@@ -101,7 +101,7 @@ function markdown(content: string, { entry, newText: typed }: Edit): string {
   const escaped = newText.replace(/[\\*_`[\]<>~|()]/g, (char, i: number) => {
     if (char === '\\') return /[\\*_`[\]<>~|()]/.test(newText[i + 1] ?? '') ? '\\\\' : char;
     if (char === '(' || char === ')') return url ? '\\' + char : char;
-    if (char === '~' && newText[i + 1] !== '~') return char;
+    if (char === '~' && newText[i + 1] !== '~' && newText[i - 1] !== '~') return char;
     if (raw[i] === char && entry.text[i] === char && raw[i - 1] !== '\\') return char;
     return '\\' + char;
   });

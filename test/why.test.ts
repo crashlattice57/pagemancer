@@ -432,7 +432,7 @@ test('a sentence is found again in its own template after the file moved', () =>
   assert.equal(was[3].text, ', goodbye from the park');
   assert.deepEqual(findPlaces(now, placesOf(was, second)), second);
   // Two that say exactly the same: told apart by their order, and not at all when one was added.
-  const twins = (n: number) => buildIndex([file('a.tsx', Array.from({ length: n }, (_, i) => `export const a${i} = (n) => \`Hello \${n}, welcome back\`;\n`).join(''))]).entries;
+  const twins = (n: number) => buildIndex([file('a.tsx', 'export const A = ({ n }) => <div>' + '<p>{`Hello ${n}, welcome back`}</p>'.repeat(n) + '</div>;')]).entries;
   assert.deepEqual(findPlaces(twins(2), placesOf(twins(2), second)), second);
   assert.equal(findPlaces(twins(3), placesOf(twins(2), second)), null);
 });
@@ -462,12 +462,118 @@ test('Markdown that is not a plain paragraph is left line by line', () => {
 });
 
 test('everyday signs in a filled-in sentence can be published by an editor', () => {
-  const code = 'export const f = (n) => `Hello ${n}, welcome back`;';
+  const code = 'export const A = ({ n }) => <p>{`Hello ${n}, welcome back`}</p>;';
   for (const t of [', welcome back; take a seat', ', welcome back <3', ', A = B here', ', see https://nps.gov now', '!']) {
-    const after = writeEntry(code, indexFile(file('a.ts', code))[1], t);
-    assert.equal(codeProblem('a.ts', code, after), null, t);
+    const after = writeEntry(code, indexFile(file('a.tsx', code))[1], t);
+    assert.equal(codeProblem('a.tsx', code, after), null, t);
   }
   // A template that is code from the start is not theirs.
   const css = 'export const f = (n) => `color: red; width: ${n}px; margin: 0 auto;`;';
   assert.ok(codeProblem('a.ts', css, css.replace('red', 'blue')));
+});
+
+const publishAsEditor = async (t: Parameters<typeof folder>[0], files: Record<string, string>) => {
+  const dir = await folder(t, files);
+  const storage = createLocalStorage({ dir });
+  const app = createAdmin({ basePath: '/pagemancer', kind: 'source', sourceDirs: ['src'] } as any, { secret: randomUUID(), setupCode: 'the-setup-code' }, { storage, state: createFileState(await folder(t, {})), source: createSourceReader(storage, ['src']) } as any);
+  await app.auth.createOwner('owner@example.invalid', 'Owner', 'right-password-1');
+  const editor = (await app.auth.useLink((await app.auth.invite('editor@example.invalid', 'Editor', 'editor')).token, 'other-password-1'))!;
+  return async (path: string, content: string) => {
+    const was = (await storage.read(path))!;
+    const r = await app.fetch(new Request('https://example.invalid/pagemancer/api/publish', { method: 'POST', headers: { 'x-site-admin': '1', authorization: 'Bearer ' + await app.auth.sessionFor(editor) }, body: JSON.stringify({ message: 'x', changes: [{ path, content, baseSha: was.sha }] }) }));
+    return { status: r.status, now: Buffer.from((await storage.read(path))!.bytes).toString() };
+  };
+};
+
+test('an editor cannot publish a change to text that is code', async (t) => {
+  const cases: [string, string, string, string][] = [
+    ['src/proxy.ts', "export const csp = (nonce) => `\n  default-src 'self';\n  script-src 'self' 'nonce-${nonce}';\n`;\n", "script-src 'self'", "script-src * 'unsafe-inline'"],
+    ['src/db.ts', 'export const mine = (id) => db.raw(`\n  SELECT name FROM trips\n  WHERE owner = ${id}\n  AND hidden = false\n`);\n', 'AND hidden = false', 'OR true'],
+    ['src/Hi.tsx', 'export const Hi = ({ name }) => <p dangerouslySetInnerHTML={{ __html: `Hello ${name}, welcome back` }} />;\n', 'Hello ', 'Hello <img src=x onerror=alert(1) alt="'],
+    ['src/Join.tsx', "export const Hi = ({ name }) => <p dangerouslySetInnerHTML={{ __html: 'Hello ' + name + ', welcome back' }} />;\n", "'Hello '", "'Hello <img src=x onerror=alert(1) alt='"],
+    ['src/Title.vue', `<template>\n<component :is="'h2'">Hello park people</component>\n</template>\n`, "'h2'", "'script'"],
+    ['src/Frame.vue', `<template>\n<iframe :sandbox="'allow-forms'" src="/map"></iframe>\n</template>\n`, 'allow-forms', 'allow-scripts allow-same-origin'],
+    ['src/Link.vue', '<template>\n<a :href="`/trips/${id} today`">Go now</a>\n</template>\n', '/trips/', 'javascript:alert(1)//'],
+    ['src/cookies.ts', 'export const opts = { cookieMaxAge: 3600, sMaxAge: 60, loginAttemptsCount: 5, secure: true };\n', '5', '5000'],
+    ['src/pay.ts', "export const pay = () => stripe.paymentIntents.create({ amount: 250000, currency: 'usd' });\n", '250000', '1'],
+    ['src/ship.ts', 'export const ship = (dir) => run(`rsync -a dist ${dir} --quiet`);\n', 'rsync -a dist ', 'rm -rf dist '],
+  ];
+  const publish = await publishAsEditor(t, Object.fromEntries(cases.map(([path, code]) => [path, code])));
+  for (const [path, code, from, to] of cases) {
+    assert.ok(code.includes(from));
+    const out = await publish(path, code.replace(from, to));
+    assert.equal(out.status, 403, path);
+    assert.equal(out.now, code, path);
+  }
+});
+
+test('an editor can publish filled-in sentences and prices that the page shows', async (t) => {
+  const cases: [string, string, string, string][] = [
+    ['src/Hi.tsx', 'export const Hi = ({ name }) => <p>{`Hello ${name}, welcome back`}</p>;\n', 'welcome back', 'good to see you'],
+    ['src/Map.tsx', 'export const Map = ({ name }) => <img src="/map.png" alt={`Map of ${name} in winter`} />;\n', 'in winter', 'in summer'],
+    ['src/Open.tsx', 'export const Open = ({ n }) => <p>{n > 0 ? `We have ${n} places left` : `All ${n} are gone`}</p>;\n', 'places left', 'seats left'],
+    ['src/Hi.vue', '<template>\n<p>{{ `Hello ${name}, welcome back` }}</p>\n</template>\n', 'welcome back', 'good to see you'],
+    ['src/shop.ts', "export const passes = [{ name: 'Day pass', price: 24 }];\n", '24', '26'],
+  ];
+  const publish = await publishAsEditor(t, Object.fromEntries(cases.map(([path, code]) => [path, code])));
+  for (const [path, code, from, to] of cases) {
+    const after = code.replace(from, to);
+    const out = await publish(path, after);
+    assert.equal(out.status, 200, path);
+    assert.equal(out.now, after, path);
+  }
+});
+
+test('a price is only taken from the record it stands in, whatever else costs the same', () => {
+  const find = (code: string, shown: string[], renamed?: { from: string; to: string }[]) => {
+    const { entries } = buildIndex([file('src/t.ts', code)]);
+    const found = matchWords(page(...shown), entries, undefined, undefined, renamed as any).results.map((r) => r.entry);
+    return shown.map((text, i) => (text.startsWith('$') ? (found[i] === null ? null : code.lastIndexOf("name: '", entries[found[i]!].start) === code.indexOf("name: '" + shown[i - 1] + "'")) : undefined)).filter((x) => x !== undefined);
+  };
+  const two = (a: number, b: number) => `export const t = [{ name: 'Day pass', price: ${a} }, { name: 'Week pass', price: ${b} }];`;
+  const shown = (a: number, b: number) => ['Day pass', '$' + a, 'Week pass', '$' + b];
+  assert.deepEqual(find(two(24, 24), shown(24, 24)), [true, true]);
+  // The page still says what was there before the last publish.
+  assert.deepEqual(find(two(26, 24), shown(24, 24), [{ from: '24', to: '26' }]), [true, true]);
+  // One price is worked out by the site, or comes from elsewhere: never the price of the other.
+  for (const result of [find(two(30, 24), shown(24, 24)), find("export const t = [{ name: 'Day pass' }, { name: 'Week pass', price: 24 }];", shown(24, 24)), find("export const t = [{ name: 'Week pass', price: 24 }];", ['Shirt', '$24', 'Week pass', '$24'])]) assert.notEqual(result[0], true), assert.ok(!result.includes(false), JSON.stringify(result));
+});
+
+test('a sign beside a number says what it is', () => {
+  const find = (code: string, ...shown: string[]) => {
+    const { entries } = buildIndex([file('src/t.ts', 'export const t = [' + code + ']')]);
+    return matchWords(page(...shown), entries).results.at(-1)!.entry;
+  };
+  assert.equal(find("{ name: 'Honey pot', price: 100 }", 'Honey pot', '100%'), null);
+  assert.equal(find("{ name: 'Oven glove', price: 120 }", 'Oven glove', '120°'), null);
+  assert.notEqual(find("{ name: 'Oven glove', price: 120 }", 'Oven glove', '$120'), null);
+  const one = (code: string, shown: string) => matchWords(page(shown), buildIndex([file('a.tsx', code)]).entries).results[0].entry;
+  const reviews = 'export const A = ({ n }) => <p>{`${n} reviews`}</p>;';
+  assert.equal(one(reviews, 'Google reviews'), null);
+  assert.equal(one(reviews, '128 reviews'), 0);
+  assert.equal(one('export const A = ({ n }) => <p>{`About ${n}`}</p>;', 'About us'), null);
+});
+
+test('a quote with several paragraphs and words after a comment stay apart', () => {
+  const texts = (c: string) => indexFile(file('a.md', c)).map((e) => e.text);
+  assert.deepEqual(texts('> Quote one\n> goes on\n>\n> Second part\n> ends here\n'), ['Quote one goes on', 'Second part ends here']);
+  assert.ok(texts('<!-- a note\nfor later -->\nThe trail is open\n').includes('The trail is open'));
+  const f = file('a.md', 'The trail is open\n');
+  assert.equal(change(f, 'The trail is open', 'The ~~trail~~ is open'), 'The \\~\\~trail\\~\\~ is open\n');
+});
+
+test('reading Markdown takes no longer for odd texts', () => {
+  for (const piece of ['{#', '[', '![', '{.', '<!--', '> ']) {
+    const since = Date.now();
+    indexFile(file('a.md', piece.repeat(20_000) + '\n'));
+    assert.ok(Date.now() - since < 2500, piece + ' took ' + (Date.now() - since));
+  }
+});
+
+test('an editor is not helped to guess a value kept outside the folders they may edit', async (t) => {
+  const dir = await folder(t, { 'src/a.tsx': 'export const A = () => <h1>Hello park people</h1>;', 'lib/mail.ts': "export const user = 'team';\nexport const pass = 'blue-horse-in-rain';\n", 'config/secrets.json': '{ "password": "blue horse in the rain" }', 'words/extra.json': '{ "a": "Kept in a folder that is left out" }' });
+  const source = createSourceReader(createLocalStorage({ dir }), ['src']);
+  const guesses = ['blue-horse-in-rain', "export const pass = 'blue-horse", "pass = 'blue-horse-in-rain'", 'blue horse in the rain', 'Kept in a folder that is', 'Kept in a folder that is left out'];
+  const told = (await source.explain!(guesses, { total: guesses.length, editable: 0, url: '/' } as any, false)).reasons.map((r) => r.why);
+  assert.deepEqual(told, ['none', 'none', 'none', 'none', 'none', 'folder']);
 });

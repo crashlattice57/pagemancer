@@ -154,6 +154,8 @@ function wordingProblem(entry: SourceEntry, text: string): string | null {
   if (entry.outside) return 'changes a script, an embed or a form';
   // Text between tags is always shown as text. Anything else could end up in a link or be shown as HTML.
   if (TEXT.has(entry.kind) || (entry.kind === 'md-text' && !entry.attr)) return null;
+  // Each stretch of a sentence is looked at by itself, so a tag begun in one could be finished in the next.
+  if (entry.part && (entry.kind === 'template' || entry.kind === 'string') && /<(?:[a-z!/?]|\s*$)/i.test(text) && !/<(?:[a-z!/?]|\s*$)/i.test(entry.text)) return 'adds a script, an embed or a form';
   if (unsafeAddress(text) && !unsafeAddress(entry.text)) return 'adds a link that runs code';
   if (/<\/?[a-z!]/i.test(text) && (addsRisk(entry.text, text) || (/<\/(?:script|style)/i.test(text) && !/<\/(?:script|style)/i.test(entry.text)))) return 'adds a script, an embed or a form';
   // The address of a server the site's code talks to is not wording, even though it is written as text.

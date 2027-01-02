@@ -190,20 +190,31 @@ export const isPiece = (e: SourceEntry): boolean => !!e.part && e.kind === 'temp
 
 /** Where a piece was in the files, well enough to find it again after they have changed. */
 export type Place = Pick<SourceEntry, 'file' | 'kind' | 'text'> & {
+  /** What it is in, which a change elsewhere in the file leaves alone. */
+  in: string;
   /** Which one it is of the sentences in its file that say the same, and how many there are. */
   nth: number;
   of: number;
 };
 
 const places = new WeakMap<SourceEntry[], Map<string, number[]>>();
-const placeKey = (e: Pick<SourceEntry, 'file' | 'kind' | 'text'>) => [e.file, e.kind, e.text].join('\n');
+const placeKey = (e: Pick<Place, 'file' | 'kind' | 'text' | 'in'>) => [e.file, e.kind, e.text, e.in].join('\n');
+/** What tells two pieces with the same text apart: the component they are in, or for a number its name and the first words of its record. */
+function home(entries: SourceEntry[], id: number): string {
+  const e = entries[id];
+  if (e.kind !== 'number' || !e.within) return e.hint ?? '';
+  let n = id;
+  while (n > 0 && id - n < 200 && entries[n - 1].file === e.file && entries[n - 1].start >= e.within[0]) n--;
+  for (; n < entries.length && n - id < 200 && entries[n].file === e.file && entries[n].start < e.within[1]; n++) if (entries[n].kind !== 'number' && LETTERS.test(entries[n].text)) return e.attr + '\n' + entries[n].text;
+  return e.attr ?? '';
+}
 
 /** Every sentence in the files with all of these pieces. They are found together or not at all. */
-function sentencesWith(entries: SourceEntry[], parts: Pick<SourceEntry, 'file' | 'kind' | 'text'>[]): number[][] {
+function sentencesWith(entries: SourceEntry[], parts: Pick<Place, 'file' | 'kind' | 'text' | 'in'>[]): number[][] {
   let made = places.get(entries);
   if (!made) {
     places.set(entries, (made = new Map()));
-    entries.forEach((e, i) => put(made!, placeKey(e), i));
+    entries.forEach((e, i) => { if (e.part || e.kind === 'number') put(made!, placeKey({ ...e, in: home(entries, i) }), i); });
   }
   const [first, ...rest] = parts.map((p) => made!.get(placeKey(p)) ?? []);
   const bySentence = rest.map((list) => new Map(list.map((id) => [sentence(entries[id]), id])));
@@ -215,16 +226,17 @@ function sentencesWith(entries: SourceEntry[], parts: Pick<SourceEntry, 'file' |
 
 /** Note where the pieces of one text are. */
 export function placesOf(entries: SourceEntry[], ids: number[]): Place[] {
-  const all = sentencesWith(entries, ids.map((id) => entries[id]));
+  const own = ids.map((id) => ({ file: entries[id].file, kind: entries[id].kind, text: entries[id].text, in: home(entries, id) }));
+  const all = sentencesWith(entries, own);
   const nth = all.findIndex((list) => list[0] === ids[0]);
-  return ids.map((id) => ({ file: entries[id].file, kind: entries[id].kind, text: entries[id].text, nth, of: all.length }));
+  return own.map((p) => ({ ...p, nth, of: all.length }));
 }
 
 /** The same pieces after the files were read again. Null when they are gone, or when it can't be told which ones they are. */
 export function findPlaces(entries: SourceEntry[], was: Place[]): number[] | null {
   const all = sentencesWith(entries, was);
-  if (all.length === was[0].of) return all[was[0].nth] ?? null;
-  return all.length === 1 ? all[0] : null;
+  // One more or one less of the same: what is left can be the other one.
+  return all.length === was[0].of ? (all[was[0].nth] ?? null) : null;
 }
 
 /** New wording that was published a moment ago, oldest first. */
@@ -271,7 +283,7 @@ export function matchWords(page: PlacedText[], entries: SourceEntry[], options?:
       if (!mine || (r.entry === null && !r.candidates.length)) return;
       // Found with words that did not change: it would have been found the first time.
       const ids = [...(then.filled.get(i) ?? []).filter((s): s is number => typeof s === 'number'), ...(r.entry === null ? r.candidates : [r.entry])];
-      if (!ids.some((id) => old[id] !== entries[id])) return;
+      if (!then.around.get(i)?.number && !ids.some((id) => old[id] !== entries[id])) return;
       now.results[i] = r;
       now.texts[i] = { ...then.texts[i], text: entries[ids[0]].text };
       for (const k of ['around', 'filled', 'joined'] as const) if (then[k].has(i)) (now[k] as Map<number, unknown>).set(i, then[k].get(i));
@@ -419,28 +431,12 @@ function matchOnce(page: PlacedText[], entries: SourceEntry[], options?: Options
     filledIn.set(i, list);
   });
 
-  // A price or a count. The same number can be anywhere, so it is only taken from the record the words beside it are in.
-  const used = new Set<number>();
-  if (numbers.size) page.forEach((p, i) => {
-    if (!open(i) || !plain(i) || held.has(i)) return;
-    const m = /^(\D{0,12}?)(\d[\d,]*(?:\.\d+)?)(\D{0,12})$/.exec(p.text);
-    const beside = m ? [page[i - 1], page[i + 1]].map((b) => (b && b.kind === 'text' && b.text.length <= 30 ? b.text : '')).join(' ') : '';
-    const ids = m ? (numbers.get(Number(m[2].replace(/,/g, ''))) ?? []).filter((id) => usable(id) && !used.has(id) && means(entries[id], m, beside)) : [];
-    if (!m || !ids.length) return;
-    for (const j of nearby(page, i)) {
-      const by = results[j].entry;
-      if (by === null) continue;
-      const e = entries[by];
-      const same = ids.filter((id) => entries[id].file === e.file && entries[id].within![0] <= e.start && e.end <= entries[id].within![1]);
-      if (!same.length) continue;
-      if (same.length > 1) return;
-      used.add(same[0]);
-      results[i] = { entry: same[0], candidates: [] };
-      texts[i] = { kind: 'text', text: entries[same[0]].text };
-      around.set(i, { lead: m[1], trail: m[3], number: m[2] });
-      return;
-    }
-  });
+  // A price or a count. The same number can be anywhere, so it is only taken from the record of the words it stands with.
+  if (numbers.size) for (const [i, [id, m]] of pairNumbers(page, results, entries, numbers, usable, (i) => open(i) && plain(i) && !held.has(i))) {
+    results[i] = { entry: id, candidates: [] };
+    texts[i] = { kind: 'text', text: entries[id].text };
+    around.set(i, { lead: m[1], trail: m[3], number: m[2] });
+  }
   return { texts, results, around, filled: filledIn, joined, behind: new Set() };
 }
 
@@ -459,7 +455,10 @@ function means(e: SourceEntry, m: RegExpExecArray, beside: string): boolean {
   const priced = names.some((n) => /^(?:price|cost|amount|fee|rate|salari|value|total)$/.test(n));
   const named = (list: string[]) => list.some((w) => names.includes(stem(w)));
   const money = MONEY.test(m[1] + m[3]);
-  if (/[©#№]/.test(m[1])) return false;
+  const signs = (m[1] + m[3]).replace(/\p{L}/gu, '');
+  const share = names.some((n) => /^(?:percent|percentage|discount|rate|value|number|stat|score)$/.test(n));
+  // "100%" is not a price of 100, and "120°" is not a count.
+  if (/[^\s.,:;()[\]{}+~±/|·•–—-]/.test(signs.replace(new RegExp(MONEY.source, 'gi'), '').replace(share ? /%/g : /(?!)/, '').replace(names.some((n) => /^(?:rating|score|star)$/.test(n)) ? /[★⭐\ufe0f]/g : /(?!)/, ''))) return false;
   // Money is a price, and a price is not "5 min read".
   if (around.length && !named(around) && !(priced && money && around.every((w) => PRICED.test(w)))) return false;
   if (money && !priced && !named(around)) return false;
@@ -475,12 +474,103 @@ function means(e: SourceEntry, m: RegExpExecArray, beside: string): boolean {
   return names.includes('rating') && /[★⭐]|\/\s*(?:5|10)\b/.test(m[1] + m[3] + beside);
 }
 
-/** The pieces of text around one, nearest first. */
-function* nearby(page: PlacedText[], i: number): Generator<number> {
-  for (let n = 1; n <= 12; n++) {
-    if (page[i - n]) yield i - n;
-    if (page[i + n]) yield i + n;
+const NUMBER = /^(\D{0,12}?)(\d[\d,]*(?:\.\d+)?)(\D{0,12})$/;
+
+/** The records that hold a number, by file, in the order they begin. */
+const records = new WeakMap<SourceEntry[], Map<string, { from: number; to: number; list: string; ids: number[] }[]>>();
+function recordsIn(entries: SourceEntry[], file: string) {
+  let made = records.get(entries);
+  if (!made) {
+    records.set(entries, (made = new Map()));
+    const seen = new Map<string, { ids: number[] }>();
+    entries.forEach((e, id) => {
+      if (e.kind !== 'number' || !e.within) return;
+      const key = e.file + '\n' + e.within;
+      const was = seen.get(key);
+      if (was) return was.ids.push(id);
+      const record = { from: e.within[0], to: e.within[1], list: e.file + '\n' + (e.list ?? 'r' + e.within[0]), ids: [id] };
+      seen.set(key, record);
+      const all = made!.get(e.file);
+      if (all) all.push(record);
+      else made!.set(e.file, [record]);
+    });
+    for (const all of made.values()) all.sort((a, b) => a.from - b.from);
   }
+  return made.get(file) ?? [];
+}
+
+/**
+ * Which record each number on the page belongs to. Cards say the name first or the number first, and a name can be as
+ * near to the next card's number as to its own. So every number of a list is tried both ways, and the way has to
+ * explain them: where most don't fit, the page and the files differ, and a guess would change another card.
+ */
+function pairNumbers(page: PlacedText[], results: MatchResult[], entries: SourceEntry[], numbers: Map<number, number[]>, usable: (id: number) => boolean, free: (i: number) => boolean) {
+  type Rec = ReturnType<typeof recordsIn>[number];
+  const of = page.map((_, i): Rec | 'other' | null => {
+    const id = results[i].entry;
+    if (id === null || entries[id].kind === 'number') return null;
+    const all = recordsIn(entries, entries[id].file);
+    // The last record that begins before these words, and the ones around it.
+    let from = 0;
+    let to = all.length;
+    while (from < to) {
+      const mid = (from + to) >> 1;
+      if (all[mid].from <= entries[id].start) from = mid + 1;
+      else to = mid;
+    }
+    for (let n = from - 1; n >= 0 && n > from - 200; n--) if (all[n].to >= entries[id].end) return all[n];
+    // A card beside these that holds no number: what follows it is not the card before.
+    return all.length && /^(?:string|json-string)$/.test(entries[id].kind) ? 'other' : null;
+  });
+  const near = (i: number, by: 1 | -1) => {
+    for (let n = 1; n <= 12 && page[i + n * by]; n++) {
+      const r = of[i + n * by];
+      if (r) return r === 'other' ? null : r;
+    }
+    return null;
+  };
+  type Token = { i: number; m: RegExpExecArray; before: Rec | null; after: Rec | null };
+  const groups = new Map<string, Token[]>();
+  const tokens: (Token | null)[] = page.map((p, i) => {
+    const m = p.kind === 'text' && !of[i] ? NUMBER.exec(p.text) : null;
+    return m && { i, m, before: near(i, -1), after: near(i, 1) };
+  });
+  const value = (t: Token) => Number(t.m[2].replace(/,/g, ''));
+  for (const t of tokens) {
+    if (!t || !numbers.has(value(t))) continue;
+    for (const list of new Set([t.before?.list, t.after?.list])) if (list !== undefined) {
+      const all = groups.get(list);
+      if (all) all.push(t);
+      else groups.set(list, [t]);
+    }
+  }
+  const fits = (t: Token, r: Rec | null): number | undefined => {
+    const same = (r?.ids ?? []).filter((id) => Number(entries[id].text) === value(t) && usable(id));
+    const beside = [page[t.i - 1], page[t.i + 1]].map((b) => (b && b.kind === 'text' && b.text.length <= 30 ? b.text : '')).join(' ');
+    return same.length === 1 && means(entries[same[0]], t.m, beside) ? same[0] : undefined;
+  };
+  const out = new Map<number, [number, RegExpExecArray]>();
+  for (const [list, all] of groups) {
+    const here = all.filter((t) => [t.before, t.after].some((r) => r?.list === list && r.ids.some((id) => Number(entries[id].text) === value(t))));
+    const ways = (['before', 'after'] as const).map((way) => {
+      const used = new Set<number>();
+      return here.flatMap((t): [Token, number][] => {
+        const r = t[way];
+        // With the number first, another number between it and the name belongs to the same card or to the one before.
+        if (way === 'after' && t.before !== t.after && tokens[t.i + 1]) return [];
+        const id = r?.list === list ? fits(t, r) : undefined;
+        if (id === undefined || used.has(id)) return [];
+        used.add(id);
+        return [[t, id]];
+      });
+    });
+    const [first, second] = ways;
+    const best = first.length > second.length ? first : second.length > first.length ? second : first.filter(([t]) => t.before === t.after);
+    const read = here.filter((t) => [t.before, t.after].some((r) => fits(t, r) !== undefined));
+    if (best.length * 2 <= read.length && best.length < read.length) continue;
+    for (const [t, id] of best) if (free(t.i) && !out.has(t.i)) out.set(t.i, [id, t.m]);
+  }
+  return out;
 }
 
 const capitals = new WeakMap<SourceEntry[], Map<string, number[]>>();
@@ -542,7 +632,12 @@ function stretches(text: string, entries: SourceEntry[], parts: Map<string, numb
     for (const f of sorted) if (!kept.length || (f.from >= kept[kept.length - 1].to && f.id !== kept[kept.length - 1].id)) kept.push(f);
     // "Hello world" is not "Hello ${name}, welcome back": everything the sentence always says has to be there.
     const all = sentences.get(key);
-    return !all || all.every((id) => kept.some((f) => f.id === id)) ? kept : [];
+    if (all && !all.every((id) => kept.some((f) => f.id === id))) return [];
+    // "${n} reviews" is "128 reviews". One word is too little to take "Google reviews" for it.
+    const said = kept.flatMap((f) => entries[f.id].norm.match(/[\p{L}\p{N}]+/gu) ?? []).length;
+    let at = 0;
+    const rest = [...kept.map((f) => { const gap = text.slice(at, f.from); at = f.to; return gap; }), text.slice(at)].filter((t) => /[\p{L}\p{N}]/u.test(t));
+    return said > 1 || rest.every((t) => /\d/.test(t)) ? kept : [];
   }).filter((g) => g.length).sort((a, b) => score(b) - score(a));
   if (!ranked.length) return [];
   // Two places that fit equally well: nothing here says which one it is.

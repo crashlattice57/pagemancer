@@ -1,6 +1,7 @@
 /** Reads the code a framework site is built from and keeps an index of its wording. */
 import { buildIndex, indexFile, isIndexable } from '../engine/live-index.ts';
 import { buildImpact, type ImpactMap } from '../engine/impact.ts';
+import { normalize } from '../engine/live-normalize.ts';
 import { safeRelative } from './config.ts';
 import { isServerFile, isSetupFile } from './guard.ts';
 import { ELEVENTY_CONFIGS, eleventyFolders, eleventyPages, eleventyReads, usesEleventy, type EleventyFolders, type EleventyPages } from '../engine/eleventy.ts';
@@ -167,12 +168,20 @@ export function createSourceReader(storage: Storage, dirs?: string[]): SourceRea
       const reasons = await ask(texts);
       const open = reasons.flatMap((r, i) => (['none', 'older', 'pieces'].includes(r.why) ? [i] : []));
       if (open.length) {
-        // Settings and keys are for an owner to look into. Others are only told where a sentence is, never whether a guess is right.
-        const others = (await unread()).filter((f) => all || (f.setting && !isSetupFile(f.path) && !/secret|credential|private|config|settings|(?:^|[/._-])(?:env|keys?|tokens?|auth)(?:[/._-]|$)/i.test(f.path)));
-        await readAhead(others, rest);
-        if (others.length) (await ask(open.map((i) => texts[i]), others)).forEach((r, n) => {
-          if (all || (r.why !== 'folder' && r.why !== 'file') || texts[open[n]].trim().split(/\s+/).length >= 4) reasons[open[n]] = r;
-        });
+        const others = await unread();
+        if (all) {
+          await readAhead(others, rest);
+          if (others.length) (await ask(open.map((i) => texts[i]), others)).forEach((r, n) => (reasons[open[n]] = r));
+        } else {
+          // Others are only told where a whole sentence is. Anything less would answer whether a guess at a key is right.
+          const asked = new Map<string, number[]>();
+          for (const i of open) if (texts[i].trim().split(/\s+/).length >= 4) asked.set(normalize(texts[i]), [...(asked.get(normalize(texts[i])) ?? []), i]);
+          const may = asked.size ? others.filter((f) => f.setting && !isSetupFile(f.path) && !/secret|credential|private|config|settings|(?:^|[/._-])(?:env|keys?|tokens?|auth)(?:[/._-]|$)/i.test(f.path)) : [];
+          for (const f of may) {
+            for (const e of indexFile(f)) for (const i of asked.get(e.norm) ?? []) if (!e.outside) reasons[i] = { why: 'folder', file: f.path, line: f.content.slice(0, e.start).split('\n').length };
+            await rest();
+          }
+        }
       }
       cached!.services ??= wordServices(await text('package.json'), files);
       const page = explainPage(texts, reasons, counts, cached!.services, twice);
