@@ -32,13 +32,13 @@ async function start(dir, port) {
   throw new Error('The editor never started\n' + said);
 }
 
-/** One commit, one line, and that line is the heading with the typed word in it. */
-function published(dir, file, before) {
+/** One commit, one line, and taking the typed words out again gives the page as it was. */
+function published(dir, file, before, undo) {
   assert.deepEqual(git(dir, 'show', '--numstat', '--format=', 'HEAD').split('\n'), [`1\t1\t${file}`], 'one line of one file');
   const now = readFileSync(join(dir, file), 'utf8');
   const line = now.split('\n').find((text, i) => text !== before.split('\n')[i]);
   assert.match(line, /zion/i);
-  assert.equal(now.replace(/\s*zion\s*/i, m => (/^\s.*\s$/.test(m) ? ' ' : '')).replace(/\s+/g, ''), before.replace(/\s+/g, ''), 'nothing but the typed word changed');
+  assert.equal(now.replace(line, undo(line)), before, 'nothing but the typed words changed');
   console.log(`  ${file}: ${line.trim()}`);
 }
 
@@ -74,8 +74,9 @@ try {
   if (tree >= 0) console.log(said.slice(tree, tree + 30_000));
   if (process.env.PAGEMANCER_SHOTS) spawnSync('xcrun', ['xcresulttool', 'export', 'attachments', '--path', results, '--output-path', process.env.PAGEMANCER_SHOTS], { stdio: 'inherit' });
   if (ran.status !== 0) { if (!/Test Case/.test(said)) console.log(said.slice(-6000)); throw new Error('The run on the iPhone failed'); }
-  published(react, 'src/Home.tsx', was.react);
-  published(html, 'index.html', was.html);
+  published(react, 'src/Home.tsx', was.react, line => line.replace(/zion park/i, WAS));
+  // The finger may have put the cursor inside a word, so the spaces around the word are its own.
+  published(html, 'index.html', was.html, line => line.replace(/ ?(?:&nbsp;|\u00a0)?zion(?:&nbsp;|\u00a0)? ?/i, ''));
   console.log("\nThe editor works with the iPhone's own keyboard.");
 } catch (error) {
   failed = error;

@@ -3,6 +3,7 @@
 ## 0.12.4
 
 - On an iPhone, tapping a field zoomed the whole editor in and left it there, with buttons off the side of the screen. It keeps its size now. You can still zoom with two fingers.
+- On a phone, the keyboard opened over the box for changing words and hid **Done** and the other buttons. The box now stands on top of the keyboard.
 
 ## 0.12.3
 

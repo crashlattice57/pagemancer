@@ -9,6 +9,12 @@ final class KeyboardTests: XCTestCase {
 
   override func setUp() { continueAfterFailure = false }
 
+  /// The first time Safari opens on a new machine can take longer than Apple's tool waits. Only the runs after this one count.
+  func testAFirstStart() {
+    XCTExpectFailure("Safari is slow to open once", options: .nonStrict())
+    safari.launch()
+  }
+
   func testBuiltFromComponents() { edit(ProcessInfo.processInfo.environment["REACT_LINK"]!, inBox: true) }
   func testPlainPage() { edit(ProcessInfo.processInfo.environment["HTML_LINK"]!, inBox: false) }
 
@@ -95,13 +101,15 @@ final class KeyboardTests: XCTestCase {
       need(box, "the box for the words")
       say("box \(box.frame) keyboard \(board.frame) screen \(safari.frame)")
       XCTAssertLessThanOrEqual(box.frame.maxY, board.frame.minY, "The keyboard covers the box")
+      XCTAssertLessThanOrEqual(web.buttons["Done"].firstMatch.frame.maxY, board.frame.minY, "The keyboard covers Done")
     } else {
       say("heading \(heading.frame) keyboard \(board.frame) screen \(safari.frame)")
     }
     let publish = button("Publish")
     say("publish \(publish.frame)")
     XCTAssertLessThanOrEqual(publish.frame.maxX, safari.frame.maxX, "The page zoomed in, and Publish is off the screen")
-    thumb(" zion ")
+    // The words in the box are all selected, so typing takes their place. On the page the cursor goes where the finger was.
+    thumb(inBox ? "zion park" : " zion ")
     sleep(1)
     picture(kind + "-typed")
 

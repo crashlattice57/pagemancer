@@ -492,6 +492,9 @@ a.stat:hover { border-color: var(--line-2); box-shadow: var(--shadow); transform
 .ed-bar .bar-select { -webkit-appearance: none; appearance: none; background: rgba(255, 255, 255, 0.09) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%23f1f3f7' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m1 1 4 4 4-4'/%3E%3C/svg%3E") no-repeat right 11px center; color: #f1f3f7; border: 0; border-radius: 10px; min-height: 36px; padding: 0 28px 0 10px; text-overflow: ellipsis; font: inherit; font-size: 13px; max-width: 190px; }
 .ed-bar .bar-select option { color: var(--rail); background: #fff; }
 .live-pop { position: absolute; z-index: 20; display: flex; flex-direction: column; gap: 10px; padding: 12px; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow-lg); max-height: calc(100% - 16px); overflow: auto; }
+.live-pop .last { justify-content: space-between; }
+/* Done stays in view when there is little room, as with the keyboard of a phone open. */
+.live-pop .last.stay { position: sticky; bottom: -12px; z-index: 1; margin: -10px -12px -12px; padding: 10px 12px 12px; background: var(--panel); }
 .live-pop .head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .live-pop .head b { flex: none; }
 .live-pop .head .btn { margin-left: auto; flex: none; }
@@ -510,7 +513,7 @@ a.stat:hover { border-color: var(--line-2); box-shadow: var(--shadow); transform
   .ed-bar.live > .btn.go { order: 2; }
   .ed-bar.live > .seg { order: 3; margin-right: auto; }
   .ed-bar.live > .btn:not(.go):not(:first-child) { order: 4; }
-  .live-pop { left: 8px !important; right: 8px; width: auto !important; top: auto !important; bottom: 8px; max-height: 60%; }
+  .live-pop { left: 8px !important; right: 8px; width: auto !important; top: auto !important; bottom: calc(8px + var(--keyboard, 0px)); max-height: min(60%, calc(var(--above, 100vh) - 16px)); }
 }
 .change .was, .change .now { white-space: pre-line; }
 

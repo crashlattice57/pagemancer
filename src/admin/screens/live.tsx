@@ -9,6 +9,7 @@ import { Arrange } from '../arrange.tsx';
 import { ComponentPanel, previewComponents } from '../component-panel.tsx';
 import { LiveEditor, type Picked, type Piece } from '../editor/live-editor.ts';
 import { DesignSession } from '../design-session.ts';
+import { followKeyboard } from '../keyboard.ts';
 import { DesignStrip } from '../design-strip.tsx';
 import { isStylesheet } from '../../engine/theme.ts';
 import type { PartStep } from '../editor/parts.ts';
@@ -73,6 +74,7 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
   const unsaved = useStore((s) => s.live);
   const frame = useRef<HTMLIFrameElement>(null);
   const stage = useRef<HTMLDivElement>(null);
+  useEffect(() => (stage.current ? followKeyboard(stage.current) : undefined), []);
   const live = useRef<LiveEditor | null>(null);
   const entries = useRef<SourceEntry[]>([]);
   const impact = useRef<ImpactMap | undefined>(undefined);
@@ -1122,7 +1124,7 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
                   </div>
                 </div>
               ) : null}
-              <div class="row" style="justify-content:space-between">
+              <div class={`row last ${entry || pick.kind === 'image' ? 'stay' : ''}`}>
                 {pick.link && sameOrigin(pick.link) ? (
                   <Btn size="sm" icon="external" onClick={() => { const to = pick.link!.href; close(); ed().go(to); }}>Open this link</Btn>
                 ) : <span />}
