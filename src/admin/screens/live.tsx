@@ -8,6 +8,9 @@ import { bindComponents, type BoundComponent } from '../../engine/components.ts'
 import { Arrange } from '../arrange.tsx';
 import { ComponentPanel, previewComponents } from '../component-panel.tsx';
 import { LiveEditor, type Picked, type Piece } from '../editor/live-editor.ts';
+import { DesignSession } from '../design-session.ts';
+import { DesignStrip } from '../design-strip.tsx';
+import { isStylesheet } from '../../engine/theme.ts';
 import type { PartStep } from '../editor/parts.ts';
 import type { Block, BlockOp } from '../../engine/blocks.ts';
 import { post, syncing, syncOnPress } from '../api.ts';
@@ -98,7 +101,12 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
   /** A page name or summary that was emptied: 'blank' while it is empty, 'back' once the old words returned. */
   const [metaNote, setMetaNote] = useState<Record<string, 'blank' | 'back' | undefined>>({});
   const [outside, setOutside] = useState(false);
-  const [mode, setMode] = useState<'edit' | 'browse'>('edit');
+  const [mode, setMode] = useState<'edit' | 'browse' | 'design'>('edit');
+  /** Colors, fonts, sizes and timings being tried on the page, and the page's own motion. */
+  const design = useRef<DesignSession | null>(null);
+  const [still, setStill] = useState(false);
+  /** Only an owner can publish a change to the design, so only an owner is shown the dials. */
+  const canDesign = boot.user?.role === 'owner';
   const [device, setDevice] = useState<Device>('desktop');
   const [pick, setPick] = useState<Picked | null>(null);
   /** Where words that can't be changed here come from. undefined while that is being looked up, null on a site without templates. */
@@ -239,6 +247,9 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
 
   useEffect(() => {
     const f = frame.current!;
+    const looks = new DesignSession();
+    design.current = looks;
+    if (canDesign) void looks.load();
     const onPick = (p: Picked | null, asked = false): void => {
       endSession();
       partAsk.current++;
@@ -327,7 +338,10 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
         });
       },
       onPick: (p) => onPick(p),
+      onDocument: (doc) => looks.attach(doc),
+      onTap: (el) => ed.mark(el, looks.tap(el).label),
       onLocation: (u) => {
+        looks.moved();
         const page = standing.current;
         if (page && (u.split(/[?#]/)[0].replace(/\/+$/, '') || '/') === page.from) u = page.to;
         else if (page) {
@@ -347,6 +361,7 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
         setLayouts([...new Set(Array.from(groups, node => node.dataset.pagemancerLayout!).filter(id => components.current.get(id)?.fields[0].type === 'order'))]);
         setActive([...new Set(Array.from(roots, root => root.dataset.pagemancerComponent!).filter(id => components.current.has(id) && components.current.get(id)?.fields[0].type !== 'order'))]);
         preview();
+        looks.noticed();
         if (!waiting.current) setReady(true);
         bump();
       },
@@ -413,6 +428,9 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
       indexRequest.current++;
       ed.destroy();
       live.current = null;
+      void looks.flush();
+      looks.destroy();
+      design.current = null;
     };
   }, []);
 
@@ -440,7 +458,14 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
       undo.current = [];
       void loadIndex(true);
     }
+    // A publish or a code change can move or change the site's design values too.
+    if (canDesign) void design.current?.load();
   }, [head]);
+
+  // Design values waiting to be published stay on the page, whoever changed the waiting work and wherever.
+  useEffect(() => {
+    design.current?.sync();
+  }, [drafts, discards]);
 
   // Drafts changed somewhere else (published, discarded, combined with a code change): follow them.
   useEffect(() => {
@@ -475,8 +500,24 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
   }, [discards]);
 
   useEffect(() => {
-    live.current?.setMode(mode);
+    live.current?.setMode(mode === 'browse' ? 'browse' : 'edit');
+    live.current?.setDesign(mode === 'design');
+    design.current?.setOpen(mode === 'design');
   }, [mode]);
+
+  // Another width shows other parts of the page, so the dials are worked out again.
+  const firstDevice = useRef(true);
+  useEffect(() => {
+    if (firstDevice.current) firstDevice.current = false;
+    else design.current?.moved();
+  }, [device]);
+
+  function holdStill(on: boolean): void {
+    setStill(on);
+    if (on) design.current?.motion.hold();
+    else design.current?.motion.release();
+    live.current?.setStill(on);
+  }
 
   const piece: Piece | null = pick ? pick.piece : null;
   const entry = piece ? entryAt(piece.entry) : null;
@@ -550,7 +591,7 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
   const mayMove = !!boot.parts && (boot.user?.role === 'owner' || boot.editor.structure);
 
   /** Unpublished versions of the code files, so the server answers about what is on the screen. */
-  const unpublished = () => Object.fromEntries(Object.values(getState().drafts).filter((d) => !/\.html?$/i.test(d.path)).map((d) => [d.path, d.content]));
+  const unpublished = () => Object.fromEntries(Object.values(getState().drafts).filter((d) => !/\.html?$/i.test(d.path) && !isStylesheet(d.path)).map((d) => [d.path, d.content]));
 
   /** Find what can be copied, moved or removed around the thing that was clicked. */
   async function findParts(p: Picked, entry: number): Promise<void> {
@@ -688,11 +729,14 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
   async function publishNow(): Promise<void> {
     endSession();
     await flushEdits();
+    // A dial let go of a moment ago is part of what is reviewed.
+    await design.current?.flush();
     onPublish();
   }
 
   function leave(): void {
     flushEdits();
+    void design.current?.flush();
     go('/pages');
   }
 
@@ -755,7 +799,7 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
   const edited = (e: SourceEntry | null) => (e ? editedText(e) ?? e.text : '');
 
   return (
-    <div class="ed">
+    <div class={`ed ${mode === 'design' ? 'design' : ''}`}>
       <div class="ed-bar live">
         <Btn icon="back" label="Back to pages" onClick={leave} />
         <div class="title grow">
@@ -787,6 +831,9 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
         <div class="seg">
           <button class={mode === 'edit' ? 'on' : ''} onClick={() => setMode('edit')} title="Click text and pictures to change them">Edit</button>
           <button class={mode === 'browse' ? 'on' : ''} onClick={() => { setMode('browse'); setPanel(''); }} title={words('browse')}>Browse</button>
+          {canDesign ? (
+            <button class={mode === 'design' ? 'on' : ''} onClick={() => { close(); setPanel(''); setMode('design'); }} title="Change colors, fonts, sizes and motion on the page">Design</button>
+          ) : null}
         </div>
         {layouts.length && mode === 'edit' && (boot.user?.role === 'owner' || boot.editor.structure) ? (
           <Btn class={arranging ? 'on' : 'line'} icon="list" aria-pressed={arranging} onClick={() => {
@@ -807,6 +854,10 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
         </div>
         <span class="sep hide-sm" />
         <Btn icon="undo" label="Undo" disabled={!undo.current.length && !session.current} onClick={takeBack} />
+        <button type="button" class="still" role="switch" aria-checked={still} title="Stop the page's own motion while you work on it" onClick={() => holdStill(!still)}>
+          Hold still
+          <i />
+        </button>
         {seoAllowed(boot) ? (
           <Btn icon="sliders" label="Page name on Google" class={panel === 'settings' ? 'on' : ''} onClick={() => setPanel(panel === 'settings' ? '' : 'settings')}>
             <span class="hide-sm">Google</span>
@@ -987,7 +1038,7 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
             </div>
           ) : null}
 
-          {ready && indexed && !outside && !pick && !arranging ? (
+          {ready && indexed && !outside && !pick && !arranging && mode !== 'design' ? (
             <div class="ed-hint">
               {mode === 'browse'
                 ? 'Browsing. Switch to Edit to change what you see.'
@@ -1060,6 +1111,8 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
           </aside>
         ) : null}
       </div>
+
+      {mode === 'design' && design.current ? <DesignStrip session={design.current} holding={still} onClose={() => setMode('edit')} /> : null}
 
       {dialog === 'image' ? <MediaPicker onClose={() => setDialog('')} onPick={(p) => replacePicture(p)} /> : null}
     </div>
