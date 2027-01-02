@@ -1,5 +1,5 @@
 <section class="hero">
-  <img class="hills" src="/static/book/hills.webp" srcset="/static/book/hills-900.webp 900w, /static/book/hills.webp 1672w" sizes="100vw" alt="" width="1672" height="478">
+  <img class="hills" src="/static/book/hills.webp" fetchpriority="low" srcset="/static/book/hills-900.webp 900w, /static/book/hills.webp 1672w" sizes="100vw" alt="" width="1672" height="478">
   <div class="hero-copy">
     <h1 data-e>Edit your website without touching code.</h1>
     <p class="lead">Click any words in the book and type.</p>
@@ -15,11 +15,11 @@
         <p class="site" aria-hidden="true">Three Parks</p>
         <div class="write rr-mask" id="b-h" role="textbox" aria-label="Heading on the sample page. Change it." contenteditable="true" spellcheck="false" autocapitalize="sentences" enterkeyhint="done">Geysers, granite and sandstone</div>
         <div class="write small rr-mask" id="b-p" role="textbox" aria-label="Sentence on the sample page. Change it." contenteditable="true" spellcheck="false" enterkeyhint="done">A field guide to Yellowstone, Yosemite and Zion</div>
-        <div class="pop" role="img" aria-label="A paper pop-up of a geyser, a granite dome and red rock cliffs"><img src="/static/book/back.webp" alt="" width="1000" height="460"><img src="/static/book/middle.webp" alt="" width="1000" height="460"><img src="/static/book/front.webp" alt="" width="1000" height="460"></div>
+        <div class="pop" role="img" aria-label="A paper pop-up of a geyser, a granite dome and red rock cliffs"><img src="/static/book/back.webp" srcset="/static/book/back-560.webp 560w, /static/book/back.webp 1000w" sizes="(max-width:600px) 290px, (max-width:960px) 480px, 35vw" fetchpriority="low" alt="" width="1000" height="460"><img src="/static/book/middle.webp" srcset="/static/book/middle-560.webp 560w, /static/book/middle.webp 1000w" sizes="(max-width:600px) 290px, (max-width:960px) 480px, 35vw" fetchpriority="low" alt="" width="1000" height="460"><img src="/static/book/front.webp" srcset="/static/book/front-560.webp 560w, /static/book/front.webp 1000w" sizes="(max-width:600px) 290px, (max-width:960px) 480px, 35vw" fetchpriority="low" alt="" width="1000" height="460"></div>
       </div>
     </div>
     <canvas aria-hidden="true"></canvas>
-    <img class="hat" src="/static/art/hat.webp" alt="" width="720" height="640">
+    <img class="hat" src="/static/art/hat.webp" srcset="/static/art/hat-340.webp 340w, /static/art/hat.webp 720w" sizes="(max-width:960px) 120px, 11vw" fetchpriority="low" alt="" width="720" height="640">
     <div class="slip">
       <div class="diff rr-mask" id="b-diff" tabindex="0" role="group" aria-label="The change in the code"></div>
       <div class="slip-acts"><p id="b-say" role="status">Click the heading to change it</p><button type="button" id="b-undo" disabled>Undo</button><button type="button" id="b-pub" class="go" disabled>Publish</button></div>

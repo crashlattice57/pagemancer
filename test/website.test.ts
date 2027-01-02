@@ -95,7 +95,7 @@ test('website: a post builds from Markdown, links to its neighbor and appears in
   assert.match(maps, /<meta name="description" content="Read the map &amp; find a trail."/);
   assert.match(maps, /Updated <time datetime="2026-02-03">/);
   assert.match(maps, /<div class="table" tabindex="0"><table>/);
-  assert.match(maps, /<pre><code class="language-js">console.log\(&quot;&lt;a/);
+  assert.match(maps, /<pre tabindex="0"><code class="language-js">console.log\(&quot;&lt;a/);
   assert.match(maps, /<img src="\/static\/art\/sky.webp" alt="The sky"/);
   assert.match(maps, /<li><a href="\/docs\/setup\/\?from=guide#setup" data-umami-event="setup-click" data-umami-event-from="\/blog\/maps\/">Setup/);
   assert.match(maps, /More posts[^]*?href="\/blog\/nearby\/"/);

@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path';
 export async function buildFile(root, out, mark) {
   const file = p => readFileSync(join(root,p), 'utf8');
   const data = (p,type) => 'data:' + type + ';base64,' + readFileSync(join(root,p)).toString('base64');
-  const css = file('src/file.css').replace('@HAT@', data('static/art/hat.webp','image/webp'))
+  const css = file('src/file.css').replace('@HAT@', data('static/art/hat-340.webp','image/webp'))
     .replace('@INTER@', data('static/fonts/inter.woff2','font/woff2')).replace('@GRENZE@', data('static/fonts/grenze-gotisch.woff2','font/woff2'));
   const result = await build({
     absWorkingDir: resolve(root, '..'), entryPoints: ['src/admin/files/app.tsx'], write: false, bundle: true, minify: true,
