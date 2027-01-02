@@ -27,6 +27,8 @@ Run `npm run release:check`. It builds the project, checks types, runs the tests
 
 `npm run try:local` does what a new person does, with the package a release would ship: it runs `npx pagemancer` on two plain HTML sites, an Astro site, a Next.js site and a Vite with React site, changes a heading in Chrome, publishes, undoes it, presses Ctrl+C, starts again and resets the password. It needs a build and Google Chrome. The compatibility workflow runs it on Linux, macOS and Windows for every change.
 
+`npm run try:safari -- mac` and `npm run try:safari -- iphone` run the editor in Apple's own Safari, on a Mac. Without one, start the Safari workflow by hand from the Actions page, or with `gh workflow run safari.yml`. Do that before a release that changes what a click, a tap or a drag does.
+
 For an editor change, try a page in the affected sample. Edit, inspect the diff, publish, reopen and undo. Include the checks you ran and any limits someone else should know about. For a new framework, include a small sample or route manifest and explain which content can be edited.
 
 ## Preparing a release

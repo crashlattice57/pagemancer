@@ -1,5 +1,9 @@
 # Changes
 
+## 0.12.3
+
+- On an iPhone, the sliders in **Design** moved only when your finger landed right on the white dot. Now you can touch anywhere on the bar and the dot comes to your finger.
+
 ## 0.12.2
 
 - On an iPhone, tapping ordinary text or a picture on the page did nothing. Only links and buttons answered. Now every tap opens what you tapped, in the live editor, in the editor for plain HTML sites and when **Design** is open.

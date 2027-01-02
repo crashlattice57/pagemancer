@@ -48,7 +48,11 @@ Not tried yet: a physical phone, Safari on a Mac, and the other samples, which n
 
 On January 2, 2027, we ran the live editor from start to finish in Chrome, Firefox and Safari's engine (WebKit) on Linux, and by touch at iPhone size in WebKit and at Pixel size in Chrome. Each run changed a sentence and a price, opened words that can't be changed and the list of them, published, and undid the publish. Each publish changed exactly the two lines it should have. The editor for plain HTML sites was tapped and typed in at both phone sizes.
 
-Not tried yet: a physical phone, and Safari on a Mac.
+The same day it ran in Apple's own Safari: Safari 27.2 on a [Mac](https://github.com/crashlattice57/pagemancer/actions/runs/53317571010), and Safari 26.5 in Apple's [iPhone 17 Pro simulator](https://github.com/crashlattice57/pagemancer/actions/runs/53337595244). On a React site and a plain HTML site it created the first account, opened a heading, changed it, published one line and undid it to the byte. On the React site it also moved a color dial and put it back. On the iPhone a swipe scrolled the page and opened nothing.
+
+Two limits of those runs. The Mac they ran on draws no web pages in Safari, so they prove the steps there and not the look. The simulator drops typing that comes from a test, on any page, so the words were handed to the field instead of typed on the phone's keyboard.
+
+Not tried yet: a physical phone.
 
 ## Where it runs
 
