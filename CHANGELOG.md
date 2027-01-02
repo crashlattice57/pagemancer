@@ -1,5 +1,11 @@
 # Changes
 
+## 0.12.2
+
+- On an iPhone, tapping ordinary text or a picture on the page did nothing. Only links and buttons answered. Now every tap opens what you tapped, in the live editor, in the editor for plain HTML sites and when **Design** is open.
+- In Safari, the list of pages at the top of the editor could show light words on a light box. It can be read again.
+- A screen no longer fades in, because Safari could hold the fade back and show an empty screen.
+
 ## 0.12.1
 
 - Times, dates and amounts the site works out, such as "14 lb" or "9:40 PM", are named as that. They were said to be missing from the files.

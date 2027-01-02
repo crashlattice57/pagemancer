@@ -338,7 +338,8 @@ a.stat:hover { border-color: var(--line-2); box-shadow: var(--shadow); transform
 .modal > footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; padding: 14px 20px; border-top: 1px solid var(--line); background: #fafbfc; border-radius: 0 0 18px 18px; }
 @keyframes sa-fade { from { opacity: 0; } }
 @keyframes sa-pop { from { opacity: 0; transform: translateY(10px) scale(0.975); } }
-@keyframes sa-rise { from { opacity: 0; transform: translateY(6px); } }
+/* No fade: a browser that holds the first frame back would leave a whole screen empty. */
+@keyframes sa-rise { from { transform: translateY(6px); } }
 @media (max-width: 640px) {
   .scrim { align-items: end; padding: 0; }
   .modal, .modal.wide { width: 100%; max-height: 92vh; border-radius: 20px 20px 0 0; }
@@ -487,7 +488,8 @@ a.stat:hover { border-color: var(--line-2); box-shadow: var(--shadow); transform
 .ed-bar .seg { display: flex; background: rgba(255, 255, 255, 0.09); border-radius: 10px; padding: 3px; flex: none; }
 .ed-bar .seg button { border: 0; background: transparent; color: #cdd2dc; font: inherit; font-size: 13px; font-weight: 560; padding: 0 12px; min-height: 30px; border-radius: 7px; cursor: pointer; transition: background 0.12s, color 0.12s; }
 .ed-bar .seg button.on { background: #fff; color: var(--rail); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3); }
-.ed-bar .bar-select { background: rgba(255, 255, 255, 0.09); color: #f1f3f7; border: 0; border-radius: 10px; min-height: 36px; padding: 0 10px; font: inherit; font-size: 13px; max-width: 190px; }
+/* The arrow is ours. Left to itself, Safari may draw a light box under these light words. */
+.ed-bar .bar-select { -webkit-appearance: none; appearance: none; background: rgba(255, 255, 255, 0.09) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%23f1f3f7' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m1 1 4 4 4-4'/%3E%3C/svg%3E") no-repeat right 11px center; color: #f1f3f7; border: 0; border-radius: 10px; min-height: 36px; padding: 0 28px 0 10px; text-overflow: ellipsis; font: inherit; font-size: 13px; max-width: 190px; }
 .ed-bar .bar-select option { color: var(--rail); background: #fff; }
 .live-pop { position: absolute; z-index: 20; display: flex; flex-direction: column; gap: 10px; padding: 12px; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow-lg); max-height: calc(100% - 16px); overflow: auto; }
 .live-pop .head { display: flex; align-items: center; gap: 8px; min-width: 0; }

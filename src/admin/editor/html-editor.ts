@@ -4,6 +4,7 @@
  */
 import { BASE } from '../api.ts';
 import { ID_ATTR, SourceDoc, isTextBlock, type SNode } from '../../engine/source.ts';
+import { TAPPABLE, clickAfterTap, noHover } from './taps.ts';
 import { beginEdit, caretAt, insertPlain, serialize, type EditSession } from './inline.ts';
 
 export type TargetKind = 'text' | 'image' | 'background' | 'block';
@@ -64,7 +65,7 @@ const FRAME_CSS = `
 html[data-sa-on] a, html[data-sa-on] button{cursor:default}
 html[data-sa-on] [data-sa-id]{-webkit-tap-highlight-color:transparent}
 html[data-sa-on] *{scroll-behavior:auto !important}
-`;
+${TAPPABLE}`;
 
 export class HtmlEditor {
   doc: SourceDoc;
@@ -165,9 +166,10 @@ export class HtmlEditor {
       d.addEventListener(type, fn as EventListener, opts);
       this.cleanup.push(() => d.removeEventListener(type, fn as EventListener, opts));
     };
-    on('mousemove', (e) => this.onHover(e.target as Element));
+    on('mousemove', (e) => noHover(w) || this.onHover(e.target as Element));
     on('mouseleave', () => this.place(this.hoverBox, null));
     on('click', (e) => this.onClick(e));
+    this.cleanup.push(clickAfterTap(d, () => true));
     on('keydown', (e) => this.onKey(e));
     on('paste', (e) => this.onPaste(e));
     on('submit', (e) => e.preventDefault());

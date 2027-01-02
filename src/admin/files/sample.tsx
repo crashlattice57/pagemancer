@@ -8,7 +8,7 @@ declare const SAMPLE_PICTURE: string;
 // Private characters mark each editable phrase on its way through the same writer and preview a real page uses.
 const [OPEN, MID, END] = ['\uE000', '\uE001', '\uE002'];
 const look = `<style>[data-i]{cursor:text;border-radius:3px;outline:2px dashed transparent;outline-offset:5px;transition:outline-color .12s}
-[data-i]:hover,[data-i]:focus{outline:2px solid #3157f5}body{padding:0 4px 20px}.edited{background:#ffe59a}@media(hover:none){[data-i]{text-decoration:underline dotted #3157f5aa 2px;text-underline-offset:.2em}}</style>`;
+[data-i]:hover,[data-i]:focus{outline:2px solid #3157f5}body{padding:0 4px 20px}.edited{background:#ffe59a}@media(hover:none){[data-i]{cursor:pointer;text-decoration:underline dotted #3157f5aa 2px;text-underline-offset:.2em}}</style>`;
 
 /** The sample page as a visitor would see it. Clicking words opens the same wording form as the list. */
 export function SamplePage({ doc, values, pick }: { doc: Document; values: string[]; pick: (i: number) => void }) {

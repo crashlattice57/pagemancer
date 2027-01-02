@@ -6,7 +6,7 @@ What Pagemancer has been run on, how each part was tested, and what it can't do 
 
 Open the [browser editor](https://pagemancer.com/file/) with a website folder, ZIP or single page. You can also try the sample. A website address alone won’t work. Your edits stay on this device. Download them before closing the tab.
 
-We checked the browser editor in Chrome on Linux at phone, tablet and desktop widths. We haven’t tested it on physical phones, Safari or Firefox. Plain HTML pages can show a preview with local pictures and styles. Scripts stay off. For components and Markdown, you’ll see the content without the full layout.
+We checked the browser editor in Chrome on Linux at phone, tablet and desktop widths. We also tapped and edited the sample page at phone size in Safari’s browser engine on Linux. We haven’t tested it on physical phones or in Firefox. Plain HTML pages can show a preview with local pictures and styles. Scripts stay off. For components and Markdown, you’ll see the content without the full layout.
 
 You need access to your host to [put changes online](setup.md#update-a-plain-html-site-with-a-hosting-file-manager). For plain HTML sites, you can prepare separate update and restore ZIPs. You still replace the files yourself.
 
@@ -40,7 +40,15 @@ We ran it in Chrome on Linux, at phone and desktop widths, on the Vite with Reac
 
 **Hold still** was run on one animated Next.js site that uses GSAP and Lenis. The page stopped moving, and clicking and editing still worked.
 
-Not tried yet: a real phone or any touch screen, Safari and Firefox, and the other samples, which name no variables. Colors written as `oklch()` or as bare HSL numbers, easing choices and a dark set switched by a `.dark` class are covered by automated tests only.
+We ran the dials and **Hold still** again on January 2, 2027, in Firefox and in Safari's engine (WebKit) on Linux, and by touch at iPhone and Pixel size.
+
+Not tried yet: a physical phone, Safari on a Mac, and the other samples, which name no variables. Colors written as `oklch()` or as bare HSL numbers, easing choices and a dark set switched by a `.dark` class are covered by automated tests only.
+
+## Browsers
+
+On January 2, 2027, we ran the live editor from start to finish in Chrome, Firefox and Safari's engine (WebKit) on Linux, and by touch at iPhone size in WebKit and at Pixel size in Chrome. Each run changed a sentence and a price, opened words that can't be changed and the list of them, published, and undid the publish. Each publish changed exactly the two lines it should have. The editor for plain HTML sites was tapped and typed in at both phone sizes.
+
+Not tried yet: a physical phone, and Safari on a Mac.
 
 ## Where it runs
 

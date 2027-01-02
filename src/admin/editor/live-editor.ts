@@ -12,6 +12,7 @@ import type { PagePosts } from '../../engine/posts.ts';
 import type { SourceEntry } from '../../engine/live-types.ts';
 import type { Around } from '../../engine/template-words.ts';
 import { locate, perform, type PartStep, type Pin, type Pins } from './parts.ts';
+import { TAPPABLE, clickAfterTap, noHover } from './taps.ts';
 import { stillPage, worthReading, type StillPage } from './motion.ts';
 import { THINGS } from '../dials.ts';
 
@@ -352,7 +353,7 @@ export class LiveEditor {
     // so a page that is still starting up (React, Vue and the rest) finds what it expects.
     const edit = d.createElement('style');
     edit.setAttribute('data-sa-ui', '');
-    edit.textContent = EDITING;
+    edit.textContent = EDITING + TAPPABLE;
     d.head.appendChild(edit);
     this.editStyle = edit;
     const on = (type: string, fn: (e: any) => void, target: EventTarget = d) => {
@@ -371,6 +372,7 @@ export class LiveEditor {
       this.place(this.box, null);
     };
     on('mousemove', (e: MouseEvent) => {
+      if (noHover(d.defaultView)) return;
       pointer = e;
       if (!hoverFrame) hoverFrame = requestAnimationFrame(() => {
         hoverFrame = 0;
@@ -380,6 +382,7 @@ export class LiveEditor {
     on('mouseleave', stopHover);
     this.detachDoc.push(stopHover);
     for (const t of ['click', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'submit', 'auxclick', 'dblclick']) on(t, (e: Event) => this.onPointer(e));
+    this.detachDoc.push(clickAfterTap(d, () => this.mode === 'edit' || this.design));
     // At the end of a page, the line over it steps aside. Nothing could be scrolled out from under it there.
     const end = () => {
       const w = this.frame.contentWindow;
@@ -442,7 +445,7 @@ export class LiveEditor {
     if (this.editStyle) {
       this.editStyle.media = mode === 'edit' || this.design ? 'all' : 'not all';
       // A different pointer for a different kind of tap.
-      const cursor = this.design ? '*{cursor:crosshair!important}' : EDITING;
+      const cursor = (this.design ? '*{cursor:crosshair!important}' : EDITING) + TAPPABLE;
       if (this.editStyle.textContent !== cursor) this.editStyle.textContent = cursor;
     }
     if (mode !== 'edit') {
