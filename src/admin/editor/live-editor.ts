@@ -9,6 +9,7 @@ import type { PageText, SourceEntry } from '../../engine/live-types.ts';
 import type { Around } from '../../engine/template-words.ts';
 import { locate, perform, type PartStep, type Pin, type Pins } from './parts.ts';
 import { stillPage, worthReading, type StillPage } from './motion.ts';
+import { THINGS } from '../dials.ts';
 
 export interface Piece {
   /** The text node or (for alt, placeholder, link address ...) the element that carries this text. */
@@ -75,6 +76,8 @@ export interface LiveHost {
   before?(): Promise<void> | null;
   /** A page is in the frame and ready to be worked on. Called once for each page that loads. */
   onDocument?(doc: Document): void;
+  /** While the design controls are open: the thing on the page that was tapped. */
+  onTap?(el: Element): void;
 }
 
 const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'TEXTAREA', 'IFRAME', 'CODE', 'PRE', 'SVG', 'svg']);
@@ -235,6 +238,36 @@ export class LiveEditor {
     if (!on) this.rescanSoon(0);
   }
 
+  /**
+   * Say that the design controls are open, or closed again. While they are open a tap on the page
+   * is handed to the host as the thing that was tapped, and never starts a change to the words.
+   */
+  setDesign(on: boolean): void {
+    if (on === this.design) return;
+    this.design = on;
+    this.marked = null;
+    this.hovered = null;
+    this.place(this.box, null);
+    this.place(this.pickBox, null);
+    if (on && this.picked) {
+      this.picked = null;
+      this.host.onPick(null);
+    }
+    this.setMode(this.mode);
+  }
+
+  /** Outline the thing the design controls are about, with its name, or nothing. */
+  mark(el: Element | null, label = ''): void {
+    if (!this.design) return;
+    if (el) this.boxes();
+    this.marked = el;
+    this.pickBox?.setAttribute('data-sa-label', label);
+    this.place(this.pickBox, el, 'design');
+  }
+
+  private design = false;
+  private marked: Element | null = null;
+
   private watchLocation(): void {
     const w = this.frame.contentWindow;
     if (!w) return;
@@ -286,6 +319,9 @@ export class LiveEditor {
       [data-sa-box="pick"]{outline:2px solid #2563eb;outline-offset:3px}
       [data-sa-box="part"]{outline:2px solid #7c3aed;outline-offset:6px;background:rgba(124,58,237,.05);border-radius:8px}
       [data-sa-box="none"]{outline:1.5px dashed #9ca3af;outline-offset:3px}
+      [data-sa-box="design-hover"]{outline:1.5px dashed #e24d8b;outline-offset:3px;background:rgba(226,77,139,.05)}
+      [data-sa-box="design"]{outline:2px solid #e24d8b;outline-offset:3px}
+      [data-sa-box="design"][data-sa-label]:not([data-sa-label=""])::before{content:attr(data-sa-label);position:absolute;left:-5px;bottom:calc(100% + 5px);padding:3px 7px;border-radius:5px;background:#e24d8b;color:#fff;font:600 11px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:0;white-space:nowrap}
       astro-dev-toolbar,nextjs-portal,vite-plugin-checker-error-overlay{display:none!important}
     `;
     d.head.appendChild(style);
@@ -373,7 +409,12 @@ export class LiveEditor {
     this.mode = mode;
     const d = this.doc;
     if (!d) return;
-    if (this.editStyle) this.editStyle.media = mode === 'edit' ? 'all' : 'not all';
+    if (this.editStyle) {
+      this.editStyle.media = mode === 'edit' || this.design ? 'all' : 'not all';
+      // A different pointer for a different kind of tap.
+      const cursor = this.design ? '*{cursor:crosshair!important}' : '*{cursor:default!important}';
+      if (this.editStyle.textContent !== cursor) this.editStyle.textContent = cursor;
+    }
     if (mode !== 'edit') {
       this.place(this.box, null);
       this.pick(null);
@@ -735,6 +776,15 @@ export class LiveEditor {
   private hovered: Node | null = null;
 
   private onMove(e: MouseEvent): void {
+    if (this.design) {
+      const t = e.target as Element | null;
+      const thing = t?.closest && !t.closest('[data-sa-ui]') ? t.closest(THINGS) ?? t : null;
+      if (thing === this.hovered && (!thing || this.box?.style.display === 'block')) return;
+      this.boxes();
+      this.hovered = thing;
+      this.place(this.box, thing === this.marked ? null : thing, 'design-hover');
+      return;
+    }
     if (this.mode !== 'edit') return;
     this.boxes();
     const group = (e.target as Element | null)?.closest?.<HTMLElement>('[data-pagemancer-component]');
@@ -755,6 +805,17 @@ export class LiveEditor {
   }
 
   private onPointer(e: Event): void {
+    if (this.design) {
+      const at = e.target as Element | null;
+      if (!at?.closest || at.closest('[data-sa-ui]')) return;
+      // Nothing on the page reacts, and no words are picked: the tap is about how the thing looks.
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.type !== 'click') return;
+      this.place(this.box, null);
+      this.host.onTap?.(at.closest(THINGS) ?? at);
+      return;
+    }
     if (this.mode !== 'edit') return;
     const t = e.target as Element | null;
     if (t && t.closest && t.closest('[data-sa-ui]')) return;
@@ -782,7 +843,8 @@ export class LiveEditor {
   pick(p: Picked | null): void {
     if (p) this.boxes();
     this.picked = p;
-    this.place(this.pickBox, p ? p.image || (p.piece ? (p.piece.attr ? (p.piece.node as Element) : p.piece.node) : null) : null);
+    if (this.design && !p) return this.host.onPick(p);
+    this.place(this.pickBox, p ? p.image || (p.piece ? (p.piece.attr ? (p.piece.node as Element) : p.piece.node) : null) : null, 'pick');
     this.host.onPick(p);
   }
 
@@ -795,6 +857,7 @@ export class LiveEditor {
     if (this.hovered) this.place(this.box, this.hovered);
     const p = this.picked;
     if (p) this.place(this.pickBox, p.image || (p.piece ? p.piece.node : null));
+    else if (this.marked) this.place(this.pickBox, this.marked);
   }
 
   /** Where a picked thing is on screen, relative to the frame's top left corner. */
