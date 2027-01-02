@@ -7,7 +7,8 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { DesignSession, PageDial } from './design-session.ts';
 import { TABS, colorDial, rangeFor, type ColorDial, type DialTab } from './dials.ts';
-import { needsSliding, slideFromAnywhere } from './slide.ts';
+import { onIphone } from './iphone.ts';
+import { slideFromAnywhere } from './slide.ts';
 import { Btn, Icon } from './ui.tsx';
 
 const GUIDE = 'https://pagemancer.com/docs/for-coding-agents/';
@@ -44,7 +45,7 @@ export function DesignStrip({ session, holding, onClose }: { session: DesignSess
   const held = useRef<Held | null>(null);
   const row = useRef<HTMLDivElement>(null);
   const strip = useRef<HTMLElement>(null);
-  useEffect(() => (strip.current && needsSliding() ? slideFromAnywhere(strip.current) : undefined), []);
+  useEffect(() => (strip.current && onIphone() ? slideFromAnywhere(strip.current) : undefined), []);
   const [more, setMore] = useState({ left: false, right: false });
 
   const dials = session.dials;

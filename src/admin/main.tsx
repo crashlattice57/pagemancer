@@ -4,6 +4,7 @@ import { BASE, get, setSignedOutHandler, type Boot, type Site } from './api.ts';
 import { seoAllowed, siteBase } from './lib.ts';
 import { getState, loadSite, restoreDrafts, setState, toast, unsavedWork, useStore } from './store.ts';
 import { markSvg } from './brand.ts';
+import { holdSize } from './iphone.ts';
 import { Btn, Icon, NotKept, SiteIcon, ProductBadge, Toasts, initials, pressedHistory } from './ui.tsx';
 import { signOut } from './session.ts';
 import { AuthScreen } from './screens/auth.tsx';
@@ -309,4 +310,5 @@ function App() {
 }
 
 void BASE;
+holdSize();
 render(<App />, document.getElementById('app')!);

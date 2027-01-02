@@ -5,9 +5,6 @@
  * happens, which looks broken. Here the dot comes to the finger, as it does in every other browser.
  */
 
-/** Only an iPhone and an iPad know this style, and every browser there is Safari underneath. */
-export const needsSliding = (): boolean => !!globalThis.CSS?.supports?.('-webkit-touch-callout', 'none');
-
 /** The width of the dot in app.css. Its middle stops half of this from each end of the bar. */
 const DOT = 20;
 /** A finger has to move this far before it says where it is going. */

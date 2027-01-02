@@ -1,5 +1,9 @@
 # Changes
 
+## 0.12.4
+
+- On an iPhone, tapping a field zoomed the whole editor in and left it there, with buttons off the side of the screen. It keeps its size now. You can still zoom with two fingers.
+
 ## 0.12.3
 
 - On an iPhone, the sliders in **Design** moved only when your finger landed right on the white dot. Now you can touch anywhere on the bar and the dot comes to your finger.

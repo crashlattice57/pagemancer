@@ -47,7 +47,13 @@ final class KeyboardTests: XCTestCase {
   func fill(_ field: XCUIElement, _ text: String, _ what: String) {
     need(field, what)
     field.tap()
+    // Safari offers a password of its own where the keyboard goes.
+    let offer = safari.buttons["GenerateStrongPasswordButton"]
+    if field.elementType == .secureTextField, offer.waitForExistence(timeout: 6) { safari.buttons["xmark"].tap() }
     need(board, "the keyboard for " + what, 15)
+    sleep(1)
+    say("\(what) \(field.frame) screen \(safari.frame)")
+    XCTAssertLessThan(field.frame.maxX, safari.frame.maxX - 8, "The page zoomed in")
     field.typeText(text)
   }
 
@@ -84,6 +90,9 @@ final class KeyboardTests: XCTestCase {
     } else {
       say("heading \(heading.frame) keyboard \(board.frame) screen \(safari.frame)")
     }
+    let publish = button("Publish")
+    say("publish \(publish.frame)")
+    XCTAssertLessThanOrEqual(publish.frame.maxX, safari.frame.maxX, "The page zoomed in, and Publish is off the screen")
     thumb(" zion ")
     sleep(1)
     picture(kind + "-typed")
