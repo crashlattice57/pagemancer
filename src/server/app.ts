@@ -4,7 +4,7 @@
  */
 import { Auth, type AuthProvider, passwordProblem, publicUser, safeEqual, sha256, token as newToken, validEmail } from './auth.ts';
 import { classifyPath, isImagePath, isMediaPath, matcher, pageUrl, safeRelative } from './config.ts';
-import { addsRisk, codeProblem, movesSections, pageSettings, svgProblem } from './guard.ts';
+import { addsRisk, codeProblem, DESIGN_OWNER, movesSections, onlyTheme, pageSettings, svgProblem, themeProblem } from './guard.ts';
 import { pageMeta, type PageMeta } from './pages.ts';
 import { sectionOrder } from '../engine/section-order.ts';
 import { componentValues, type EditableComponent } from '../engine/components.ts';
@@ -21,6 +21,7 @@ import { Limiter, waitMessage, Window, type Limit } from './limit.ts';
 import type { Spot, TemplateWords } from '../engine/template-words.ts';
 import { discoverRoutes, type RouteProvider } from './modules.ts';
 import { readText, tryText } from './text.ts';
+import { createThemeReader } from './theme.ts';
 import { markSvg } from '../admin/brand.ts';
 import { sameComputer } from '../admin/setup-link.ts';
 import type { About, Change, ChangeRequest, Env, NotSent, Role, SiteConfig, StateStore, Storage, User } from './types.ts';
@@ -60,6 +61,8 @@ export interface SourceReader {
   read(path: string): Promise<{ content: string; sha: string } | null>;
   /** Check that a write is allowed, returning a reason when it is not. */
   canWrite(path: string): boolean;
+  /** True for any file in the folders this reader reads, whatever it holds. Stylesheets are found with it. Without it, the site's design values cannot be changed. */
+  reads?(path: string): boolean;
   /** The file with some of its pieces of text replaced. Throws 'source changed' when a piece is no longer where it was. */
   apply(path: string, edits: { start: number; end: number; newText: string; was?: string }[], from?: string): Promise<{ base: string; sha: string | null; content: string } | null>;
   /** Which pieces of text differ between the saved file and another version of it. null edits: more than wording differs. */
@@ -195,6 +198,16 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
   const metaCache = new Map<string, PageMeta>();
   const isPage = matcher(cfg.pages);
   const isExcluded = matcher(cfg.exclude);
+  /** The editor's own files can sit among the site's. They are never part of its design. */
+  const own = (p: string) => [cfg.basePath.slice(1), 'site-admin', 'pagemancer'].some((d) => p.startsWith(d + '/'));
+  // Design values live in the site's stylesheets, and in the style blocks of plain pages.
+  const theme = createThemeReader(storage, (p) => {
+    if (!safeRelative(p) || isExcluded(p) || own(p)) return false;
+    if (/\.html?$/i.test(p)) return classifyPath(cfg, p) === 'page';
+    return deps.source ? !!deps.source.reads?.(p) : true;
+  });
+  /** A stylesheet whose design values an owner may change. Pages with a style block are published as pages. */
+  const isStyles = (p: string) => /\.css$/i.test(p) && theme.has(p);
   const doFetch = deps.fetch || fetch;
   const boots = new Window(BOOTS);
   const setups = new Window(SETUPS);
@@ -576,7 +589,7 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
       const p = url.searchParams.get('path') || '';
       const ref = url.searchParams.get('ref') || undefined;
       const wording = !!deps.source && safeRelative(p) && deps.source.canWrite(p);
-      if (classifyPath(cfg, p) !== 'page' && !wording) throw new HttpError(404, 'That page does not exist.');
+      if (classifyPath(cfg, p) !== 'page' && !wording && !isStyles(p)) throw new HttpError(404, 'That page does not exist.');
       if (ref && !/^[0-9a-f]{7,40}\^?$/.test(ref)) throw new HttpError(400, "That saved version can't be found.");
       const f = await storage.read(p, ref);
       if (!f) throw new HttpError(404, 'That page does not exist.');
@@ -595,6 +608,10 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
           'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
         },
       });
+    }
+    if (path === 'theme' && m === 'GET') {
+      await refresh();
+      return json(await theme.list());
     }
     if (path === 'publish' && m === 'POST') {
       const b = await body<PublishBody>(req);
@@ -872,8 +889,22 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
         clean.push({ path: p, content: c.content, baseSha: null });
         continue;
       }
-      if (!kind) throw new HttpError(403, 'This file cannot be changed from the admin.');
       const base = c.baseSha === undefined ? undefined : c.baseSha === null ? null : String(c.baseSha);
+      // A stylesheet takes one kind of change: new values for the site's colors, fonts and sizes. Nobody may send it anything else.
+      if (!kind && isStyles(p)) {
+        if (me.role !== 'owner') throw new HttpError(403, DESIGN_OWNER);
+        if (c.delete) throw new HttpError(403, 'Stylesheets cannot be deleted from the admin.');
+        if (typeof c.content !== 'string') throw new HttpError(400, 'A design change is missing its content.');
+        if (c.content.length > MAX_PAGE_BYTES) throw new HttpError(413, 'This stylesheet is too large.');
+        const existing = await storage.read(p);
+        if (!existing) throw new HttpError(403, 'New stylesheets cannot be created from the admin.');
+        // An out of date base is turned away by the commit itself, which hands back the new version to combine with.
+        const problem = base && base !== existing.sha ? null : themeProblem(p, readText(existing.bytes), c.content);
+        if (problem) throw new HttpError(403, problem);
+        clean.push({ path: p, content: c.content, baseSha: base });
+        continue;
+      }
+      if (!kind) throw new HttpError(403, 'This file cannot be changed from the admin.');
       if (c.delete) {
         if (kind === 'page' && me.role !== 'owner') throw new HttpError(403, 'Only an owner can delete a page.');
         if (kind === 'source') throw new HttpError(403, 'Code files cannot be deleted from the admin.');
@@ -905,6 +936,8 @@ export function createSiteAdmin(deps: AppDeps): SiteAdmin {
             if (!src) throw new HttpError(403, 'A new page has to start as a copy of an existing page.');
             before = readText(src.bytes);
           }
+          // A style block is the site's look. Said in its own words, before the wider check below refuses it as a risk.
+          if (existing && onlyTheme(p, before, c.content)) throw new HttpError(403, DESIGN_OWNER);
           if (addsRisk(before, c.content)) {
             throw new HttpError(403, `The change to ${named(c.content)} adds a script, an embed or a form. Only an owner can publish that.`);
           }

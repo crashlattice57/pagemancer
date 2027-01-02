@@ -313,7 +313,8 @@ export function themeVariables({ path, content }: SourceFile): ThemeVariable[] {
   const narrow = new Set<string>();
   try {
     if (/\.css$/i.test(path)) readCss(content, 0, content.length, path, found, narrow);
-    else {
+    // Most pages have no style block with a variable in it, and those are not read any further.
+    else if (/<style[\s>]/i.test(content) && content.includes('--')) {
       const doc = new SourceDoc(content);
       for (const n of doc.findAll((x) => x.kind === 'el' && x.tag === 'style' && !x.foreign && x.safe && x.innerStart >= 0)) {
         const type = (doc.attr(n, 'type') ?? '').trim().toLowerCase();
@@ -535,9 +536,12 @@ export function themeValueProblem(variable: Pick<ThemeVariable, 'kind' | 'name' 
   }
   if (depth) return UNSAFE;
   const calls = [...value.replace(/"[^"]*"|'[^']*'/g, '""').matchAll(/([a-z_][\w-]*)\s*\(/gi)].map((m) => m[1].toLowerCase());
-  for (const m of value.matchAll(/url\(\s*((?:"[^"]*"|'[^']*'|[^)]*))\)/gi)) if (!sameSite(m[1])) return 'Only a file on this site can be used there, with an address that starts with "/".';
   const kind = variable.kind;
-  if (kind === 'other') return null;
+  if (kind === 'other') {
+    // The one kind of value that may name a file, and then only a file of this site.
+    for (const m of value.matchAll(/url\(\s*((?:"[^"]*"|'[^']*'|[^)]*))\)/gi)) if (!sameSite(m[1])) return 'Only a file on this site can be used there, with an address that starts with "/".';
+    return null;
+  }
   if (calls.some((c) => !ALLOWED_CALLS[kind].includes(c))) return SAID[kind];
   if (kind !== 'font' && !/^[\w\s.,%/()+*#-]+$/.test(value)) return SAID[kind];
   if (kind === 'font' && !/^[\w\s.,()"'-]+$/.test(value)) return SAID[kind];

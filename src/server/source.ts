@@ -106,6 +106,9 @@ export function createSourceReader(storage: Storage, dirs?: string[]): SourceRea
     canWrite(path) {
       return isIndexable(path) && inDirs(path);
     },
+    reads(path) {
+      return inDirs(path);
+    },
     async apply(path, edits, from) {
       const f = await storage.read(path);
       if (!f && from === undefined) return null;

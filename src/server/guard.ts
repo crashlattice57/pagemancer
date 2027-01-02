@@ -5,6 +5,7 @@
 import { parse, parseFragment } from 'parse5';
 import { indexFile } from '../engine/live-index.ts';
 import type { SourceEntry } from '../engine/live-types.ts';
+import { themeChanges, ThemeError } from '../engine/theme.ts';
 import { INLINE_ATOMIC, INLINE_TEXT, isTextBlock, SourceDoc, type SNode } from '../engine/source.ts';
 
 const squeeze = (s: string) => s.replace(/[\u0000-\u0020\u007f-\u00a0\u200b-\u200f\u2028\u2029\ufeff]/g, '');
@@ -246,6 +247,37 @@ export function codeProblem(path: string, before: string, after: string): string
     else if (e.quote === '`' && !prose) at += /^\s*[^\s\\"'`<>{}$]?\s*/.exec(rest)![0].length;
   }
   return after.slice(at) === before.slice(from) ? null : more;
+}
+
+/** Said to somebody with the editor role who tries to change the site's look. */
+export const DESIGN_OWNER = "Only an owner can change the site's colors, fonts and spacing.";
+
+/**
+ * Compare a stylesheet, or a page with a style block, with the version somebody sends. Everything outside
+ * the site's design values has to be the same to the letter, and each new value has to be one that can
+ * never end its own line or bring in anything from outside the site.
+ * Returns what is wrong as a whole sentence, or null when only design values changed.
+ */
+export function themeProblem(path: string, before: string, after: string): string | null {
+  if (before === after) return null;
+  try {
+    return themeChanges(path, before, after) ? null : 'That change touches more of the stylesheet than its colors, fonts and sizes, so it was not published.';
+  } catch (e) {
+    if (e instanceof ThemeError) return e.message;
+    throw e;
+  }
+}
+
+/** True when a page differs from its saved version in nothing but the design values of its style blocks. */
+export function onlyTheme(path: string, before: string, after: string): boolean {
+  if (before === after) return false;
+  try {
+    return !!themeChanges(path, before, after)?.length;
+  } catch (e) {
+    // A design value changed into something it may not be is still only a change to the design.
+    if (e instanceof ThemeError) return true;
+    throw e;
+  }
 }
 
 /** Reject SVG files that carry scripts. An SVG opened on its own runs them like a page would. */
