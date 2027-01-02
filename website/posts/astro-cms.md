@@ -24,6 +24,8 @@ Choose an Astro CMS based on where content should live, how much structure you n
 
 Each approach can handle an Astro blog. The difference is what happens to `src/content/`, `src/pages/` and any remote content when an editor publishes.
 
+If WordPress is also on your list, read [headless vs traditional vs git-based CMS](https://pagemancer.com/blog/headless-vs-traditional-vs-git-based-cms/).
+
 ## Headless CMS: content stays outside the Astro project
 
 An Astro headless CMS keeps content in a service that Astro reads through an API. Your Astro files contain the templates and code needed to request, map and render that content.

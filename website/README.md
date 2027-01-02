@@ -16,6 +16,8 @@ primary_keyword: edit a park map
 
 Put cover files in `website/static/`. Add `fit_tables: true` when every table has short cells, so it fits a phone without a sideways swipe. The keyword appears in the source file on GitHub. The site and feed leave it out. Write the post below the second `---`. The title is the page heading. Use `##` for sections, a language on each code fence and `## FAQ` with a `###` heading for each question.
 
+In the sitemap a post has the date from these lines. Every other page gets a new date when its own title, description or words change. The build reads the earlier dates from `website/out/sitemap.xml`, so keep that folder between builds.
+
 Build from the repo root and check `website/out/`. Commit and push the post and its pictures. Run the last two commands from the deployment folder that contains `tools/domain/`. Announce only after the new page is live.
 
 ```sh

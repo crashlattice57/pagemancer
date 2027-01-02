@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { marked } from 'marked';
+import { parse } from 'parse5';
 import { buildFile } from './src/build-file.mjs';
 import { buildBlog, readPosts, esc, SITE } from './blog.mjs';
 const here = import.meta.dirname, out = path.join(here, 'out'), REPO = 'https://github.com/crashlattice57/pagemancer';
@@ -36,7 +37,27 @@ const pages = ['/', '/docs/', ...DOCS.map(d => `/docs/${d[0]}/`), '/privacy/'];
 const today = new Date().toISOString().slice(0, 10);
 const lastmod = new Map();
 const previous = new Map();
-// Rebuilding for a post needn't change the dates of identical pages.
+// What a page itself says: its title, description and the words in <main>. The menu, footer, scripts, styles, the docs
+// side menu and the docs line with the current version are on many pages, so a change there doesn't give a page a new date.
+const docsVersion = 'These docs cover version ';
+const ownWords = html => {
+  let title = '', description = '', main = '';
+  const attr = (node, name) => node.attrs?.find(a => a.name === name)?.value ?? '';
+  const words = node => {
+    if (/^(script|style)$/.test(node.tagName) || (node.tagName === 'nav' && attr(node, 'class') === 'side')) return '';
+    const text = node.value ?? (node.childNodes || []).map(words).join(' ');
+    return attr(node, 'class') === 'status' && text.startsWith(docsVersion) ? '' : text;
+  };
+  const walk = node => {
+    if (node.tagName === 'title' && !title) title = words(node);
+    else if (node.tagName === 'meta' && attr(node, 'name') === 'description') description = attr(node, 'content');
+    else if (node.tagName === 'main') main = words(node);
+    else for (const child of node.childNodes || []) walk(child);
+  };
+  walk(parse(html));
+  return [title, description, main].map(s => s.replace(/\s+/g, ' ').trim()).join('\n');
+};
+// A page keeps its date in the last build's sitemap until its own words change. Posts take theirs from their front matter.
 if (fs.existsSync(path.join(out, 'sitemap.xml'))) {
   const sitemap = read('out/sitemap.xml');
   for (const url of pages) {
@@ -44,7 +65,7 @@ if (fs.existsSync(path.join(out, 'sitemap.xml'))) {
     const start = sitemap.indexOf(`<loc>${SITE + url}</loc><lastmod>`);
     if (start < 0 || !fs.existsSync(file)) continue;
     const date = sitemap.slice(start).match(/<lastmod>([0-9-]+)<\/lastmod>/)?.[1];
-    if (date) previous.set(url, { date, html: fs.readFileSync(file, 'utf8') });
+    if (date) previous.set(url, { date, words: ownWords(fs.readFileSync(file, 'utf8')) });
   }
 }
 
@@ -107,7 +128,7 @@ const save = (url, html) => {
   html = html.replaceAll('<pre>', '<pre tabindex="0">');
   fs.writeFileSync(f, html);
   const old = previous.get(url);
-  lastmod.set(url, old?.html === html ? old.date : today);
+  lastmod.set(url, old?.words === ownWords(html) ? old.date : today);
 };
 const maker = { '@type': 'Organization', name: 'Pagemancer', url: SITE + '/' };
 
@@ -122,7 +143,7 @@ save('/', page({ url: '/', cls: 'home', title: 'Pagemancer | Edit your website w
   ld: { '@context': 'https://schema.org', '@graph': [{ '@type': 'WebSite', name: 'Pagemancer', url: SITE + '/' }, { '@type': 'SoftwareApplication', name: 'Pagemancer', applicationCategory: 'DeveloperApplication', operatingSystem: 'Linux, macOS, Windows', softwareVersion: version, downloadUrl: REPO + '/releases', description: homeText, url: SITE + '/', image: SITE + '/static/og.png', license: 'https://opensource.org/license/mit', offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, author: maker }, { '@type': 'VideoObject', name: 'Watch a client change one word', description: 'A client asks for one word on their website, changes it on a phone with Pagemancer, and the developer’s repository gets one commit.', thumbnailUrl: SITE + '/static/video/one-word.jpg', uploadDate: '2026-12-25T12:00:00-07:00', duration: 'PT25S', contentUrl: SITE + '/static/video/one-word.mp4', inLanguage: 'en', publisher: maker }] } }));
 
 const side = cur => `<nav class="side" aria-label="Docs"><a href="/docs/"${cur ? '' : ' aria-current="page"'}>Overview</a>${DOCS.map(([s, t]) => `<a href="/docs/${s}/"${s === cur ? ' aria-current="page"' : ''}>${t}</a>`).join('')}</nav>`;
-const status = `<p class="status">These docs cover version ${version}. <a href="${REPO}">See the code on GitHub</a>.</p>`;
+const status = `<p class="status">${docsVersion}${version}. <a href="${REPO}">See the code on GitHub</a>.</p>`;
 const slug = s => s.toLowerCase().replace(/<[^>]+>|`/g, '').replace(/&[a-z0-9#]+;/g, '').replace(/[^\w\- ]/g, '').trim().replace(/ /g, '-');
 const known = new Set(DOCS.map(d => d[0]));
 const renderer = {

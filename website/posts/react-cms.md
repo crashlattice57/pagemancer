@@ -24,6 +24,8 @@ React [describes itself as a library](https://react.dev/) that doesn't prescribe
 
 Two other names come up often in this search. Keystatic has [guides for Astro, Next.js and Remix](https://keystatic.com/docs/quick-start), and React Bricks describes itself as a visual CMS [for Next.js and Astro](https://docs.reactbricks.com/core-concepts/what-is-react-bricks/). Check that your setup is covered before you plan a plain Vite site around either one.
 
+To see what each kind leaves you to look after on a small site, read [headless vs traditional vs git-based CMS](https://pagemancer.com/blog/headless-vs-traditional-vs-git-based-cms/).
+
 ## Find out where your words are
 
 Open `src/` and search for a sentence your client will want to change.

@@ -151,6 +151,46 @@ test('website: zero posts leaves the home page, docs overview, eight guides and 
   assert.deepEqual(check(), before);
 });
 
+test('website: a page gets a new sitemap date when its own words change, and keeps it when only the shared parts do', t => {
+  const { dir, out, build, read, post } = website(t);
+  const change = (name: string, from: string, to: string) => {
+    const source = readFileSync(join(dir, name), 'utf8');
+    assert.equal(source.split(from).length, 2, `${name} has "${from}" once`);
+    writeFileSync(join(dir, name), source.replace(from, () => to));
+  };
+  // Builds after a change and returns the pages whose date moved.
+  const moved = () => {
+    writeFileSync(join(out, 'sitemap.xml'), read('sitemap.xml').replace(/<lastmod>[^<]+/g, '<lastmod>2026-01-01'));
+    build();
+    return [...read('sitemap.xml').matchAll(/<loc>https:\/\/pagemancer\.com([^<]+)<\/loc><lastmod>([^<]+)/g)].filter(m => m[2] !== '2026-01-01').map(m => m[1]);
+  };
+  build();
+  const before = read('docs/modules/index.html');
+  writeFileSync(join(dir, 'src/style.css'), readFileSync(join(dir, 'src/style.css'), 'utf8') + '\nbody{color:#111}\n');
+  change('build.mjs', '<a class="skip" href="#main">Skip to the page</a>', '<a class="skip" href="#main">Skip ahead</a>');
+  change('build.mjs', '<p>Pagemancer is available under the MIT license.</p>', '<p>MIT license.</p>');
+  change('build.mjs', '>Overview</a>', '>Start</a>');
+  change('build.mjs', '<p class="status">${docsVersion}${version}.', '<p class="status">${docsVersion}99.0.0.');
+  assert.deepEqual(moved(), []);
+  const after = read('docs/modules/index.html');
+  for (const part of ['Skip ahead', '<p>MIT license.</p>', '>Start</a>', 'These docs cover version 99.0.0.']) {
+    assert.ok(after.includes(part) && !before.includes(part), part);
+  }
+  change('src/privacy.html', '<h1>', '<h1>Your ');
+  assert.deepEqual(moved(), ['/privacy/']);
+  change('src/home.html', 'Add it to the site you already have', 'Add it to your site');
+  assert.deepEqual(moved(), ['/']);
+  // A docs page's description is also on the docs overview.
+  change('build.mjs', 'Add a framework, storage provider', 'Add a host, storage provider');
+  assert.deepEqual(moved(), ['/docs/', '/docs/modules/']);
+  change('build.mjs', "title: 'Privacy | Pagemancer'", "title: 'Your privacy | Pagemancer'");
+  assert.deepEqual(moved(), ['/privacy/']);
+  post('nearby', second.replace('/blog/maps/', '/docs/'));
+  build();
+  assert.deepEqual(moved(), ['/blog/', '/blog/nearby/']);
+  assert.ok(read('sitemap.xml').includes('<loc>https://pagemancer.com/blog/nearby/</loc><lastmod>2026-01-15</lastmod>'));
+});
+
 test('website: llms.txt lists every docs page and post, and the search key file holds only its key', t => {
   const { build, read, post } = website(t);
   const key = '7d13e67f92c34cf8ab73b07593812929';
