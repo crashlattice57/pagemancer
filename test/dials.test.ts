@@ -10,6 +10,7 @@ test('a design value gets a plain name from the name the site gave it', () => {
     '--brand': 'Brand',
     '--background': 'Background',
     '--bg': 'Background',
+    '--signal-rgb': 'Signal',
     '--text': 'Text',
     '--foreground': 'Text',
     '--radius': 'Corners',

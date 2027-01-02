@@ -63,6 +63,8 @@ const WORDS: Record<string, string> = {
   destructive: 'danger', popover: 'pop-up', ring: 'focus ring', input: 'form field',
   textsize: 'text size', linespacing: 'line spacing', letterspacing: 'letter spacing', textweight: 'text weight',
   borderwidth: 'border width', widest: 'widest width', mono: 'code', col: '', color: '', colour: '', clr: '',
+  // How a color happens to be written is not part of its name.
+  rgb: '', rgba: '', hsl: '', hsla: '', hex: '', oklch: '',
 };
 
 /** What a value is a kind of. It goes last in a name: "Large corners", not "Corners large". */

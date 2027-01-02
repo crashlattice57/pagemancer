@@ -359,7 +359,7 @@ function buttonPage() {
     if (prop === 'color') return e.localName === 'a' ? last('--accent') : last('--text');
     return '';
   };
-  return { p, list, button, far, asked };
+  return { p, list, button: button as unknown as Element, far: far as unknown as Element, asked };
 }
 
 test('a tapped thing gets the controls that change it as the page stands, its own first', () => {
@@ -383,7 +383,7 @@ test('the things one control changes are found, so one of them can be brought in
   const { p, list, button, far } = buttonPage();
   const use = themeUse(p.doc, list.map((v) => v.name));
   const dials = pageDials(p.doc, list, use);
-  const shows = (name: string) => shownAt(p.doc, dials.find((d) => d.variable.name === name)!, use).map((e) => (e as unknown as { localName: string }).localName + (e === (far as unknown as Element) ? ' low' : ''));
+  const shows = (name: string) => shownAt(p.doc, dials.find((d) => d.variable.name === name)!, use).map((e) => e.localName + (e === far ? ' low' : ''));
   assert.deepEqual(shows('--radius'), ['a', 'a low']);
   // The page's text color shows on the body. The buttons set their own.
   assert.deepEqual(shows('--text'), ['body']);
