@@ -95,6 +95,7 @@
     "test:package": "node scripts/check-package.mjs",
     "try:local": "node scripts/try-local.mjs",
     "try:safari": "node scripts/try-safari.mjs",
+    "try:keyboard": "node scripts/try-keyboard.mjs",
     "pack:release": "node scripts/pack-release.mjs",
     "systems:check": "node scripts/check-systems.mjs",
     "systems:write": "node scripts/write-tested.mjs",

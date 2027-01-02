@@ -1,0 +1,20 @@
+name: Keyboard
+options: { bundleIdPrefix: com.pagemancer.check }
+targets:
+  Host:
+    type: application
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources: [Host.swift]
+    settings: { GENERATE_INFOPLIST_FILE: YES }
+  KeyboardTests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources: [KeyboardTests.swift]
+    settings: { GENERATE_INFOPLIST_FILE: YES }
+    dependencies: [{ target: Host }]
+schemes:
+  Keyboard:
+    build: { targets: { Host: all, KeyboardTests: [test] } }
+    test: { targets: [KeyboardTests] }

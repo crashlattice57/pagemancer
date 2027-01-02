@@ -7,8 +7,8 @@ on:
         description: Try this released version instead of the code here, such as 0.12.1
         default: ''
       where:
-        description: Where to run it, as a list
-        default: '["mac", "iphone"]'
+        description: Where to run it, as a list of mac, iphone and keyboard
+        default: '["mac", "iphone", "keyboard"]'
 
 permissions:
   contents: read
@@ -38,7 +38,7 @@ jobs:
           rm -rf dist && tar xzf "$RUNNER_TEMP"/pagemancer-*.tgz package/dist && mv package/dist dist && rmdir package
           node dist/cli.mjs --version
       - run: sudo safaridriver --enable
-      - if: matrix.where == 'iphone'
+      - if: matrix.where != 'mac'
         run: |
           ID=$(xcrun simctl list devices available -j | node -e '
             const { devices } = JSON.parse(require("fs").readFileSync(0, "utf8"));
@@ -54,7 +54,14 @@ jobs:
           # Safari's first-start tips lie over the page and hold the keys back.
           xcrun simctl spawn "$ID" defaults write -g com.apple.TipKit.HideAllTips -bool YES
           echo "PAGEMANCER_SIMULATOR=$ID" >> "$GITHUB_ENV"
-      - run: npm run try:safari -- ${{ matrix.where }}
+      - if: matrix.where == 'keyboard'
+        run: |
+          command -v xcodegen || brew install --quiet xcodegen
+          npm run try:keyboard
+        env:
+          PAGEMANCER_SHOTS: ${{ runner.temp }}/shots
+      - if: matrix.where != 'keyboard'
+        run: npm run try:safari -- ${{ matrix.where }}
         env:
           PAGEMANCER_SHOTS: ${{ runner.temp }}/shots
       - if: always()
