@@ -31,6 +31,7 @@ export class ThemePreview {
   private doc: Document | null = null;
   private style: HTMLStyleElement | null = null;
   private tried = new Map<string, { variable: Previewed; value: string }>();
+  private following = false;
 
   /**
    * Call with the frame's document each time a page is there, and again after the editor reads the
@@ -53,6 +54,16 @@ export class ThemePreview {
     this.tried.set(keyOf(variable), { variable, value: typed });
     this.show();
     return null;
+  }
+
+  /**
+   * While a value is being dragged, the page's own easing is switched off, so what is tried shows
+   * on the very next frame and does not trail behind the finger.
+   */
+  follow(on: boolean): void {
+    if (on === this.following) return;
+    this.following = on;
+    this.show();
   }
 
   /** Go back to the site's own value for one variable. */
@@ -79,7 +90,8 @@ export class ThemePreview {
   private show(): void {
     const doc = this.doc;
     if (!doc || !doc.head) return;
-    const css = [...this.tried.values()].map((t) => previewRule(t.variable, t.value)).join('\n');
+    const rules = [...this.tried.values()].map((t) => previewRule(t.variable, t.value)).join('\n');
+    const css = rules && this.following ? NO_EASING + '\n' + rules : rules;
     if (!css) {
       (this.style ?? doc.head.querySelector('style[data-sa-theme]'))?.remove();
       this.style = null;
@@ -119,6 +131,8 @@ interface UseRule {
   uses: [string, string[]][];
   /** The rule applies to the top of the page: the html element or the body. */
   top: boolean;
+  /** The rule only applies while something is pointed at, pressed or typed in. */
+  state?: boolean;
 }
 
 export interface ThemeUse {
@@ -447,7 +461,7 @@ export function themeUse(doc: Document, wanted?: Iterable<string>): ThemeUse {
       }
     }
     if (!own.length) return;
-    use.byRule.push({ selector: list.map((p) => p.loose).join(', '), names: own, inherited, behind, plain: used, built, uses, top: list.some(atTop) });
+    use.byRule.push({ selector: list.map((p) => p.loose).join(', '), names: own, inherited, behind, plain: used, built, uses, top: list.some(atTop), state: list.every((p) => p.loose !== p.plain) });
     // Thousands of rules use the same few variables. Once those are known to show, a rule that uses nothing else is not searched for.
     const news = used.some((n) => (direct.get(n) ?? 0) < 2) || built.some(([name, names]) => names.some((n) => (edges.get(name)?.get(n) ?? 0) < 2));
     if (!news) return;
@@ -575,7 +589,7 @@ export function themeUse(doc: Document, wanted?: Iterable<string>): ThemeUse {
       if (!l) continue;
       if (l > level) level = l;
       // The element that runs the motion is where its variables are used.
-      use.byRule.push({ selector: m.list.map((p) => p.loose).join(', '), names: motion.names, inherited: [], behind: [], plain: motion.names, built: [], uses: [], top: m.list.some(atTop) });
+      use.byRule.push({ selector: m.list.map((p) => p.loose).join(', '), names: motion.names, inherited: [], behind: [], plain: motion.names, built: [], uses: [], top: m.list.some(atTop), state: m.list.every((p) => p.loose !== p.plain) });
     }
     if (level) for (const n of motion.names) if ((direct.get(n) ?? 0) < level) direct.set(n, level);
   }
@@ -820,6 +834,23 @@ function canShow(style: CSSStyleDeclaration, prop: string): boolean {
   }
 }
 
+/** For a variable, itself and every variable built from it. Those show wherever they are used. */
+function familyOf(use: ThemeUse): (name: string) => Set<string> {
+  const madeFrom = new Map<string, string[]>();
+  for (const [made, parts] of use.from) for (const part of parts) madeFrom.set(part, [...(madeFrom.get(part) ?? []), made]);
+  return (name) => {
+    const out = new Set<string>();
+    const queue = [name];
+    while (queue.length) {
+      const n = queue.pop()!;
+      if (out.has(n)) continue;
+      out.add(n);
+      queue.push(...(madeFrom.get(n) ?? []));
+    }
+    return out;
+  };
+}
+
 /** How many elements of one rule are looked at. A rule shows the same on all of them, give or take another rule that wins. */
 const SEEN_OF_EACH = 3;
 /** How many rules are looked at for each variable in the first round. One that shows a change is enough. */
@@ -845,20 +876,7 @@ const NO_EASING = '*,*::before,*::after{transition:none!important}';
 export function confirmDials(doc: Document, dials: Dial[], use: ThemeUse): Dial[] {
   const win = doc.defaultView;
   if (!win || !doc.head || !dials.length) return dials;
-  // Variables built from a variable show wherever they are used.
-  const madeFrom = new Map<string, string[]>();
-  for (const [made, parts] of use.from) for (const part of parts) madeFrom.set(part, [...(madeFrom.get(part) ?? []), made]);
-  const family = (name: string): Set<string> => {
-    const out = new Set<string>();
-    const queue = [name];
-    while (queue.length) {
-      const n = queue.pop()!;
-      if (out.has(n)) continue;
-      out.add(n);
-      queue.push(...(madeFrom.get(n) ?? []));
-    }
-    return out;
-  };
+  const family = familyOf(use);
   const matched = new Map<string, Element[]>();
   const some = (selector: string): Element[] => {
     let list = matched.get(selector);
@@ -1007,4 +1025,155 @@ export function confirmDials(doc: Document, dials: Dial[], use: ThemeUse): Dial[
     else if (state.get(at) === 'proven' || trusted.has(at)) proven.push({ ...d, proven: true });
   });
   return [...proven, ...untried];
+}
+
+/* ---------- which controls change one thing on the page ---------- */
+
+/** How many controls are tried on one thing. More than this is more than a person can take in anyway. */
+const TRIED_ON_ONE = 14;
+
+/**
+ * The controls that change one thing on the page, in the order they matter to it: its own first,
+ * then what it takes from the page around it, then the background behind it. Each is tried on the
+ * thing for an instant, so a text color the thing overrules is left out. Nothing is drawn in between.
+ *
+ * The time and the kind of a movement cannot be seen in one instant. Those are kept when a rule
+ * that uses them applies to the thing itself.
+ */
+export function dialsFor(doc: Document, el: Element, dials: Dial[], use: ThemeUse): Dial[] {
+  const win = doc.defaultView;
+  if (!win || !doc.head || !dials.length) return [];
+  const found = variablesFor(el, use);
+  const order = [...found.own, ...found.inherited, ...found.behind];
+  const tried = order.flatMap((name) => dials.filter((d) => d.variable.name === name)).slice(0, TRIED_ON_ONE);
+  if (!tried.length) return [];
+  const own = win.getComputedStyle(el);
+  const clear = (s: CSSStyleDeclaration): boolean => /^(?:transparent|rgba\(\s*0,\s*0,\s*0,\s*0\s*\))$/.test(s.backgroundColor) && s.backgroundImage === 'none';
+  // What shows behind the thing, when it has no background of its own.
+  let ground: CSSStyleDeclaration | null = null;
+  if (clear(own)) {
+    for (let up = el.parentElement; up; up = up.parentElement) {
+      const s = win.getComputedStyle(up);
+      if (!clear(s) || !up.parentElement) {
+        ground = s;
+        break;
+      }
+    }
+  }
+  // Only what the thing's own rules and the rules around it build from a variable is asked about, as
+  // the page stands. A color the thing takes on while it is pointed at happens to be showing when it
+  // is tapped with a mouse, and would not be there for a finger.
+  const family = familyOf(use);
+  const matches = (node: Element, selector: string): boolean => {
+    try {
+      return node.matches(selector);
+    } catch {
+      return false;
+    }
+  };
+  const resting = use.byRule.filter((r) => !r.state);
+  const onIt = resting.filter((r) => r.uses.length && matches(el, r.selector));
+  const around = new Set<UseRule>();
+  for (let up = el.parentElement; up; up = up.parentElement) for (const r of resting) if (r.inherited.length && !around.has(r) && matches(up, r.selector)) around.add(r);
+  const written: [string, string[]][] = declarations(el.getAttribute('style') ?? '').map(([prop, value]): [string, string[]] => [prop, varNames(value)]);
+  const propsFor = (name: string): string[] => {
+    const names = family(name);
+    const props = new Set<string>();
+    const add = (uses: [string, string[]][], passedDown: boolean): void => {
+      for (const [prop, used] of uses) {
+        if (prop.startsWith('transition') || (passedDown && !PASSES_DOWN.test(prop)) || !used.some((n) => names.has(n))) continue;
+        for (const one of partsOfProperty(doc, prop)) props.add(one);
+      }
+    };
+    add(written, false);
+    for (const r of onIt) add(r.uses, false);
+    for (const r of around) add(r.uses, true);
+    return [...props];
+  };
+  const asked = new Map(tried.map((d) => [d, propsFor(d.variable.name)]));
+  const was = new Map<string, string>();
+  const behind = (): string => (ground ? ground.backgroundColor + ' ' + ground.backgroundImage : '');
+  const probe = doc.createElement('style');
+  probe.setAttribute('data-sa-ui', '');
+  const out: Dial[] = [];
+  try {
+    // Easing is switched off first, and what the thing looks like is noted with it off.
+    probe.textContent = NO_EASING;
+    doc.head.appendChild(probe);
+    for (const props of asked.values()) for (const p of props) if (!was.has(p)) was.set(p, own.getPropertyValue(p));
+    const wasBehind = behind();
+    for (const d of tried) {
+      const name = d.variable.name;
+      const other = otherValue(d.variable);
+      if (other === null || themeValueProblem(d.variable, other)) continue;
+      probe.textContent = NO_EASING + previewRule(d.variable, other);
+      const moved =
+        (asked.get(d) ?? []).some((p) => own.getPropertyValue(p) !== was.get(p) && canShow(own, p)) ||
+        (found.behind.includes(name) && behind() !== wasBehind) ||
+        ((d.variable.kind === 'time' || d.variable.kind === 'easing') && resting.some((r) => r.names.includes(name) && matches(el, r.selector)));
+      if (moved) out.push(d);
+    }
+    probe.textContent = NO_EASING;
+    void win.getComputedStyle(doc.documentElement).getPropertyValue('color');
+  } finally {
+    probe.remove();
+  }
+  return out;
+}
+
+/* ---------- where on the page one control shows ---------- */
+
+/** How many things are asked for one control. The first few that change are enough to find one in view. */
+const SHOWN_OF_EACH = 8;
+const SHOWN_IN_ALL = 60;
+
+/**
+ * The things on the page one control changes, in the order they come on the page, so one of them
+ * can be brought into view. Each is tried for an instant, as in `confirmDials`, so a thing whose
+ * rule loses to another rule is left out. Nothing is drawn in between.
+ *
+ * Empty for the time and the kind of a movement, which cannot be seen in one instant.
+ */
+export function shownAt(doc: Document, dial: Dial, use: ThemeUse): Element[] {
+  const win = doc.defaultView;
+  const v = dial.variable;
+  const other = otherValue(v);
+  if (!win || !doc.head || other === null || v.kind === 'time' || v.kind === 'easing' || themeValueProblem(v, other)) return [];
+  const names = familyOf(use)(v.name);
+  const asked = new Map<Element, string[]>();
+  const ask = (el: Element, props: string[]): void => {
+    if (asked.size >= SHOWN_IN_ALL && !asked.has(el)) return;
+    asked.set(el, [...(asked.get(el) ?? []), ...props.flatMap((p) => partsOfProperty(doc, p))]);
+  };
+  for (const site of use.byRule) {
+    const props = site.uses.filter(([, used]) => used.some((n) => names.has(n))).map(([prop]) => prop);
+    if (!props.length) continue;
+    try {
+      const all = doc.querySelectorAll(site.selector);
+      for (let i = 0; i < all.length && i < SHOWN_OF_EACH; i++) ask(all[i], props);
+    } catch {
+      /* applies to nothing */
+    }
+  }
+  for (const n of names) for (const el of (use.written.get(n) ?? []).slice(0, SHOWN_OF_EACH)) ask(el, ['fill', 'stroke', ...declarations(el.getAttribute('style') ?? '').filter(([, value]) => value.includes(n)).map(([prop]) => prop)]);
+  if (!asked.size) return [];
+  const reads = [...asked].map(([el, props]) => {
+    const style = win.getComputedStyle(el);
+    return { el, style, props, was: props.map((p) => style.getPropertyValue(p)) };
+  });
+  const probe = doc.createElement('style');
+  probe.setAttribute('data-sa-ui', '');
+  const out: Element[] = [];
+  try {
+    probe.textContent = NO_EASING;
+    doc.head.appendChild(probe);
+    for (const r of reads) r.was = r.props.map((p) => r.style.getPropertyValue(p));
+    probe.textContent = NO_EASING + previewRule(v, other);
+    for (const r of reads) if (r.props.some((p, i) => r.style.getPropertyValue(p) !== r.was[i] && canShow(r.style, p))) out.push(r.el);
+    probe.textContent = NO_EASING;
+    void win.getComputedStyle(doc.documentElement).getPropertyValue('color');
+  } finally {
+    probe.remove();
+  }
+  return out.sort((a, b) => (a.compareDocumentPosition(b) & 4 ? -1 : 1));
 }
