@@ -65,21 +65,7 @@ const start = from => {
   const r = document.createRange(); r.selectNodeContents(el); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r);
 };
 $$('[data-edit-toggle]').forEach(b => b.onclick = () => on ? toggle(false) : start(b));
-$('#demo').onclick = e => start(e.currentTarget);
 
-/* The editor window in the first screen. It opens on the finished edit, plays it twice, then rests on the result. */
-if (!matchMedia('(prefers-reduced-motion: reduce)').matches) (async () => {
-  const text = $('#d-text'), state = $('#d-state'), pub = $('#d-pub'), git = $('#d-git'), wait = ms => new Promise(r => setTimeout(r, ms));
-  const keep = 'Geysers, granite and ', was = 'sandstone', now = 'red rock';
-  for (let i = 0; i < 2; i++) {
-    await wait(i ? 5000 : 2600);
-    git.classList.add('wait'); state.className = ''; state.textContent = 'Editing'; text.textContent = keep + was; text.classList.add('typing'); await wait(800);
-    for (let n = was.length; n >= 0; n--) { text.textContent = keep + was.slice(0, n); await wait(45); }
-    for (let n = 1; n <= now.length; n++) { text.textContent = keep + now.slice(0, n); await wait(85); }
-    await wait(450); text.classList.remove('typing'); pub.classList.add('press'); await wait(220); pub.classList.remove('press');
-    state.className = 'live'; state.textContent = 'Published'; git.classList.remove('wait');
-  }
-})();
 document.addEventListener('input', e => {
   if (!on || !e.target.matches?.('[data-e]')) return;
   refresh();

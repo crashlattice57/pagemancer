@@ -52,7 +52,7 @@ fs.rmSync(out, { recursive: true, force: true }); fs.mkdirSync(out, { recursive:
 fs.cpSync(path.join(here, 'static'), path.join(out, 'static'), { recursive: true });
 if (fs.existsSync(path.join(here, 'public'))) fs.cpSync(path.join(here, 'public'), out, { recursive: true });
 const asset = (name, text) => { const f = name.replace('.', '.' + crypto.createHash('sha256').update(text).digest('hex').slice(0, 8) + '.'); fs.writeFileSync(path.join(out, 'static', f), text); return '/static/' + f; };
-const css = asset('style.css', read('src/style.css') + (posts.length ? read('src/blog.css') : '')), js = asset('edit.js', read('src/edit.js'));
+const css = asset('style.css', read('src/style.css') + (posts.length ? read('src/blog.css') : '')), js = asset('edit.js', read('src/edit.js') + read('src/book.js'));
 fs.writeFileSync(path.join(out, 'favicon.svg'), mark);
 await buildFile(here, out, mark);
 
@@ -113,8 +113,10 @@ const maker = { '@type': 'Organization', name: 'Pagemancer', url: SITE + '/' };
 const homeText = 'Edit a website folder or ZIP in your browser and download a copy. No account needed. Developers can install the open source editor for Git publishing.';
 // A part of the home page between <!--posts--> marks shows only while every post it links to exists.
 const withPosts = html => html.replace(/<!--posts-->([\s\S]*?)<!--\/posts-->/g, (_, part) => [...part.matchAll(/href="(\/blog\/[^"]+)"/g)].every(m => posts.some(p => p.url === m[1])) ? part : '');
-save('/', page({ url: '/', title: 'Pagemancer | Edit your website without touching code', description: homeText,
-  body: withPosts(read('src/home.html')).replace('<!--FAQ-->', FAQ.map(([q, a]) => `<details><summary>${esc(q)}</summary><p>${esc(a)}</p></details>`).join('\n')),
+// The code section shows the sample site's real page. The heading's line follows what a visitor types in the book.
+const code = read('../fixtures/static-html/site/index.html').split('\n').slice(10, 29).map(l => /<h1>/.test(l) ? `<span class="lit rr-mask" id="lit">${esc(l)}</span>` : esc(l) + '\n').join('');
+save('/', page({ url: '/', cls: 'home', title: 'Pagemancer | Edit your website without touching code', description: homeText,
+  body: withPosts(read('src/home.html')).replace('<!--CODE-->', () => code).replace('<!--FAQ-->', FAQ.map(([q, a]) => `<details><summary>${esc(q)}</summary><p>${esc(a)}</p></details>`).join('\n')),
   extra: read('src/panel.html') + `<script type="module" src="${js}"></script>`,
   ld: { '@context': 'https://schema.org', '@graph': [{ '@type': 'WebSite', name: 'Pagemancer', url: SITE + '/' }, { '@type': 'SoftwareApplication', name: 'Pagemancer', applicationCategory: 'DeveloperApplication', operatingSystem: 'Linux, macOS, Windows', softwareVersion: version, downloadUrl: REPO + '/releases', description: homeText, url: SITE + '/', image: SITE + '/static/og.png', license: 'https://opensource.org/license/mit', offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, author: maker }, { '@type': 'VideoObject', name: 'Watch a client change one word', description: 'A client asks for one word on their website, changes it on a phone with Pagemancer, and the developer’s repository gets one commit.', thumbnailUrl: SITE + '/static/video/one-word.jpg', uploadDate: '2026-12-25T12:00:00-07:00', duration: 'PT25S', contentUrl: SITE + '/static/video/one-word.mp4', inLanguage: 'en', publisher: maker }] } }));
 
