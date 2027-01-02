@@ -1,5 +1,6 @@
 import { Project } from './project.tsx';
 import { fromFolder, fromZip, type Site } from './archive.ts';
+import { SamplePage } from './sample.tsx';
 import { render } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { applySheet, decode, exportPage, EXTENSIONS, LIMIT, openSource, readSheet, SHEET, writeSheet, type Document } from './document.ts';
@@ -46,6 +47,7 @@ function App() {
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState<string[]>();
+  const [onPage, setOnPage] = useState<boolean>();
   const choose = useRef<HTMLInputElement>(null);
   const picker = useRef<Pick>('open');
   const dialog = useRef<HTMLDialogElement>(null);
@@ -68,7 +70,7 @@ function App() {
   function reset() { setError(''); setNotice(''); }
   function top() { window.scrollTo(0, 0); }
   function open(next: Document, compare = false, baseline = next.values) {
-    setDoc(next); setValues(next.values); setSaved(baseline); setQuery(''); setLimit(size);
+    setOnPage(undefined); setDoc(next); setValues(next.values); setSaved(baseline); setQuery(''); setLimit(size);
     setPast([]); setFuture([]); setReview(compare); reset(); top();
     if (compare) setNotice(next.source ? 'The original file matches. Check the wording below before downloading your copy.' :
       'These are proposed changes. Match them with the original page to get an updated copy.');
@@ -132,7 +134,6 @@ function App() {
     <input type="file" disabled={busy} ref={choose} aria-label="Page or wording sheet" hidden onChange={e => { const f = e.currentTarget.files?.[0]; if (f) void read(f); }} />
     {!doc ? <main class="intro">
       <div class="lead">
-        <div class="eyebrow">File editor</div>
         <h1>Edit your website here.</h1>
         <p>Choose your website folder or ZIP. Change the words and pictures, review your edits and download a new copy.</p>
         <div class="actions">
@@ -141,7 +142,7 @@ function App() {
         </div>
         <div class="actions secondary">
           <button disabled={busy} onClick={() => pick('open')}>Open a file</button>
-          <button disabled={busy} onClick={async () => { try { open(await openSource('index.html', SAMPLE)); } catch { setError('Couldn’t open the sample. Try a page file.'); } }}>Try a sample page</button>
+          <button disabled={busy} onClick={async () => { try { open(await openSource('index.html', SAMPLE)); setOnPage(true); } catch { setError('Couldn’t open the sample. Try a page file.'); } }}>Try a sample page</button>
         </div>
         {reports}
         <p class="muted">Use Open a file for one page or a .pagemancer wording sheet. You can edit a copy without signing in. Publishing requires access to your host.</p>
@@ -172,15 +173,16 @@ function App() {
           {sheet && <button disabled={busy} onClick={() => pick('match')}>Match with original file</button>}
         </div>
       </div> : <>
-        <p>{sheet ? 'Choose a line to edit. Review your changes, then return the updated sheet.' : 'Select a line to edit it. This list skips words stored in scripts, data lists or other files.'}</p>
+        {onPage !== undefined && <div class="switch"><button aria-pressed={onPage} onClick={() => setOnPage(true)}>On the page</button><button aria-pressed={!onPage} onClick={() => setOnPage(false)}>As a list</button></div>}
+        {onPage ? <p>This is a sample. Click any words to change them, then choose Review.</p> : <><p>{sheet ? 'Choose a line to edit. Review your changes, then return the updated sheet.' : 'Select a line to edit it. This list skips words stored in scripts, data lists or other files.'}</p>
         <input type="search" aria-label="Find wording" placeholder="Find wording" value={query} onInput={e => { setQuery(e.currentTarget.value); setLimit(size); }} />
         {!sheet && <details><summary>Work with someone else</summary>
           <p>A wording sheet contains this filename, the editable words and your edits. Check the wording before sharing. The other person can open it here without your code.</p>
           <div class="actions"><button disabled={busy} onClick={() => download(true)}>Download wording sheet</button>
           <button disabled={busy} onClick={() => pick('match')}>Review a returned sheet</button></div>
-        </details>}
+        </details>}</>}
       </>}
-      <div class="lines">
+      {onPage && !review && doc.source ? <SamplePage doc={doc} values={values} pick={i => { setDraft(values[i]); setEdit(i); }} /> : <><div class="lines">
         {filtered.slice(0,limit).map(i => <article key={i}>
           <button class="line" disabled={busy} onClick={() => { setDraft(values[i]); setEdit(i); }}>
             <small>{doc.lines[i].label} · {i + 1}{!review && doc.lines[i].text !== values[i] ? ' · Edited' : ''}</small>
@@ -191,7 +193,7 @@ function App() {
         </article>)}
         {!filtered.length && <p>{review ? 'All changes have been reverted. Choose Keep editing or Redo.' : 'No matching words. Try a shorter search.'}</p>}
       </div>
-      {filtered.length > limit && <button onClick={() => setLimit(limit+size)}>Show more</button>}
+      {filtered.length > limit && <button onClick={() => setLimit(limit+size)}>Show more</button>}</>}
       <dialog ref={dialog} aria-labelledby="prompt" onCancel={() => setEdit(undefined)}>
         {edit !== undefined && <form onSubmit={e => {
           e.preventDefault();

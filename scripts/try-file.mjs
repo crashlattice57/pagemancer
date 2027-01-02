@@ -70,7 +70,7 @@ try {
   await button(publisher,'Download edited page').waitFor();
   await button(publisher,'Close file').click();
   await button(publisher,'Try a sample page').click();
-  await publisher.getByText(before,{exact:true}).first().click();
+  await publisher.frameLocator('iframe').getByText(before,{exact:true}).click();
   await publisher.getByRole('textbox',{name:'New wording'}).fill(after);
   await button(publisher,'Apply edit').click();
   await button(publisher,'Review (1)').click();
