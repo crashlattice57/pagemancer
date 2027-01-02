@@ -4,7 +4,7 @@
     <h1 data-e>Edit your website without touching code.</h1>
     <p class="lead">Click any words in the book and type.</p>
     <a class="btn gold big" href="/file/">Open the free editor</a>
-    <p class="fine">Bring your site’s folder or a ZIP. Your files stay on your device, and you download the edited copy.</p>
+    <p class="fine">You edit a copy of your site’s files and download it. No files handy? <a href="/file/#sample">Try the sample page</a>. To publish straight to a live site, <a href="#setup">a developer installs it</a>.</p>
     <div class="dev"><span>Developers:</span> <code data-command>npx pagemancer</code><button data-copy type="button"><span>Copy</span><span class="sr"> the command</span></button><a href="/docs/setup/">Setup guide</a><span class="sr" role="status"></span></div>
   </div>
   <div class="book" id="demo">
@@ -22,7 +22,7 @@
     <img class="hat" src="/static/art/hat.webp" srcset="/static/art/hat-340.webp 340w, /static/art/hat.webp 720w" sizes="(max-width:960px) 120px, 11vw" fetchpriority="low" alt="" width="720" height="640">
     <div class="slip">
       <div class="diff rr-mask" id="b-diff" tabindex="0" role="group" aria-label="The change in the code"></div>
-      <div class="slip-acts"><p id="b-say" role="status">Click the heading to change it</p><button type="button" id="b-undo" disabled>Undo</button><button type="button" id="b-pub" class="go" disabled>Publish</button></div>
+      <div class="slip-acts"><p id="b-say" role="status">Click the heading to change it</p><button type="button" id="b-undo" disabled>Undo</button><button type="button" id="b-pub" class="go" disabled>Publish</button><a class="next" id="b-next" href="/file/" hidden>Open the free editor</a></div>
     </div>
   </div>
 </section>
@@ -37,7 +37,7 @@
         <a class="btn dark" href="/file/">Open the free editor</a></div>
       <div class="door"><h3 data-e>Put it on the live site</h3>
         <p data-e>A developer installs it once. After that the owner signs in, clicks the words on the real page and presses Publish. Each publish is one commit in your Git repository.</p>
-        <p class="need">You need a site built with code and kept in Git.</p>
+        <p class="need">You need a site built with code and kept in Git. Were you invited to edit one? Open the private link you were sent.</p>
         <a class="btn edge" href="#setup">See the setup</a></div>
     </div>
   </div>

@@ -128,3 +128,7 @@ dialog h3{font:700 2rem/1 var(--display);padding:28px 28px 6px}dialog>p{padding:
 
 /* phones: less scrolling between the parts */
 @media(max-width:760px){.far{display:none}.wall,.setup{padding:64px 0}.tour,.owner,.faq{padding:72px 0}.doors{padding-top:60px}.isles-copy{padding-bottom:72px}.wall-copy{margin-top:30px}.term{padding:24px 18px;font-size:min(13px,3vw)}.term-box [data-copy]{top:12px;right:12px}.owner li{padding:13px 0}}
+.fine a{color:#fff;text-underline-offset:3px}.pop{transition:transform .25s;transform-origin:50% 100%}
+.diff{white-space:normal;overflow:visible}.diff div{width:auto;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.slip .next{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border-radius:9px;background:var(--gold);color:#241a00;font:600 15px/1 Inter,sans-serif;text-decoration:none;white-space:nowrap}.slip [hidden]{display:none}
+@media(max-width:760px){.hero{display:flex;flex-direction:column;align-items:stretch}.hero-copy{display:contents}.hero-copy>*{position:relative;z-index:3;margin-left:24px;margin-right:24px}.hero h1{margin-top:92px}.hero .big{width:auto}.hero .book{order:2;margin-top:calc(var(--b)*.085)}.hero .fine{order:3;margin-top:20px;max-width:none}.diff{font-size:min(12.5px,3.1vw)}.slip{margin-top:-26px;padding:10px 12px}}

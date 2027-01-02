@@ -27,8 +27,13 @@
   };
   const row = (kind, sign, i, text) => { const d = document.createElement('div'); d.className = kind; d.textContent = `${sign} <${tags[i]}>${text}</${tags[i]}>`; return d; };
   const note = text => { const d = document.createElement('div'); d.className = 'same'; d.textContent = text; return d; };
+  /* A long heading wraps, so the pop-up picture makes room for it */
+  const pop = $('.pop', book), next = $('#b-next');
+  const fit = () => { const low = fields[1].offsetTop + fields[1].offsetHeight, k = (pop.offsetTop + pop.offsetHeight - low) / pop.offsetHeight; pop.style.transform = k < .97 ? `scale(${Math.max(.3, k).toFixed(3)})` : ''; };
+  const offer = on => { next.hidden = !on; undo.hidden = pub.hidden = on; };
+  addEventListener('resize', fit); document.fonts?.ready.then(fit);
   function draw(msg) {
-    const list = changed();
+    const list = changed(); fit(); offer(false);
     CSS.highlights?.delete('ink');
     for (const i of list) mark('ink', fields[i], published[i]);
     diff.replaceChildren(...(list.length ? list.flatMap(i => [row('old', '-', i, published[i]), row('new', '+', i, words(fields[i]))]) : [note('index.html'), row('same', ' ', 0, published[0])]));
@@ -43,7 +48,7 @@
     log.replaceChildren(...entries.slice(-3).reverse().map(list => { const li = document.createElement('li'); for (const [was, now] of list) { const d = document.createElement('del'); d.textContent = was; li.append(d, now); } return li; }));
   };
   /* The words that differ, with their neighbours cut away */
-  const short = (was, now) => { const a = was.split(' '), b = now.split(' '); while (a.length > 1 && b.length > 1 && a[0] === b[0]) { a.shift(); b.shift(); } while (a.length > 1 && b.length > 1 && a.at(-1) === b.at(-1)) { a.pop(); b.pop(); } return [a, b].map(x => x.join(' ').slice(0, 44)); };
+  const short = (was, now) => { const a = was.split(' '), b = now.split(' '); while (a.length > 1 && b.length > 1 && a[0] === b[0]) { a.shift(); b.shift(); } while (a.length > 1 && b.length > 1 && a.at(-1) === b.at(-1)) { a.pop(); b.pop(); } return [a, b].map(x => x.join(' ')).map(x => x.length > 60 ? x.slice(0, 59).trimEnd() + '…' : x); };
 
   /* WebGL: one bending sheet and some points */
   const W = 1672, H = 941, X0 = -.06 * W, Y0 = -.12 * H, CW = 1.12 * W, CH = 1.24 * H, NU = 36, NV = 10;
@@ -185,7 +190,7 @@
   undo.onclick = async () => {
     if (busy || !past.length) return; busy = true; const was = past.pop(); draw('Turning back the page');
     await turnBack(was); was.forEach((w, i) => { published[i] = w; }); busy = false; count('demo-undo'); draw('Undone. The old words are back.');
-    (undo.disabled ? diff : undo).focus({ preventScroll: true });
+    if (past.length) undo.focus({ preventScroll: true }); else { offer(true); next.focus({ preventScroll: true }); }
   };
   draw();
 
