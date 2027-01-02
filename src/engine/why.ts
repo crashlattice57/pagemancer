@@ -55,6 +55,12 @@ const LETTERS = /\p{L}{2,}/u;
 const MONTH = '(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]{0,6}\\.?';
 /** A date as a site writes one: "August 27, 2026", "27 Aug 2026", "Sep 2026". The files mostly hold it another way. */
 const DATE = new RegExp(`^(?:[a-z]{3,9},? )?(?:${MONTH} \\d{1,2}(?:st|nd|rd|th)?(?:,? \\d{4})?|\\d{1,2}\\.? ${MONTH}(?: \\d{4})?|${MONTH} \\d{4})$`, 'i');
+/** What a page writes around a number it works out: "14 lb", "9:40 PM", "14 h to 17 h 30 min", "6:00 PM, Sun, Jan 3". */
+const AROUND = new Set(('am pm h hr hrs hour hours m min mins minute minutes s sec secs second seconds day days week weeks month months year years yr yrs '
+  + 'lb lbs oz kg g mg mi mile miles km cm mm ft in c f to and or noon midnight today tomorrow '
+  + 'mon tue tues wed thu thur thurs fri sat sun monday tuesday wednesday thursday friday saturday sunday '
+  + 'jan feb mar apr may jun jul aug sep sept oct nov dec january february march april june july august september october november december').split(' '));
+const amount = (text: string) => /\p{N}/u.test(text) && (text.toLowerCase().replace(/\b([ap])\.m\b/g, '$1m').match(/\p{L}+/gu) ?? []).every((w) => AROUND.has(w));
 const wordsOf = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 const key = (text: string) => alike(text).toLowerCase();
 const entryWords = new WeakMap<SourceEntry, string[]>();
@@ -253,7 +259,7 @@ export function explainWords(texts: string[], entries: SourceEntry[], files: Sou
       return homes.length === 1 ? { why: 'number', file: homes[0].path, line: lineOf(homes[0].content, digits!) } : { why: 'number' };
     }
     const exact = s.exact.get(k);
-    if (exact === undefined && DATE.test(text)) return { why: 'number' };
+    if (exact === undefined && (DATE.test(text) || amount(text))) return { why: 'number' };
     if (exact !== undefined) return entries[exact].norm === text ? { why: 'code', ...at(exact) } : { why: 'changed', ...at(exact), says: cut(entries[exact].norm) };
 
     // Some of a longer text: cut off with dots, or one line of several.
@@ -409,7 +415,9 @@ export function explainPage(texts: string[], reasons: Why[], counts: PageCounts,
   // Or the page was written anew: most of what its own files say is nowhere to be seen, and much of what is seen is in no file.
   const none = said.filter((r) => r.why === 'none');
   const rewritten = !!counts.lost && counts.unseen! >= 8 && counts.unseen! >= counts.written! * 0.6 && none.length + old.length >= 8 && none.length + old.length >= counts.total * 0.1;
-  const low = mostlyFixed(counts.total, counts.editable);
+  // Numbers, dates and times are meant to be filled in by the site. A page full of them has nothing wrong with it.
+  const filled = reasons.length ? Math.round((counts.total - counts.editable) * (1 - said.length / reasons.length)) : 0;
+  const low = mostlyFixed(counts.total - filled, counts.editable);
   if (!low && !behind && !rewritten) return null;
   if (!said.length) return { cause: 'mixed' };
   const share = (...kinds: WhyKind[]) => said.filter((r) => kinds.includes(r.why)).length / said.length;

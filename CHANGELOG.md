@@ -1,5 +1,11 @@
 # Changes
 
+## 0.12.1
+
+- Times, dates and amounts the site works out, such as "14 lb" or "9:40 PM", are named as that. They were said to be missing from the files.
+- A page full of numbers no longer gets the notice that many of its words aren't in the files.
+- The line at the bottom of the live editor steps aside when you reach the end of a page, so the last words on it can be clicked.
+
 ## 0.12.0
 
 More words open for editing, and the editor says why the rest don't.

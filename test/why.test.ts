@@ -170,6 +170,8 @@ test('each reason is the one the files show', () => {
   assert.equal(ask('2026').why, 'number');
   assert.equal(ask('August 27, 2026').why, 'number');
   assert.equal(ask('★').why, 'number');
+  for (const text of ['14 lb', '9:40 PM', '9:40 p.m.', '14 h to 17 h 30 min', '6:00 PM, Sun, Jan 3', '17½ hours']) assert.equal(ask(text).why, 'number', text);
+  for (const text of ['Gate 4 is closed', '3 rangers wanted']) assert.notEqual(ask(text).why, 'number', text);
   const out = ask('Left out of the settings on purpose', [{ path: 'words/a.json', content: '{\n"a": "Left out of the settings on purpose"}', setting: true }]);
   assert.deepEqual(out, { why: 'folder', file: 'words/a.json', line: 2 });
   assert.equal(ask('Made by a server template here', [{ path: 'views/a.twig', content: '<p>Made by a server template here</p>', setting: false }]).why, 'file');
@@ -199,6 +201,10 @@ test('the page as a whole gets one cause, and none when little is fixed', () => 
   assert.equal(explainPage(texts(3), none(3), { total: 50, editable: 47 }), null);
   assert.equal(explainPage(texts(30), none(30), { total: 50, editable: 20 })!.cause, 'unknown');
   assert.deepEqual(explainPage(texts(30), none(30), { total: 50, editable: 20 }, ['Sanity']), { cause: 'service', services: ['Sanity'] });
+  // A planner full of weights and times, and a few words that are not in the files.
+  const filled = [...Array.from({ length: 31 }, () => ({ why: 'number' as const })), ...none(4)];
+  assert.equal(explainPage(texts(35), filled, { total: 226, editable: 161 }, ['Supabase']), null);
+  assert.equal(explainPage(texts(35), [...filled].reverse().map((r, i) => (i < 25 ? { why: 'none' as const } : r)), { total: 226, editable: 100 })!.cause, 'unknown');
   assert.equal(explainPage([], [], { total: 0, editable: 0, status: 404 })!.cause, 'missing');
   const older = Array.from({ length: 6 }, () => ({ why: 'older' as const, file: 'a.tsx', says: 'An older one' }));
   assert.equal(explainPage(texts(6), older, { total: 60, editable: 54 })!.cause, 'older', 'two versions are worth saying while most still match');

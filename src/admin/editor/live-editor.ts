@@ -380,7 +380,14 @@ export class LiveEditor {
     on('mouseleave', stopHover);
     this.detachDoc.push(stopHover);
     for (const t of ['click', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'submit', 'auxclick', 'dblclick']) on(t, (e: Event) => this.onPointer(e));
-    on('scroll', () => this.refreshBoxes(), this.frame.contentWindow!);
+    // At the end of a page, the line over it steps aside. Nothing could be scrolled out from under it there.
+    const end = () => {
+      const w = this.frame.contentWindow;
+      const tall = d.scrollingElement?.scrollHeight ?? 0;
+      if (w) this.frame.parentElement?.toggleAttribute('data-end', tall > w.innerHeight + 120 && w.scrollY + w.innerHeight > tall - 60);
+    };
+    end();
+    on('scroll', () => { this.refreshBoxes(); end(); }, this.frame.contentWindow!);
     on('resize', () => this.refreshBoxes(), this.frame.contentWindow!);
     const mo = new MutationObserver((records) => {
       if (this.own) return;
