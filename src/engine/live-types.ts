@@ -47,13 +47,14 @@ export interface SourceEntry {
   whole?: number;
   /** For a number: where the record it belongs to begins and ends, as in { name: 'Honey', price: 24.99 }. */
   within?: [number, number];
-  /** For a number: where the list its record is in begins. */
-  list?: number;
   /** For a number: the same value is in its record more than once, so the page can't tell which one it shows. */
   twin?: boolean;
   /** Opening offset shared by attributes of one literal image tag. */
   imageStart?: number;
 }
+
+/** What an editor may not change: code, and numbers, which decide what people pay and what a limit is as often as they are shown. */
+export const ownerOnly = (e: SourceEntry): boolean => !!e.outside || e.kind === 'number';
 
 export interface SourceFile {
   path: string;

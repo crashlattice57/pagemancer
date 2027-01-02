@@ -266,7 +266,7 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
       a.at = Date.now();
       try {
         const own = pageFiles(impact.current, routesRef.current, url)?.own;
-        const r = await post<PageReport>('source/why', { texts, url, status, ...ed.stats(), ...(own && unseenWords(entries.current, own, ed.used())) });
+        const r = await post<PageReport>('source/why', { texts, url, status, ...ed.stats(true), ...(own && unseenWords(entries.current, own, ed.used())) });
         if (a.key !== key || live.current !== ed) return;
         setKnown({ ...r, url, words: new Map(texts.flatMap((t, i) => (r.reasons[i] ? [[t, r.reasons[i]] as const] : []))) });
       } catch {
@@ -284,7 +284,7 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
     if (!ed || !words || (knownRef.current?.url === url && knownRef.current.words.has(words))) return;
     setLooking(words);
     try {
-      const r = await post<PageReport>('source/why', { texts: [words], url, status: ed.status(), ...ed.stats() });
+      const r = await post<PageReport>('source/why', { texts: [words], url, status: ed.status(), ...ed.stats(true) });
       if (live.current === ed && r.reasons[0]) setKnown((k) => {
         const same = k?.url === url ? k : null;
         return same?.words.has(words) ? same : { reasons: [], page: same?.page ?? null, services: r.services, url, words: new Map([...(same?.words ?? []), [words, r.reasons[0]]]) };
@@ -833,7 +833,7 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
   const hasDraft = pending > 0;
   const notice = !!known?.page && mode === 'edit' && ready && indexed && !outside && !pick && panel !== 'fixed' && !quiet.includes(known.url);
   const picked = piece?.original.replace(/\s+/g, ' ').trim() ?? '';
-  const why = known?.words.get(picked);
+  const why = piece?.ownerOnly ? { why: 'owner' as const } : known?.words.get(picked);
   const linkPiece = pick && pick.link && live.current ? live.current.attrPiece(pick.link, 'href') : null;
   const linkEntry = linkPiece ? entryAt(linkPiece.entry) : null;
   const altPiece = pick && pick.image && live.current ? live.current.attrPiece(pick.image, 'alt') : null;
@@ -1088,7 +1088,8 @@ export function LiveScreen({ url, publishing, onPublish }: { url: string; publis
                     <b>This cannot be changed here</b>
                     <Btn kind="quiet" size="sm" icon="x" label="Close" onClick={close} />
                   </div>
-                  {origin === undefined || (!origin?.file && !why && looking === picked) ? <p class="small muted" role="status">Looking for the file these words come from…</p>
+                  {piece?.ownerOnly && why ? <p class="small muted">{sayWhy(why)}</p>
+                    : origin === undefined || (!origin?.file && !why && looking === picked) ? <p class="small muted" role="status">Looking for the file these words come from…</p>
                     : origin?.file ? <TemplateNote from={origin} />
                     : why ? <p class="small muted" style="overflow-wrap:anywhere">{sayWhy(why, known?.services)}</p>
                     : origin ? <TemplateNote from={origin} />

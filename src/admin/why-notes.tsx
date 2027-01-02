@@ -54,6 +54,7 @@ const GROUPS: [string, Why['why'][]][] = [
   ['In files Pagemancer does not read or change', ['folder', 'file']],
   ['The files say something slightly different', ['older']],
   ["Not in the site's files", ['none']],
+  ['Only an owner can change these', ['owner']],
   ['Numbers and signs', ['number']],
 ];
 
@@ -64,7 +65,7 @@ export function FixedPanel({ pieces, known, counts, page, owner, onPick, onClose
     const text = wordsOf(piece);
     if (!text || seen.has(text)) return [];
     seen.add(text);
-    return [{ piece, text, why: known?.words.get(text) }];
+    return [{ piece, text, why: piece.ownerOnly ? { why: 'owner' as const } : known?.words.get(text) }];
   });
   return (
     <aside class="ed-panel why-list">

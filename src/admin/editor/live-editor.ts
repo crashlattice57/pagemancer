@@ -35,6 +35,8 @@ export interface Piece {
   number?: string;
   /** One sentence in the code that the page shows in several pieces, because some of it is a link or bold: every piece, and what it said. */
   joined?: { nodes: Text[]; shown: string[]; depth: number[]; showing?: string[] };
+  /** It is in the files, and this person may not change it. */
+  ownerOnly?: boolean;
   /** Something is filled in beside the words: the whole text in order, as what is filled in and as entries. */
   filled?: Segment[];
   /** Where those entries, or the number, are in the files, to find them again when the files are read again. */
@@ -686,6 +688,7 @@ export class LiveEditor {
         candidates = [];
       }
       const piece: Piece = { node: f.node, attr: f.attr, original: texts[i].text, entry, candidates, showing: old?.showing, lead: sp.lead, trail: sp.trail, wrapped: pin ? pin.wrapped : old ? old.wrapped : wraps.has(i), number: pin ? pin.number : old ? old.number : wraps.get(i)?.number, meta: f.meta };
+      if (match.owner.has(i)) piece.ownerOnly = true;
       if (group) piece.joined = { nodes: group.at.map((n) => found[n].node as Text), shown: group.shown, depth: group.at.map((n) => found[n].depth), showing: group.old?.joined?.showing };
       if (filled.has(i) && !pin) {
         piece.filled = filled.get(i);
@@ -1033,9 +1036,9 @@ export class LiveEditor {
     return (this.byNode.get(el) || []).find((p) => p.attr === attr) || null;
   }
 
-  /** How much of the page's wording can be changed here. */
-  stats(): { total: number; editable: number } {
-    const text = this.pieces.filter((p) => !p.attr && !p.meta);
+  /** How much of the page's wording can be changed here. `everyone` leaves out what only an owner can change. */
+  stats(everyone = false): { total: number; editable: number } {
+    const text = this.pieces.filter((p) => !p.attr && !p.meta && !(everyone && p.ownerOnly));
     return { total: text.length, editable: text.filter((p) => p.entry !== null || p.candidates.length > 0).length };
   }
 
@@ -1044,9 +1047,9 @@ export class LiveEditor {
     return new Set(this.pieces.flatMap((p) => [...(p.entry === null ? [] : [p.entry]), ...(p.filled?.filter((s): s is number => typeof s === 'number') ?? []), ...p.candidates]));
   }
 
-  /** The wording on this page that cannot be changed here. */
+  /** The wording on this page that nobody can change here. */
   fixed(): string[] {
-    return this.pieces.filter((p) => !p.attr && !p.meta && p.entry === null && !p.candidates.length).map((p) => p.original.trim());
+    return this.pieces.filter((p) => !p.attr && !p.meta && p.entry === null && !p.candidates.length && !p.ownerOnly).map((p) => p.original.trim());
   }
 
   /** The pieces that wording is in, for a list of them. */

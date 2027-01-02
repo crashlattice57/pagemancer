@@ -24,6 +24,8 @@ export function sayWhy(w: Why, services: string[] = []): string {
       return `These words are in ${at}, written in a way Pagemancer leaves alone so the page doesn't break.`;
     case 'number':
       return at ? `This is a number the site fills in. The same number is in ${at}.` : 'This is a number, a date or a sign that the site fills in by itself.';
+    case 'owner':
+      return 'Only an owner can change this one. That goes for prices and other numbers, and for some sentences the code puts together.';
     case 'none':
       return `These words aren't in the files this page is made from. ${services.length ? `This site uses ${list(services)}, so they may be kept there.` : 'They may come from a database or another service.'}`;
   }

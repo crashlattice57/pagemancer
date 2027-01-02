@@ -59,19 +59,6 @@ function markTwins(content: string, entries: SourceEntry[]) {
     }
     if (count.get(Number(e.text)) !== 1) e.twin = true;
   }
-  // A number without a name or a title in its record is a setting as likely as not.
-  const words = entries.filter((e) => e.kind !== 'number' && e.attr !== 'href' && e.attr !== 'src' && /\p{L}{2,}/u.test(e.text) && /\p{Lu}|\s/u.test(e.text)).map((e) => e.start).sort((a, b) => a - b);
-  for (const e of entries) {
-    if (e.kind !== 'number' || e.outside) continue;
-    let from = 0;
-    let to = words.length;
-    while (from < to) {
-      const mid = (from + to) >> 1;
-      if (words[mid] < (e.within?.[0] ?? 0)) from = mid + 1;
-      else to = mid;
-    }
-    if (!e.within || !(words[from] < e.within[1])) e.outside = true;
-  }
 }
 
 const ignoredAttributes = new Set([
@@ -105,6 +92,11 @@ function readNumber(name: string): boolean {
 }
 /** Attributes and props that hold words for a person, whatever element they are on. */
 const wordAttribute = /^(?:alt|title|placeholder|label|caption|description|heading|headline|subheading|subtitle|text|message|aria-(?:label|description|placeholder|valuetext|roledescription))$/i;
+/** The elements whose text is always read by people. What a component of the site does with its text, nothing here can tell. */
+const wordElements = new Set(('h1 h2 h3 h4 h5 h6 p span a button li dt dd td th caption label legend figcaption blockquote div section article header footer main aside nav ' +
+  'summary option optgroup strong em b i u s small big mark sup sub abbr cite q time address del ins code pre kbd samp output data var title').split(' '));
+/** And those that say something in an attribute. */
+const sayingElements = new Set([...wordElements, 'img', 'input', 'textarea', 'select', 'area', 'svg', 'form', 'table', 'ul', 'ol', 'dl', 'fieldset', 'figure', 'video', 'audio', 'track']);
 const partOf = (before: boolean, after: boolean, whole: number): Pick<Entry, 'part' | 'whole'> =>
   before || after ? { part: before ? after ? '<>' : '<' : '>', whole } : {};
 /** A stretch of `text with ${something} in it` that looks like an address, a style or a class name, and not like wording. */
@@ -155,12 +147,9 @@ function scanScript(content: string, ts: boolean, emit: Emit, expression = false
   }
 
   let record: [number, number] | undefined;
-  let list: number | undefined;
-  let given = false;
 
   /** Expressions whose text goes on the page as words. React, Vue, Svelte and Astro never read those as HTML. */
   const shown = new WeakSet<Node>();
-  const inCall = new WeakSet<Node>();
   function show(node: Node) {
     shown.add(node);
     if (node.type === 'ConditionalExpression') {
@@ -176,21 +165,14 @@ function scanScript(content: string, ts: boolean, emit: Emit, expression = false
     switch (node.type) {
       case 'ObjectExpression': {
         const outer = record;
-        const was = given;
         record = [node.start!, node.end!];
-        given ||= inCall.has(node);
         for (const property of node.properties) walk(property, hint, tag);
         record = outer;
-        given = was;
         return;
       }
-      case 'ArrayExpression': {
-        const outer = list;
-        list = node.start!;
+      case 'ArrayExpression':
         for (const item of node.elements) if (item) walk(item, hint, tag);
-        list = outer;
         return;
-      }
       case 'ImportDeclaration':
         if (node.importKind !== 'type') emit.imports?.push(node.source.value);
         return;
@@ -246,7 +228,7 @@ function scanScript(content: string, ts: boolean, emit: Emit, expression = false
         if (node.value.type === 'NumericLiteral' && readNumber(nodeName(node.key) ?? '')) {
           const { start, end } = node.value;
           const text = content.slice(start!, end!);
-          if (/^\d+(?:\.\d+)?$/.test(text)) emit({ kind: 'number', start: start!, end: end!, text, attr: nodeName(node.key), hint, within: record, list, ...(given ? { outside: true } : {}) });
+          if (/^\d+(?:\.\d+)?$/.test(text)) emit({ kind: 'number', start: start!, end: end!, text, attr: nodeName(node.key), hint, within: record });
           return;
         }
         walk(node.value, hint, tag, nodeName(node.key));
@@ -256,12 +238,12 @@ function scanScript(content: string, ts: boolean, emit: Emit, expression = false
         break;
       case 'JSXAttribute': {
         const name = nodeName(node.name);
-        if (node.value?.type === 'JSXExpressionContainer' && wordAttribute.test(name ?? '')) show(node.value.expression);
+        if (node.value?.type === 'JSXExpressionContainer' && wordAttribute.test(name ?? '') && sayingElements.has(tag ?? '')) show(node.value.expression);
         if (node.value && name && !skipAttribute(name)) walk(node.value, hint, tag, name, true);
         return;
       }
       case 'JSXExpressionContainer':
-        if (!directAttribute) show(node.expression);
+        if (!directAttribute && wordElements.has(tag ?? '')) show(node.expression);
         walk(node.expression, hint, tag, attr);
         return;
       case 'TSAsExpression':
@@ -280,11 +262,13 @@ function scanScript(content: string, ts: boolean, emit: Emit, expression = false
       case 'StringLiteral': {
         if (node.type === 'TemplateLiteral' && node.expressions.length) {
           const last = node.quasis.length - 1;
+          // A tag can begin in one stretch and end in the next, so none of it is for an editor.
+          const html = node.quasis.some((q) => /<[a-z!/?]/i.test(q.value.cooked ?? '<a'));
           node.quasis.forEach((q, i) => {
             const words = q.value.cooked;
             if (words == null || !/\p{L}{2,}/u.test(words)) return;
             emit({ kind: 'template', start: q.start!, end: q.end!, text: words, quote: '`', attr, hint: directAttribute ? tag : hint,
-              ...partOf(i > 0, i < last, node.start!), ...(isOutside(tag, attr) || isCode(words) || !shown.has(node) ? { outside: true } : {}) });
+              ...partOf(i > 0, i < last, node.start!), ...(isOutside(tag, attr) || isCode(words) || html || !shown.has(node) ? { outside: true } : {}) });
           });
           break;
         }
@@ -304,8 +288,6 @@ function scanScript(content: string, ts: boolean, emit: Emit, expression = false
         if (node.type.startsWith('TS')) return;
     }
 
-    // A record handed straight to a call is an order to do something, as in charge({ amount: 2500 }).
-    if (node.type === 'CallExpression' || node.type === 'OptionalCallExpression' || node.type === 'NewExpression') for (const a of node.arguments) if (a.type === 'ObjectExpression') inCall.add(a);
     const command = (node.type === 'CallExpression' || node.type === 'OptionalCallExpression' || node.type === 'NewExpression') &&
       commandCalls.has(calledName(node.callee));
     for (const key of VISITOR_KEYS[node.type]) {
@@ -330,7 +312,7 @@ function scanInner(content: string, start: number, end: number, emit: Emit, expr
   if (!raw) return;
   try {
     const inner: Emit = entry => emit({ ...entry, start: entry.start + from, end: entry.end + from,
-      ...(entry.whole === undefined ? {} : { whole: entry.whole + from }), ...(entry.list === undefined ? {} : { list: entry.list + from }), ...(entry.within ? { within: [entry.within[0] + from, entry.within[1] + from] } : {}) });
+      ...(entry.whole === undefined ? {} : { whole: entry.whole + from }), ...(entry.within ? { within: [entry.within[0] + from, entry.within[1] + from] } : {}) });
     inner.imports = emit.imports;
     scanScript(raw, true, inner, expression, place, strict);
   } catch {
@@ -343,16 +325,13 @@ function scanJson(content: string, emit: Emit) {
   JSON.parse(content.charCodeAt(0) === 0xfeff ? content.slice(1) : content); // Validate first, including escape sequences and nesting.
   const parents: (string | undefined)[] = [];
   const records: [number, number][] = [];
-  const lists: number[] = [];
   let key: string | undefined;
   for (const token of content.matchAll(/"(?:\\.|[^"\\])*"|[[\]{},]|\d[\d.eE+-]*/g)) {
     const raw = token[0];
     if (/^\d/.test(raw)) {
-      if (key && readNumber(key) && /^\d+(?:\.\d+)?$/.test(raw) && content[token.index - 1] !== '-') emit({ kind: 'number', start: token.index, end: token.index + raw.length, text: raw, attr: key, within: records.at(-1), list: lists.at(-1) });
+      if (key && readNumber(key) && /^\d+(?:\.\d+)?$/.test(raw) && content[token.index - 1] !== '-') emit({ kind: 'number', start: token.index, end: token.index + raw.length, text: raw, attr: key, within: records.at(-1) });
       continue;
     }
-    if (raw === '[') lists.push(token.index);
-    if (raw === ']') lists.pop();
     if (raw === '{') records.push([token.index, content.length]);
     if (raw === '}') {
       const ended = records.pop();
@@ -436,7 +415,7 @@ export function afterTag(content: string, start: number, emit?: Emit, code = fal
       const close = afterExpression(content, i);
       // Astro and Svelte: title={`Map of ${park}`}.
       const named = /([\w:.-]+)=$/.exec(content.slice(Math.max(start, i - 60), i))?.[1];
-      if (code && emit) scanInner(content, i + 1, close - 1, emit, true, named && wordAttribute.test(named) ? 'text' : 'code');
+      if (code && emit) scanInner(content, i + 1, close - 1, emit, true, named && wordAttribute.test(named) && sayingElements.has(name) ? 'text' : 'code');
       i = close;
       continue;
     }
@@ -455,7 +434,7 @@ export function afterTag(content: string, start: number, emit?: Emit, code = fal
     if (bound && code && emit && !match[1] && /['`]/.test(content.slice(begin, end)) && !skipAttribute(bound)) {
       // Vue: :label="'Park guide'". The words sit in quotes inside other quotes, so what is typed there is kept from ending either.
       const inner = vueStrings(content, field[2] as '"' | "'", entry => emit({ ...entry, attr: entry.attr ?? bound, ...(isOutside(name, bound) ? { outside: true } : {}) }));
-      scanInner(content, begin, end, inner, true, wordAttribute.test(bound) ? 'text' : 'code', true);
+      scanInner(content, begin, end, inner, true, wordAttribute.test(bound) && sayingElements.has(name) ? 'text' : 'code', true);
     }
     if (emit && !match[1] && editableAttribute.test(attr)) {
       emit({ kind: 'markup-attr', start: begin, end, text: decodeHtml(content.slice(begin, end)),
@@ -487,12 +466,14 @@ function scanMarkup(content: string, astro: boolean, emit: Emit, code = astro, v
   // Where the sentence being read began, and whether something was filled in just before this point.
   let whole = -1;
   let before = false;
+  // The elements this point is in, the nearest last.
+  const inside: string[] = [];
   while (i < content.length) {
     if (content[i] === '{') {
       const close = afterExpression(content, i);
       // Vue writes {{ like this }}.
       const two = vue && content[i + 1] === '{' && content[close - 2] === '}' ? 1 : 0;
-      if (code) scanInner(content, i + 1 + two, close - 1 - two, two ? vueStrings(content, '{', emit) : emit, true, 'text', !!two);
+      if (code) scanInner(content, i + 1 + two, close - 1 - two, two ? vueStrings(content, '{', emit) : emit, true, wordElements.has(inside[inside.length - 1]) ? 'text' : 'code', !!two);
       // {#if} and {/each} are layout. They put no words beside these.
       const layout = /^\{\s*[#/:@%]/.test(content.slice(i, i + 12));
       if (whole < 0 || layout) whole = layout ? -1 : i;
@@ -501,7 +482,14 @@ function scanMarkup(content: string, astro: boolean, emit: Emit, code = astro, v
     } else if (content[i] === '}') {
       i++;
     } else if (content[i] === '<' && /[a-z!\/]/i.test(content[i + 1])) {
+      const tag = /^<(\/?)([\w:.-]+)/.exec(content.slice(i, i + 200));
       i = Math.max(i + 1, afterTag(content, i, emit, code));
+      // afterTag has read a script or a style to its end.
+      if (tag?.[1]) {
+        let at = inside.length - 1;
+        while (at >= 0 && at > inside.length - 200 && inside[at] !== tag[2]) at--;
+        if (at >= 0 && inside[at] === tag[2]) inside.length = at;
+      } else if (tag && !(vue && tag[2] === 'template') && content[i - 2] !== '/' && !/^(?:area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr|script|style)$/i.test(tag[2])) inside.push(tag[2]);
       whole = -1;
       before = false;
     } else {
@@ -610,6 +598,17 @@ export function mdValue(raw: string) {
   return decodeHtml(raw.replace(/\\([\\*_`[\]<>~|()])/g, '$1'));
 }
 
+/** Lines that run together on the page, without the marks of a quote they begin with. */
+function oneLine(text: string): string {
+  if (!text.includes('\n')) return text;
+  const lines = text.split('\n');
+  return lines.map((line, n) => {
+    let to = line.length;
+    if (n < lines.length - 1) while (to > 0 && (line[to - 1] === ' ' || line[to - 1] === '\t' || (to === line.length && line[to - 1] === '\r'))) to--;
+    return n ? line.slice(0, to).replace(/^[ \t]*(?:>[ \t]*)*/, '') : line.slice(0, to);
+  }).join(' ');
+}
+
 function inlineMarkdown(line: string, offset: number, mdx: boolean, emit: Emit) {
   // Something the site fills in, just before the words that are read next.
   let filled = false;
@@ -618,30 +617,38 @@ function inlineMarkdown(line: string, offset: number, mdx: boolean, emit: Emit) 
     const beside = attr || code ? {} : partOf(filled, after, offset);
     filled = after;
     if (raw) emit({ kind: 'md-text', start: offset + start, end: offset + end,
-      text: (code ? raw : mdValue(raw)).replace(/[ \t]*\r?\n[ \t]*(?:>[ \t]*)*/g, ' '), attr, quote: code ? '`' : undefined, ...beside });
+      text: oneLine(code ? raw : mdValue(raw)), attr, quote: code ? '`' : undefined, ...beside });
   }
 
   let start = 0;
   let i = 0;
-  const link = /(!?)\[((?:\\.|[^\]\\]){0,1000})\]\(\s*<?((?:\\.|[^\s()<>\\]|\([^()]*\))*)>?(?:\s+["'][^"']*["'])?\s*\)/y;
+const target = /\]\(\s*<?((?:\\.|[^\s()<>\\]|\([^()]*\))*)>?(?:\s+["'][^"']*["'])?\s*\)/y;
+  // Where the next ] is, and what stands after it. Kept, so a line of nothing but [ is read once.
+  let close = -1;
+  let stands: RegExpExecArray | null = null;
+  const after = (from: number) => {
+    if (close >= from) return stands;
+    for (close = from; close < line.length && line[close] !== ']'; close++) if (line[close] === '\\') close++;
+    target.lastIndex = close;
+    return (stands = target.exec(line));
+  };
   while (i < line.length) {
     const char = line[i];
     if (char === '\\') {
       i += 2;
       continue;
     }
-    if (char === '[' || char === '!') {
-      link.lastIndex = i;
-      const found = link.exec(line);
+    const image = char === '!';
+    if (char === '[' || (image && line[i + 1] === '[')) {
+      const label = i + (image ? 2 : 1);
+      const found = after(label);
       if (found) {
         add(start, i);
-        const image = !!found[1];
-        const label = i + 1 + found[1].length;
-        if (image) add(label, label + found[2].length, 'alt');
-        else inlineMarkdown(found[2], offset + label, mdx, emit);
-        const url = line.indexOf(found[3], label + found[2].length + 2);
-        add(url, url + found[3].length, image ? 'src' : 'href');
-        start = i = link.lastIndex;
+        if (image) add(label, close, 'alt');
+        else inlineMarkdown(line.slice(label, close), offset + label, mdx, emit);
+        const url = line.indexOf(found[1], close + 2);
+        add(url, url + found[1].length, image ? 'src' : 'href');
+        start = i = close + found[0].length;
         continue;
       }
     }

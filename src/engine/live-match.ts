@@ -63,11 +63,11 @@ function nearAnchors(ids: number[], entries: SourceEntry[], position: number, re
   return best;
 }
 
-export function matchPage(nodes: PageText[], entries: SourceEntry[], opts?: { preferFiles?: string[]; excludeFiles?: Set<string>; posts?: PagePosts; /** Leave out what only an owner may change. */ wordsOnly?: boolean }): MatchResult[] {
+export function matchPage(nodes: PageText[], entries: SourceEntry[], opts?: { preferFiles?: string[]; excludeFiles?: Set<string>; posts?: PagePosts; /** For somebody who may change wording only. What only an owner may change is still found, and then not offered. */ wordsOnly?: boolean }): MatchResult[] {
   const byText = new Map<string, number[]>();
-  entries.forEach(({ norm, file, part, kind, outside }, index) => {
+  entries.forEach(({ norm, file, part, kind }, index) => {
     // One stretch of a `text with ${something} in it` is never all that a page says in one place, and a number by itself could be any number.
-    if (opts?.excludeFiles?.has(file) || (part && kind === 'template') || kind === 'number' || (outside && opts?.wordsOnly)) return;
+    if (opts?.excludeFiles?.has(file) || (part && kind === 'template') || kind === 'number') return;
     const ids = byText.get(norm);
     if (ids) ids.push(index);
     else byText.set(norm, [index]);

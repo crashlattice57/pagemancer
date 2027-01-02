@@ -15,6 +15,7 @@ export type WhyKind =
   | 'file' // they are in a kind of file the editor does not change
   | 'code' // they are in a file it reads, in a spot it leaves alone
   | 'number' // a number, a date or a sign
+  | 'owner' // it can be changed, by an owner
   | 'none'; // nothing in the files says this
 
 export interface Why {

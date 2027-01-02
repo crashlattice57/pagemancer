@@ -5,7 +5,7 @@
  */
 import { matchPage } from './live-match.ts';
 import { normalize } from './live-normalize.ts';
-import type { MatchResult, PageText, SourceEntry } from './live-types.ts';
+import { ownerOnly, type MatchResult, type PageText, type SourceEntry } from './live-types.ts';
 
 type Options = Parameters<typeof matchPage>[2];
 
@@ -30,6 +30,8 @@ export interface PageMatch {
   joined: Map<number, number[]>;
   /** Pieces that still show what the files said before the last publish. */
   behind: Set<number>;
+  /** With `wordsOnly`: pieces that are in the files, and that only an owner may change. */
+  owner: Set<number>;
 }
 
 const WRAP = /^([\s,.;:!?·•|/\\()[\]{}"'\u2018\u2019\u201c\u201d\u2013\u2014*#+-]*)([\s\S]*?)([\s,.;:!?·•|/\\()[\]{}"'\u2018\u2019\u201c\u201d\u2013\u2014*+-]*)$/;
@@ -199,14 +201,19 @@ export type Place = Pick<SourceEntry, 'file' | 'kind' | 'text'> & {
 
 const places = new WeakMap<SourceEntry[], Map<string, number[]>>();
 const placeKey = (e: Pick<Place, 'file' | 'kind' | 'text' | 'in'>) => [e.file, e.kind, e.text, e.in].join('\n');
-/** What tells two pieces with the same text apart: the component they are in, or for a number its name and the first words of its record. */
+const homes = new WeakMap<SourceEntry, string>();
+/** What tells two pieces with the same text apart: the component they are in, or for a number its name and all the words of its record. */
 function home(entries: SourceEntry[], id: number): string {
   const e = entries[id];
   if (e.kind !== 'number' || !e.within) return e.hint ?? '';
+  let made = homes.get(e);
+  if (made !== undefined) return made;
+  const words: string[] = [];
   let n = id;
   while (n > 0 && id - n < 200 && entries[n - 1].file === e.file && entries[n - 1].start >= e.within[0]) n--;
-  for (; n < entries.length && n - id < 200 && entries[n].file === e.file && entries[n].start < e.within[1]; n++) if (entries[n].kind !== 'number' && LETTERS.test(entries[n].text)) return e.attr + '\n' + entries[n].text;
-  return e.attr ?? '';
+  for (; n < entries.length && n - id < 200 && entries[n].file === e.file && entries[n].start < e.within[1]; n++) if (entries[n].kind !== 'number') words.push(entries[n].text);
+  homes.set(e, (made = JSON.stringify([e.attr, words]).slice(0, 2000)));
+  return made;
 }
 
 /** Every sentence in the files with all of these pieces. They are found together or not at all. */
@@ -275,11 +282,12 @@ export function matchWords(page: PlacedText[], entries: SourceEntry[], options?:
   // A page that was made before the last publish still says it the old way.
   for (const old of before(entries, renamed)) {
     const held = new Set([...now.joined.values()].flat());
-    const open = page.map((p, i) => !p.settled && now.results[i].entry === null && !now.results[i].candidates.length && !held.has(i));
+    const open = page.map((p, i) => !p.settled && now.results[i].entry === null && !now.results[i].candidates.length && !held.has(i) && !now.owner.has(i));
     if (!open.includes(true)) break;
     const then = matchOnce(page.map((p, i) => (open[i] ? p : { ...p, settled: true })), old, options);
     open.forEach((mine, i) => {
       const r = then.results[i];
+      if (mine && then.owner.has(i)) now.owner.add(i);
       if (!mine || (r.entry === null && !r.candidates.length)) return;
       // Found with words that did not change: it would have been found the first time.
       const ids = [...(then.filled.get(i) ?? []).filter((s): s is number => typeof s === 'number'), ...(r.entry === null ? r.candidates : [r.entry])];
@@ -333,7 +341,7 @@ function matchOnce(page: PlacedText[], entries: SourceEntry[], options?: Options
 
   // The same words with curly quotes, a longer dash, an invisible space, or set in capitals by the site's code.
   const { byKey, longest, parts, sentences, numbers } = lookup(entries);
-  const usable = (id: number) => !options?.excludeFiles?.has(entries[id].file) && !(options?.wordsOnly && entries[id].outside);
+  const usable = (id: number) => !options?.excludeFiles?.has(entries[id].file);
   const spelling = (text: string, whole = true): string | undefined => {
     const key = alike(text);
     const ids = (byKey.get(key) ?? []).filter((id) => usable(id) && spacedAlike([text], entries[id].text));
@@ -432,17 +440,28 @@ function matchOnce(page: PlacedText[], entries: SourceEntry[], options?: Options
   });
 
   // A price or a count. The same number can be anywhere, so it is only taken from the record of the words it stands with.
-  if (numbers.size) for (const [i, [id, m]] of pairNumbers(page, results, entries, numbers, usable, (i) => open(i) && plain(i) && !held.has(i))) {
+  if (numbers.size) for (const [i, [id, m]] of pairNumbers(page, results, entries, usable, (i) => open(i) && plain(i) && !held.has(i))) {
     results[i] = { entry: id, candidates: [] };
     texts[i] = { kind: 'text', text: entries[id].text };
     around.set(i, { lead: m[1], trail: m[3], number: m[2] });
   }
-  return { texts, results, around, filled: filledIn, joined, behind: new Set() };
+  // Found first and left out after: leaving it out before would let the same words somewhere else stand in for it.
+  const owner = new Set<number>();
+  if (options?.wordsOnly) results.forEach((r, i) => {
+    const ids = filledIn.get(i)?.filter((s): s is number => typeof s === 'number') ?? (r.entry === null ? [] : [r.entry]);
+    if (!ids.some((id) => ownerOnly(entries[id]))) return;
+    owner.add(i);
+    results[i] = { entry: null, candidates: [] };
+    texts[i] = page[i].attr ? { text: page[i].text, kind: page[i].kind, attr: page[i].attr } : { text: page[i].text, kind: page[i].kind };
+    for (const map of [around, filledIn, joined]) map.delete(i);
+  });
+  return { texts, results, around, filled: filledIn, joined, behind: new Set(), owner };
 }
 
 const MONEY = /[$€£¥₹₽₩]|\b(?:usd|eur|gbp|cad|aud|nzd|chf|sek|nok|dkk|jpy|inr)\b/i;
 /** Words that go with a price and say nothing else about the number. */
 const PRICED = /^(?:usd|eur|gbp|cad|aud|nzd|chf|sek|nok|dkk|jpy|inr|from|per|mo|month|monthly|yr|year|yearly|week|day|night|hr|hour|each|person|only)$/i;
+const nameWords = (e: SourceEntry): string[] => (e.attr ?? '').match(/[A-Z]+(?![a-z])|[A-Z]?[a-z]+/g) ?? [];
 const stem = (w: string) => w.toLowerCase().replace(/(?:ies|y)$/, 'i').replace(/s$/, '');
 
 /**
@@ -450,7 +469,7 @@ const stem = (w: string) => w.toLowerCase().replace(/(?:ies|y)$/, 'i').replace(/
  * written around it has to fit the name the file gives it, unless the number itself is hardly found by chance.
  */
 function means(e: SourceEntry, m: RegExpExecArray, beside: string): boolean {
-  const names = ((e.attr ?? '').match(/[A-Z]+(?![a-z])|[A-Z]?[a-z]+/g) ?? []).map(stem);
+  const names = nameWords(e).map(stem);
   const around = (m[1] + ' ' + m[3]).match(/\p{L}{2,}/gu) ?? [];
   const priced = names.some((n) => /^(?:price|cost|amount|fee|rate|salari|value|total)$/.test(n));
   const named = (list: string[]) => list.some((w) => names.includes(stem(w)));
@@ -476,8 +495,16 @@ function means(e: SourceEntry, m: RegExpExecArray, beside: string): boolean {
 
 const NUMBER = /^(\D{0,12}?)(\d[\d,]*(?:\.\d+)?)(\D{0,12})$/;
 
+/** What the files call their numbers: "reviewCount" gives "review" and "count". */
+const fieldNames = new WeakMap<SourceEntry[], Set<string>>();
+function fieldWords(entries: SourceEntry[]): Set<string> {
+  let made = fieldNames.get(entries);
+  if (!made) fieldNames.set(entries, (made = new Set(entries.flatMap((e) => (e.kind === 'number' ? nameWords(e).map(stem) : [])))));
+  return made;
+}
+
 /** The records that hold a number, by file, in the order they begin. */
-const records = new WeakMap<SourceEntry[], Map<string, { from: number; to: number; list: string; ids: number[] }[]>>();
+const records = new WeakMap<SourceEntry[], Map<string, { from: number; to: number; ids: number[] }[]>>();
 function recordsIn(entries: SourceEntry[], file: string) {
   let made = records.get(entries);
   if (!made) {
@@ -488,7 +515,7 @@ function recordsIn(entries: SourceEntry[], file: string) {
       const key = e.file + '\n' + e.within;
       const was = seen.get(key);
       if (was) return was.ids.push(id);
-      const record = { from: e.within[0], to: e.within[1], list: e.file + '\n' + (e.list ?? 'r' + e.within[0]), ids: [id] };
+      const record = { from: e.within[0], to: e.within[1], ids: [id] };
       seen.set(key, record);
       const all = made!.get(e.file);
       if (all) all.push(record);
@@ -501,14 +528,21 @@ function recordsIn(entries: SourceEntry[], file: string) {
 
 /**
  * Which record each number on the page belongs to. Cards say the name first or the number first, and a name can be as
- * near to the next card's number as to its own. So every number of a list is tried both ways, and the way has to
- * explain them: where most don't fit, the page and the files differ, and a guess would change another card.
+ * near to the next card's number as to its own. A wrong guess changes the price of something else, so a number is only
+ * taken from a name when nothing unknown stands between them, and when no other reading of the cards around it fits.
  */
-function pairNumbers(page: PlacedText[], results: MatchResult[], entries: SourceEntry[], numbers: Map<number, number[]>, usable: (id: number) => boolean, free: (i: number) => boolean) {
+function pairNumbers(page: PlacedText[], results: MatchResult[], entries: SourceEntry[], usable: (id: number) => boolean, free: (i: number) => boolean) {
   type Rec = ReturnType<typeof recordsIn>[number];
-  const of = page.map((_, i): Rec | 'other' | null => {
+  const say = (i: number) => page[i].attr !== 'href' && page[i].attr !== 'src';
+  const number = page.map((p) => (p.kind === 'text' ? NUMBER.exec(p.text) : null));
+  const fields = fieldWords(entries);
+  /** The record a piece is from. 'stop' is something that can be the name of a card the files don't hold. Null says nothing either way. */
+  const of = page.map((p, i): Rec | 'stop' | null => {
     const id = results[i].entry;
-    if (id === null || entries[id].kind === 'number') return null;
+    // "$29 per month" and "128 reviews" are numbers. "Week pass (7 days)" and "3 Day pass" can be names.
+    const named = (number[i] ? (p.text.match(/\p{L}{2,}/gu) ?? []).filter((w) => !PRICED.test(w) && !fields.has(stem(w))) : [p.text]).some((t) => LETTERS.test(t));
+    if (id === null) return say(i) && (results[i].candidates.length || named) ? 'stop' : null;
+    if (!say(i) || entries[id].kind === 'number') return null;
     const all = recordsIn(entries, entries[id].file);
     // The last record that begins before these words, and the ones around it.
     let from = 0;
@@ -519,56 +553,49 @@ function pairNumbers(page: PlacedText[], results: MatchResult[], entries: Source
       else to = mid;
     }
     for (let n = from - 1; n >= 0 && n > from - 200; n--) if (all[n].to >= entries[id].end) return all[n];
-    // A card beside these that holds no number: what follows it is not the card before.
-    return all.length && /^(?:string|json-string)$/.test(entries[id].kind) ? 'other' : null;
+    // "Sold out" in the markup is part of a card. Anything out of the data can be the name of another one.
+    return /^(?:jsx|markup)-/.test(entries[id].kind) || isPiece(entries[id]) ? null : 'stop';
   });
   const near = (i: number, by: 1 | -1) => {
-    for (let n = 1; n <= 12 && page[i + n * by]; n++) {
-      const r = of[i + n * by];
-      if (r) return r === 'other' ? null : r;
-    }
+    for (let n = 1; n <= 12 && page[i + n * by]; n++) if (of[i + n * by]) return of[i + n * by];
     return null;
   };
-  type Token = { i: number; m: RegExpExecArray; before: Rec | null; after: Rec | null };
-  const groups = new Map<string, Token[]>();
-  const tokens: (Token | null)[] = page.map((p, i) => {
-    const m = p.kind === 'text' && !of[i] ? NUMBER.exec(p.text) : null;
-    return m && { i, m, before: near(i, -1), after: near(i, 1) };
-  });
-  const value = (t: Token) => Number(t.m[2].replace(/,/g, ''));
-  for (const t of tokens) {
-    if (!t || !numbers.has(value(t))) continue;
-    for (const list of new Set([t.before?.list, t.after?.list])) if (list !== undefined) {
-      const all = groups.get(list);
-      if (all) all.push(t);
-      else groups.set(list, [t]);
-    }
-  }
-  const fits = (t: Token, r: Rec | null): number | undefined => {
-    const same = (r?.ids ?? []).filter((id) => Number(entries[id].text) === value(t) && usable(id));
-    const beside = [page[t.i - 1], page[t.i + 1]].map((b) => (b && b.kind === 'text' && b.text.length <= 30 ? b.text : '')).join(' ');
-    return same.length === 1 && means(entries[same[0]], t.m, beside) ? same[0] : undefined;
+  const fits = (i: number, r: Rec | 'stop' | null): number | undefined => {
+    if (!r || r === 'stop') return undefined;
+    const m = number[i]!;
+    const value = Number(m[2].replace(/,/g, ''));
+    const same = r.ids.filter((id) => Number(entries[id].text) === value && usable(id));
+    const beside = [page[i - 1], page[i + 1]].map((b) => (b && b.kind === 'text' && b.text.length <= 30 ? b.text : '')).join(' ');
+    return same.length === 1 && means(entries[same[0]], m, beside) ? same[0] : undefined;
   };
+  type Token = { i: number; before: Rec | 'stop' | null; after: Rec | 'stop' | null; first?: number; second?: number };
+  // Cards that follow each other: every number between two names is beside both.
+  const rows: Token[][] = [];
+  let last: Token | undefined;
+  page.forEach((_, i) => {
+    if (!number[i] || (of[i] && of[i] !== 'stop') || results[i].entry !== null) return;
+    const t: Token = { i, before: near(i, -1), after: near(i, 1) };
+    t.first = fits(i, t.before);
+    t.second = fits(i, t.after);
+    const linked = last && t.before && t.before !== 'stop' && (t.before === last.after || t.before === last.before);
+    if (linked) rows[rows.length - 1].push(t);
+    else rows.push([t]);
+    last = t;
+  });
   const out = new Map<number, [number, RegExpExecArray]>();
-  for (const [list, all] of groups) {
-    const here = all.filter((t) => [t.before, t.after].some((r) => r?.list === list && r.ids.some((id) => Number(entries[id].text) === value(t))));
-    const ways = (['before', 'after'] as const).map((way) => {
-      const used = new Set<number>();
-      return here.flatMap((t): [Token, number][] => {
-        const r = t[way];
-        // With the number first, another number between it and the name belongs to the same card or to the one before.
-        if (way === 'after' && t.before !== t.after && tokens[t.i + 1]) return [];
-        const id = r?.list === list ? fits(t, r) : undefined;
-        if (id === undefined || used.has(id)) return [];
-        used.add(id);
-        return [[t, id]];
-      });
-    });
-    const [first, second] = ways;
-    const best = first.length > second.length ? first : second.length > first.length ? second : first.filter(([t]) => t.before === t.after);
-    const read = here.filter((t) => [t.before, t.after].some((r) => fits(t, r) !== undefined));
-    if (best.length * 2 <= read.length && best.length < read.length) continue;
-    for (const [t, id] of best) if (free(t.i) && !out.has(t.i)) out.set(t.i, [id, t.m]);
+  for (const row of rows) {
+    const start = row[0].before;
+    const end = row[row.length - 1].after;
+    const both = (t: Token) => t.first !== undefined && t.second !== undefined && t.first !== t.second;
+    const only = (way: 'first' | 'second') => row.some((t) => t[way] !== undefined && t[way === 'first' ? 'second' : 'first'] === undefined);
+    // Name first: the row begins with a name.
+    const way = start && start !== 'stop' && !only('second') ? 'first'
+      // Number first: nothing stands before the first number, and the row ends with a name.
+      : !start && end && end !== 'stop' && !only('first') ? 'second' : null;
+    if (!way) continue;
+    // Two cards that cost the same, and one of the row shows no number: it can be either's.
+    const found = row.filter((t) => t[way] !== undefined && !(way === 'first' && end && both(t)));
+    for (const t of found) if (free(t.i) && found.filter((o) => o[way] === t[way]).length === 1) out.set(t.i, [t[way]!, number[t.i]!]);
   }
   return out;
 }

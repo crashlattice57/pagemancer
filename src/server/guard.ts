@@ -151,6 +151,7 @@ const TEXT = new Set(['jsx-text', 'markup-text']);
 /** Why an editor may not change this piece of wording to that, or null when it is fine. */
 function wordingProblem(entry: SourceEntry, text: string): string | null {
   if (entry.text === text) return null;
+  if (entry.kind === 'number') return 'changes a price or another number';
   if (entry.outside) return 'changes a script, an embed or a form';
   // Text between tags is always shown as text. Anything else could end up in a link or be shown as HTML.
   if (TEXT.has(entry.kind) || (entry.kind === 'md-text' && !entry.attr)) return null;

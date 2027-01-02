@@ -227,7 +227,7 @@ test('the files of a page, and the sentences in them that are not on it', () => 
 
 test('every reason and every cause is said in full sentences, without the words of a developer', () => {
   const at = { file: 'src/a.tsx', line: 4, says: 'Like this' };
-  const all = (['pieces', 'part', 'changed', 'older', 'folder', 'file', 'code', 'number', 'none'] as const).flatMap((why) => [sayWhy({ why, ...at }, ['Sanity']), ...(['pieces', 'number', 'none'].includes(why) ? [sayWhy({ why }, [])] : [])]);
+  const all = (['pieces', 'part', 'changed', 'older', 'folder', 'file', 'code', 'number', 'owner', 'none'] as const).flatMap((why) => [sayWhy({ why, ...at }, ['Sanity']), ...(['pieces', 'number', 'none'].includes(why) ? [sayWhy({ why }, [])] : [])]);
   const causes = (['missing', 'copy', 'older', 'folder', 'file', 'pieces', 'service', 'unknown', 'mixed'] as const).map((cause) => sayPage({ cause, places: ['a', 'b'], services: ['Sanity', 'Shopify'], example: { page: 'x', file: 'a', says: 'y' } }, { total: 10, editable: 2 }));
   for (const s of [...all, ...causes.flatMap((c) => [c.title, c.text, c.fix])]) {
     assert.ok(s && !/undefined|null|\bnode\b|entry|index\b|regex|—/i.test(s), s);
@@ -291,16 +291,16 @@ test('the editor can ask why, within limits, and is told no more than the person
   assert.equal((await ask({ texts: [], status: 404, url: '/gone' })).body.page.cause, 'missing');
 });
 
-test('a number can only be published as a number', async (t) => {
+test('a number can only be published as a number, by an owner', async (t) => {
   const dir = await folder(t, { 'src/shop.ts': `export const p = [{ name: 'Day pass', price: 24 }];\n` });
   const data = await folder(t, {});
   const storage = createLocalStorage({ dir });
   const source = createSourceReader(storage, ['src']);
   const app = createAdmin({ basePath: '/pagemancer', kind: 'source', sourceDirs: ['src'] } as any, { secret: randomUUID(), setupCode: 'the-setup-code' }, { storage, state: createFileState(data), source } as any);
-  await app.auth.createOwner('owner@example.invalid', 'Owner', 'right-password-1');
+  const owner = await app.auth.createOwner('owner@example.invalid', 'Owner', 'right-password-1');
   const editor = (await app.auth.useLink((await app.auth.invite('editor@example.invalid', 'Editor', 'editor')).token, 'other-password-1'))!;
-  const post = async (op: string, body: unknown) => {
-    const r = await app.fetch(new Request('https://example.invalid/pagemancer/api/' + op, { method: 'POST', headers: { 'x-site-admin': '1', authorization: 'Bearer ' + await app.auth.sessionFor(editor) }, body: JSON.stringify(body) }));
+  const post = async (op: string, body: unknown, user: any = editor) => {
+    const r = await app.fetch(new Request('https://example.invalid/pagemancer/api/' + op, { method: 'POST', headers: { 'x-site-admin': '1', authorization: 'Bearer ' + await app.auth.sessionFor(user) }, body: JSON.stringify(body) }));
     return { status: r.status, body: await r.json() as any };
   };
   const was = (await storage.read('src/shop.ts'))!;
@@ -311,10 +311,14 @@ test('a number can only be published as a number', async (t) => {
   assert.equal(bad.status, 400);
   assert.match(bad.body.error, /number|digits/i);
   assert.equal((await edit('26')).status, 200);
-  const publish = (content: string) => post('publish', { message: 'x', changes: [{ path: 'src/shop.ts', content, baseSha: was.sha }] });
+  const publish = (content: string, user?: any) => post('publish', { message: 'x', changes: [{ path: 'src/shop.ts', content, baseSha: was.sha }] }, user);
   assert.ok((await publish(text.replace('24', 'fetch("//x.test")'))).status >= 400, 'code in place of a number is refused');
   assert.ok((await publish(text.replace('price', 'cost'))).status >= 400);
-  assert.equal((await publish(text.replace('24', '26'))).status, 200);
+  // What something costs is up to an owner.
+  const price = await publish(text.replace('24', '26'));
+  assert.equal(price.status, 403);
+  assert.match(price.body.error, /price/);
+  assert.equal((await publish(text.replace('24', '26'), owner)).status, 200);
 });
 
 test('doctor reads the pages without a browser too, and says what is wrong with each', async (t) => {
@@ -361,7 +365,7 @@ test('a browser is found where it is usually installed, or where CHROME_PATH say
 });
 
 test('words in a Vue template can never become code, typed or published', () => {
-  for (const [before, was] of [[`<template>\n<Btn :label="'Park guide'" />\n</template>\n`, 'Park guide'], [`<template>\n<p>{{ 'Park guide' }}</p>\n</template>\n`, 'Park guide'], ['<template>\n<p>{{ `Park guide ${n}` }}</p>\n</template>\n', 'Park guide ']] as const) {
+  for (const [before, was] of [[`<template>\n<img :alt="'Park guide'" />\n</template>\n`, 'Park guide'], [`<template>\n<p>{{ 'Park guide' }}</p>\n</template>\n`, 'Park guide'], ['<template>\n<p>{{ `Park guide ${n}` }}</p>\n</template>\n', 'Park guide ']] as const) {
     const f = file('a.vue', before);
     for (const evil of ['x&#39;+alert(1)+&#39;', 'x&#39+alert(1)+&#39', 'x&apos;+alert(1)+&apos;', 'x&#x27;+alert(1)+&#x27;', 'x&#96;+alert(1)+&#96;', 'x&grave;+alert(1)+&grave;', '&#36;{alert(1)}', "x'+alert(1)+'", "' }}<img src=x onerror=alert(1)>{{ '", 'xx }} yy', 'x&quot; onclick=&quot;alert(1)']) {
       // Some of these are harmless signs in one place: a brace in an attribute, a ' between backticks.
@@ -391,7 +395,8 @@ test('a number is only taken from a record when the page says what it is', () =>
     return matchWords(page(...shown), entries).results.map((r) => (r.entry === null ? null : entries[r.entry].text));
   };
   assert.deepEqual(find("{ title: 'Angels Landing', rating: 5, minutes: 5 }", 'Angels Landing', '5 min read'), ['Angels Landing', null]);
-  assert.deepEqual(find("{ name: 'Starter plan', users: 10, price: 10 }", 'Starter plan', 'Up to 10 users', '$10'), ['Starter plan', null, '10']);
+  assert.deepEqual(find("{ name: 'Starter plan', users: 10, price: 10 }", 'Starter plan', 'Up to 10 users', '$10'), ['Starter plan', null, null], 'it can be the name of something');
+  assert.deepEqual(find("{ name: 'Starter plan', users: 10, price: 10 }", 'Starter plan', '$10 per month'), ['Starter plan', '10']);
   assert.deepEqual(find("{ name: 'Park shop', founded: 2026 }", 'Park shop', '© 2026'), ['Park shop', null]);
   assert.deepEqual(find("{ name: 'Honey pot', stock: 3 }", 'Honey pot', 'Cart (3)'), ['Honey pot', null]);
   assert.deepEqual(find("{ name: 'Honey pot', stock: 3 }", 'Honey pot', '3'), ['Honey pot', null]);
@@ -496,6 +501,15 @@ test('an editor cannot publish a change to text that is code', async (t) => {
     ['src/Link.vue', '<template>\n<a :href="`/trips/${id} today`">Go now</a>\n</template>\n', '/trips/', 'javascript:alert(1)//'],
     ['src/cookies.ts', 'export const opts = { cookieMaxAge: 3600, sMaxAge: 60, loginAttemptsCount: 5, secure: true };\n', '5', '5000'],
     ['src/pay.ts', "export const pay = () => stripe.paymentIntents.create({ amount: 250000, currency: 'usd' });\n", '250000', '1'],
+    // Any component can do anything with the text it is given.
+    ['src/Ga.tsx', "import NextScript from 'next/script';\nexport const Ga = ({ id }) => <NextScript id=\"t\">{`gtag(\"config\", \"${id}\") || window.start()`}</NextScript>;\n", 'window.start()', 'alert(1) || window.start()'],
+    ['src/Ga.vue', '<template>\n<MyScript>{{ `go to ${id} now` }}</MyScript>\n</template>\n', 'go to ', 'alert(1) '],
+    ['src/Ga.astro', '<MyScript>{`go to ${id} now`}</MyScript>\n', 'go to ', 'alert(1) '],
+    ['src/Tip.tsx', 'export const Tip = ({ p }) => <a data-bs-html="true" title={`<img src="${p.src}"> Park entrance`}>Map</a>;\n', '"> Park', '" onerror="alert(1)"> Park'],
+    ['src/login.ts', "export const limits = [{ key: 'loginAttempts', name: 'Sign in', count: 5 }];\n", '5', '5000000'],
+    ['src/login.json', '{ "login": { "count": 5, "action": "Sign in" } }\n', '5', '5000'],
+    ['src/long.md', 'Hello park people\n', 'park', '[' + 'park '.repeat(300) + '](javascript:alert(1))'],
+    ['src/long.mdx', 'Hello park people\n', 'park', '[' + 'park '.repeat(300) + '](https://x.test)'],
     ['src/ship.ts', 'export const ship = (dir) => run(`rsync -a dist ${dir} --quiet`);\n', 'rsync -a dist ', 'rm -rf dist '],
   ];
   const publish = await publishAsEditor(t, Object.fromEntries(cases.map(([path, code]) => [path, code])));
@@ -507,13 +521,15 @@ test('an editor cannot publish a change to text that is code', async (t) => {
   }
 });
 
-test('an editor can publish filled-in sentences and prices that the page shows', async (t) => {
+test('an editor can publish filled-in sentences in plain elements', async (t) => {
   const cases: [string, string, string, string][] = [
     ['src/Hi.tsx', 'export const Hi = ({ name }) => <p>{`Hello ${name}, welcome back`}</p>;\n', 'welcome back', 'good to see you'],
     ['src/Map.tsx', 'export const Map = ({ name }) => <img src="/map.png" alt={`Map of ${name} in winter`} />;\n', 'in winter', 'in summer'],
     ['src/Open.tsx', 'export const Open = ({ n }) => <p>{n > 0 ? `We have ${n} places left` : `All ${n} are gone`}</p>;\n', 'places left', 'seats left'],
     ['src/Hi.vue', '<template>\n<p>{{ `Hello ${name}, welcome back` }}</p>\n</template>\n', 'welcome back', 'good to see you'],
-    ['src/shop.ts', "export const passes = [{ name: 'Day pass', price: 24 }];\n", '24', '26'],
+    ['src/Hi.astro', '---\nconst { name } = Astro.props;\n---\n<Layout><p>{`Hello ${name}, welcome back`}</p></Layout>\n', 'welcome back', 'good to see you'],
+    ['src/Hi.svelte', '<Layout>{#if name}<p title={`For ${name} only`}>{`Hello ${name}, welcome back`}</p>{/if}</Layout>\n', 'welcome back', 'good to see you'],
+    ['src/If.vue', '<template>\n<p><template v-if="n">{{ `We have ${n} places left` }}</template></p>\n</template>\n', 'places left', 'seats left'],
   ];
   const publish = await publishAsEditor(t, Object.fromEntries(cases.map(([path, code]) => [path, code])));
   for (const [path, code, from, to] of cases) {
@@ -537,6 +553,43 @@ test('a price is only taken from the record it stands in, whatever else costs th
   assert.deepEqual(find(two(26, 24), shown(24, 24), [{ from: '24', to: '26' }]), [true, true]);
   // One price is worked out by the site, or comes from elsewhere: never the price of the other.
   for (const result of [find(two(30, 24), shown(24, 24)), find("export const t = [{ name: 'Day pass' }, { name: 'Week pass', price: 24 }];", shown(24, 24)), find("export const t = [{ name: 'Week pass', price: 24 }];", ['Shirt', '$24', 'Week pass', '$24'])]) assert.notEqual(result[0], true), assert.ok(!result.includes(false), JSON.stringify(result));
+});
+
+test('a price that could be of either card, or of one the files do not hold, is left alone', () => {
+  const pages = (files: [string, string][], shown: string[]) => {
+    const { entries } = buildIndex(files.map(([path, code]) => file(path, code)));
+    return matchWords(page(...shown), entries).results.flatMap((r, i) => (/^\$/.test(shown[i]) ? [r.entry === null ? null : entries[r.entry].file + ':' + entries[r.entry].start] : []));
+  };
+  const pots: [string, string][] = [['src/honey.json', '{"name":"Honey pot","price":24.99}'], ['src/tea.json', '{"name":"Tea pot","price":24.99}'], ['src/a.tsx', 'export const A = () => <b>Sold out</b>;']];
+  assert.deepEqual(pages(pots, ['Sold out', 'Honey pot', '$24.99', 'Tea pot']), [null]);
+  assert.deepEqual(pages(pots, ['Honey pot', '$24.99', 'Tea pot', '$24.99']), ['src/honey.json:28', 'src/tea.json:26']);
+  assert.deepEqual(pages(pots, ['$24.99', 'Honey pot', '$24.99', 'Tea pot']), ['src/honey.json:28', 'src/tea.json:26']);
+  const passes: [string, string][] = [['src/t.ts', "export const t = [{ name: 'Day pass', price: 24.5, days: 1 }, { name: 'Week pass', price: 24.5, days: 7 }];"], pots[2]];
+  for (const between of [['Sold out', 'Week pass (7 days)'], ['Sold out', 'Shirt from the shop'], ['Week pass for the…'], ['3 Day pass'], ['Route 66']]) assert.deepEqual(pages(passes, ['Day pass', ...between, '$24.50']), [null], between.join());
+  // Sale prices worked out by the site, equal to the next card's.
+  assert.deepEqual(pages([['src/t.ts', "export const t = [{ name: 'Day pass', price: 30 }, { name: 'Week pass', price: 24 }];"]], ['Day pass', '$24', 'Week pass', 'Sold']), [null]);
+});
+
+test('an editor is never given another sentence for one that only an owner may change', () => {
+  const { entries } = buildIndex([file('src/a.tsx', 'const title = `${name} Park Guide`;\nexport const A = () => <h1>{title}</h1>;'), file('src/b.tsx', 'export const B = ({ name }) => <li>{`${name} Park Guide`}</li>;'), file('src/c.ts', 'export const say = (n) => `${n} miles of trail to walk`;')]);
+  for (const wordsOnly of [false, true]) assert.equal(matchWords(page('Zion Park Guide'), entries, { wordsOnly }).results[0].entry, null);
+  const shown = page('12 miles of trail to walk');
+  assert.notEqual(matchWords(shown, entries).results[0].entry, null);
+  const mine = matchWords(shown, entries, { wordsOnly: true });
+  assert.equal(mine.results[0].entry, null);
+  assert.deepEqual([...mine.owner], [0]);
+  assert.equal(mine.texts[0].text, '12 miles of trail to walk');
+});
+
+test('a price is not found again in another record of the same kind', () => {
+  const rows = (a: [string, number], b: [string, number]) => buildIndex([file('src/t.ts', `export const t = [${[a, b].map(([name, price]) => `{ cat: 'Park passes', name: '${name}', price: ${price} }`).join(', ')}];`)]).entries;
+  const was = rows(['Day', 10], ['Week', 12]);
+  const day = [was.findIndex((e) => e.text === '10')];
+  assert.equal(findPlaces(rows(['Day', 12], ['Week', 10]), placesOf(was, day)), null);
+  const same = rows(['Day', 10], ['Week', 10]);
+  const moved = rows(['Week', 10], ['Day', 10]);
+  const [at] = findPlaces(moved, placesOf(same, [same.findIndex((e) => e.text === '10')]))!;
+  assert.equal(at, moved.map((e) => e.text).lastIndexOf('10'));
 });
 
 test('a sign beside a number says what it is', () => {
@@ -563,11 +616,15 @@ test('a quote with several paragraphs and words after a comment stay apart', () 
 });
 
 test('reading Markdown takes no longer for odd texts', () => {
-  for (const piece of ['{#', '[', '![', '{.', '<!--', '> ']) {
+  for (const piece of ['{#', '[', '![', '{.', '<!--', '> ', '](', '[a](', '\\[']) {
     const since = Date.now();
     indexFile(file('a.md', piece.repeat(20_000) + '\n'));
     assert.ok(Date.now() - since < 2500, piece + ' took ' + (Date.now() - since));
   }
+  const since = Date.now();
+  for (const path of ['a.md', 'a.mdx']) indexFile(file(path, 'a' + ' '.repeat(100_000) + 'b\n'));
+  indexFile(file('a.vue', '<template>' + '<a>'.repeat(20_000) + '</b>'.repeat(20_000) + '</template>'));
+  assert.ok(Date.now() - since < 2500, 'took ' + (Date.now() - since));
 });
 
 test('an editor is not helped to guess a value kept outside the folders they may edit', async (t) => {
