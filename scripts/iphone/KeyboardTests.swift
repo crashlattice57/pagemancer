@@ -73,11 +73,19 @@ final class KeyboardTests: XCTestCase {
     let start = web.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Edit the home page'")).firstMatch
     need(start, "Edit the home page")
     start.tap()
-    let heading = web.staticTexts["Geysers, granite and sandstone"].firstMatch
-    need(heading, "the heading", 90)
+    need(web.links["Three Parks"].firstMatch, "the page in the editor", 90)
     sleep(4)
+    // The bar at the top names the page with the same words, so the heading is the last of them.
+    let same = web.staticTexts.matching(identifier: "Geysers, granite and sandstone")
+    need(same.firstMatch, "the heading")
+    let heading = same.element(boundBy: same.count - 1)
     picture(kind + "-editor")
     heading.tap()
+    if inBox, !board.waitForExistence(timeout: 5) {
+      say("the keyboard waits for a tap on the box")
+      picture(kind + "-box")
+      web.textViews.firstMatch.tap()
+    }
     need(board, "the keyboard after tapping the heading", 15)
     sleep(1)
     picture(kind + "-keyboard")

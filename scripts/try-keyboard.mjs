@@ -59,8 +59,12 @@ try {
   const kit = join(scratch, 'kit');
   cpSync('scripts/iphone', kit, { recursive: true });
   execFileSync('xcodegen', ['generate', '--quiet'], { cwd: kit, stdio: 'inherit' });
+  // Safari takes its time the first time it opens.
+  const phone = process.env.PAGEMANCER_SIMULATOR;
+  spawnSync('xcrun', ['simctl', 'launch', phone, 'com.apple.mobilesafari'], { timeout: 180_000 });
+  await new Promise(done => setTimeout(done, 30_000));
   const results = join(scratch, 'results.xcresult');
-  const ran = spawnSync('xcodebuild', ['test', '-project', 'Keyboard.xcodeproj', '-scheme', 'Keyboard', '-destination', `platform=iOS Simulator,id=${process.env.PAGEMANCER_SIMULATOR}`, '-resultBundlePath', results, '-parallel-testing-enabled', 'NO'], {
+  const ran = spawnSync('xcodebuild', ['test', '-project', 'Keyboard.xcodeproj', '-scheme', 'Keyboard', '-destination', `platform=iOS Simulator,id=${phone}`, '-resultBundlePath', results, '-parallel-testing-enabled', 'NO'], {
     cwd: kit, encoding: 'utf8', maxBuffer: 1 << 28, env: { ...process.env, TEST_RUNNER_REACT_LINK: links.react, TEST_RUNNER_HTML_LINK: links.html },
   });
   // The one-time links are left out of what is shown.
