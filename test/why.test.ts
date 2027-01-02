@@ -638,3 +638,73 @@ test('an editor is not helped to guess a value kept outside the folders they may
   const told = (await source.explain!(guesses, { total: guesses.length, editable: 0, url: '/' } as any, false)).reasons.map((r) => r.why);
   assert.deepEqual(told, ['none', 'none', 'none', 'none', 'none', 'folder']);
 });
+
+test('an editor cannot turn Markdown into HTML, a table or a link that the editor itself would not write', () => {
+  const bad = [
+    ['Run `npm start` to begin.\n', 'Run `npm\n:-\nz <img src=x onerror=alert(1)>` to begin.\n'],
+    ['Run `npm start` to begin.\n', 'Run `npm\r<script>alert(1)</script>` to begin.\n'],
+    ['Run `npm\nstart` to begin\n', 'Run `npm <img src=x onerror=alert(1)>\nstart` to begin\n'],
+    ['- Run `one\n  two three` now\n', '- Run `one\n  :-:\n  <b onclick=alert(1)>` now\n'],
+    ['Hello park people\n', 'Hello [a [b] c](javascript:alert(1)) people\n'],
+    ['Hello park\npeople\n', 'Hello park\n<?php evil() ?>\n'],
+  ];
+  for (const [before, after] of bad) for (const path of ['content/a.md', 'content/a.mdoc']) assert.ok(codeProblem(path, before, after), after);
+  // What people do type is fine: the editor writes these signs so that they stay signs.
+  const f = file('a.md', 'Run `npm start` to begin.\nIt takes a\nminute.\n');
+  for (const [from, to] of [['Run', 'Type'], ['npm start', 'a < b > c'], ['to begin. It takes a minute.', 'to begin (see [notes] and ](x), 1 < 2 <!here>).']]) assert.equal(codeProblem('a.md', f.content, change(f, from, to)), null, to);
+});
+
+test('sizes, pickers and tables: a price is never taken for the one of something else', () => {
+  const priced = (code: string, shown: string[]) => {
+    const { entries } = buildIndex([file('src/t.ts', code), file('src/a.tsx', 'export const A = () => <b>Our prices</b>;')]);
+    return matchWords(page(...shown), entries).results.flatMap((r, i) => (shown[i].startsWith('$') ? [r.entry === null ? null : code.slice(0, entries[r.entry].start).split('{').length - 1] : []));
+  };
+  const list = (key: string, all: [string, number][]) => `export const t = [${all.map(([n, p]) => `{ ${key}: '${n}', price: ${p} }`).join(', ')}];`;
+  const only = (got: (number | null)[], right: number[]) => got.forEach((g, i) => assert.ok(g === null || g === right[i], JSON.stringify({ got, right })));
+  for (const sizes of [['S', 'M', 'L', 'XL'], ['6', '8', '10', '12'], ['A', 'B', 'C', 'Deluxe'], ['小', '中', '大', '特大']]) only(priced(list('size', sizes.map((n) => [n, 25])), ['Our prices', ...sizes.flatMap((n) => [n, '$25'])]), [1, 2, 3, 4]);
+  only(priced("export const t = { name: 'Park shirt', price: 22, sizes: [{ size: 'S', price: 22 }, { size: 'M', price: 24 }] };", ['Park shirt', 'S', '$22', 'M', '$24']), [2, 3]);
+  // One price after all the names: whichever is picked.
+  assert.deepEqual(priced(list('name', [['Small', 25], ['Medium', 25], ['Large', 25]]), ['Small', 'Medium', 'Large', '$25']), [null]);
+  assert.deepEqual(priced(list('name', [['Adult', 12], ['Senior', 8], ['Student', 8]]), ['Adult', 'Senior', 'Student', '$8']), [null]);
+  // Names across the top, prices below.
+  only(priced("export const t = [{ name: 'Basic', price: 10 }, { name: 'Pro plan', price: 30, fee: 10 }];", ['Basic', 'Pro plan', '$10', '$30']), [1, 2]);
+  assert.deepEqual(priced("export const t = [{ name: 'Day pass', price: 30, fee: 20 }];", ['Day pass', '$30', 'Deposit', '$20']), [1, null]);
+});
+
+test('on made-up shops of every shape, a price is right or left alone', () => {
+  let seed = 11;
+  const r = (n: number) => ((seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) >> 8) % n;
+  const pools = [['Honey pot', 'Tea pot', 'Mug set', 'Park shirt', 'Oven glove'], ['S', 'M', 'L', 'XL'], ['6', '8', '10', '12'], ['Basic', 'Pro', 'Team', 'Free plan']];
+  const prices = [10, 12, 20, 24.5, 150];
+  let right = 0;
+  for (let n = 0; n < 4000; n++) {
+    const pool = pools[r(pools.length)];
+    const items = pool.slice(0, 2 + r(pool.length - 1)).map((name) => ({ name, price: prices[r(prices.length)], at: 0 }));
+    const text = (x: (typeof items)[0]) => `{ name: '${x.name}', price: ${x.price} }`;
+    const code = `export const t = [${items.map(text).join(', ')}];`;
+    let from = 0;
+    for (const x of items) from = x.at = code.indexOf('price: ', from) + 7;
+    const shown: { text: string; at?: number | null }[] = r(2) ? [{ text: 'Our prices' }] : [];
+    const layout = r(4);
+    const price = (x: (typeof items)[0]) => ({ text: '$' + (Number.isInteger(x.price) ? x.price : x.price.toFixed(2)), at: x.at });
+    // At most one item is sold out, on sale, from a database or written differently.
+    const odd = r(3) ? -1 : r(items.length);
+    if (layout === 3) shown.push(...items.map((x) => ({ text: x.name })), ...items.map(price));
+    else if (layout === 2) shown.push(...items.map((x) => ({ text: x.name })), price(items[r(items.length)]));
+    else items.forEach((x, i) => {
+      const kind = i === odd ? r(4) : -1;
+      const sale = prices[r(prices.length)];
+      const name = { text: kind === 0 ? x.name + ' (7 days)' : x.name };
+      const cost = kind === 1 ? { text: 'Sold out' } : kind === 2 ? { text: '$' + sale.toFixed(2), at: sale === x.price ? x.at : null } : price(x);
+      if (kind === 3) shown.push(...(layout ? [{ text: 'Shirt from the shop' }, { text: '$' + sale, at: null }] : [{ text: '$' + sale, at: null }, { text: 'Shirt from the shop' }]));
+      shown.push(...(layout ? [name, cost] : [cost, name]));
+    });
+    const { entries } = buildIndex([file('src/t.ts', code), file('src/a.tsx', 'export const A = () => <div><b>Our prices</b><i>Sold out</i></div>;')]);
+    matchWords(page(...shown.map((s) => s.text)), entries).results.forEach(({ entry }, i) => {
+      if (shown[i].at === undefined || entry === null) return;
+      assert.equal(entries[entry].start, shown[i].at, shown.map((s, j) => (j === i ? '>' : '') + s.text).join(' | ') + '  ' + code);
+      right++;
+    });
+  }
+  assert.ok(right > 1500, 'found ' + right);
+});

@@ -17,6 +17,7 @@ More words open for editing, and the editor says why the rest don't.
 - "18 of 24 pieces of text can be changed here" is now a button. It lists the other six, with the reason for each. Press one to go to it on the page.
 - Clicking a map, a video, a form from another website, a drawing or a code sample says what it is.
 - `npx pagemancer doctor --url http://localhost:3000` opens your pages and prints how much of each can be changed, and why the rest can't. It uses the Chrome, Edge, Brave or Chromium on your computer, and adds no download. Without one it reads the HTML. It opens 30 pages unless you add `--pages` with a number, `all` or `none`. With `--json`, the result is in `pages` and `morePages`.
+- Security: in 0.11.0 and older, somebody with the editor role could send a hand-made publish request that put a link that runs code, or HTML, into a Markdown page. The editor's own screens never did this. Such a publish is now refused. Update if people you don't fully trust have the editor role.
 - A Vite page made of several sections in the router's list is no longer taken for its last section. On one Bolt project that left words on a page uneditable.
 
 ## 0.11.0

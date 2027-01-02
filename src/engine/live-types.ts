@@ -47,8 +47,8 @@ export interface SourceEntry {
   whole?: number;
   /** For a number: where the record it belongs to begins and ends, as in { name: 'Honey', price: 24.99 }. */
   within?: [number, number];
-  /** For a number: the same value is in its record more than once, so the page can't tell which one it shows. */
-  twin?: boolean;
+  /** For a number: the same value is in its record more than once, so the page can't tell which one it shows. 'price' when another one can be a price too. */
+  twin?: boolean | 'price';
   /** Opening offset shared by attributes of one literal image tag. */
   imageStart?: number;
 }

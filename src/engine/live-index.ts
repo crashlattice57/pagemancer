@@ -47,17 +47,22 @@ export function indexFile({ path, content }: SourceFile, imports?: string[]): So
 
 /** { price: 10, perPage: 10 }: a 10 on the page could be either. */
 function markTwins(content: string, entries: SourceEntry[]) {
-  const seen = new Map<string, Map<number, number>>();
+  const seen = new Map<string, Map<number, string[]>>();
   for (const e of entries) {
     if (e.kind !== 'number' || !e.within) continue;
     const [from, to] = e.within;
-    let count = seen.get(from + ':' + to);
-    if (!count) {
-      seen.set(from + ':' + to, (count = new Map()));
+    let names = seen.get(from + ':' + to);
+    if (!names) {
+      seen.set(from + ':' + to, (names = new Map()));
       // A record this long is not one that is shown as a card or a row.
-      if (to - from <= 20_000) for (const m of content.slice(from, to).matchAll(/(?<![\w.])\d+(?:\.\d+)?(?![\w.])/g)) count.set(Number(m[0]), (count.get(Number(m[0])) ?? 0) + 1);
+      if (to - from <= 20_000) for (const m of content.slice(from, to).matchAll(/(?<![\w.])\d+(?:\.\d+)?(?![\w.])/g)) {
+        const at = from + m.index;
+        const name = /([\w$-]*)["']?\s*:\s*["']?$/.exec(content.slice(Math.max(from, at - 60), at))?.[1] ?? '';
+        names.set(Number(m[0]), [...(names.get(Number(m[0])) ?? []), name].slice(0, 20));
+      }
     }
-    if (count.get(Number(e.text)) !== 1) e.twin = true;
+    const all = names.get(Number(e.text)) ?? [];
+    if (all.length !== 1) e.twin = !all.length || all.filter((name) => !name || /price|cost|amount|fee|rate|total|value|sale|from/i.test(name)).length > 1 ? 'price' : true;
   }
 }
 
@@ -689,7 +694,7 @@ const target = /\]\(\s*<?((?:\\.|[^\s()<>\\]|\([^()]*\))*)>?(?:\s+["'][^"']*["']
 }
 
 /** What a paragraph can't contain: these begin something else, or end a line on purpose. */
-const mdOpens = /(?<!\\)\||^\s*(?::{3}|:\s|!{3}\s|\?{3}\+?\s|\{:|#{1,6}(?:\s|$)|>|[-*+]\s|\d+[.)]\s|`{3}|~{3}|\||=+\s*$|[-*_](?:\s*[-*_]){2,}\s*$|-+\s*$|<\/?[a-z!]|\[[^\]]+\]:|(?:import|export)\b)/i;
+const mdOpens = /(?<!\\)\||^\s*(?::{3}|:\s|!{3}\s|\?{3}\+?\s|\{:|#{1,6}(?:\s|$)|>|[-*+]\s|\d+[.)]\s|`{3}|~{3}|\||=+\s*$|[-*_](?:\s*[-*_]){2,}\s*$|:?-+:?\s*$|<\/?[a-z!]|\[[^\]]+\]:|(?:import|export)\b)/i;
 const mdKeeps = /(?: {2}|\\)$|-->|(?<!\\)\||^\s*(?::{3}|:\s|!{3}\s|\?{3}\+?\s|\{:|\[![a-z]+\]|#{1,6}\s|\||\[[^\]]+\]:|<\/?[a-z!])|\{[{%]/i;
 
 /** Where the paragraph that begins on this line ends. People wrap long paragraphs; the page shows one. */

@@ -148,6 +148,10 @@ export function isSetupFile(path: string): boolean {
 
 const TEXT = new Set(['jsx-text', 'markup-text']);
 
+const breaks = (raw: string) => raw.match(/\r\n?|\n/g)?.length ?? 0;
+/** Where a link in Markdown goes from its words to its address. */
+const links = (raw: string) => (raw.match(/\\[\s\S]|\]\(/g) ?? []).filter((m) => m === '](').length;
+
 /** Why an editor may not change this piece of wording to that, or null when it is fine. */
 function wordingProblem(entry: SourceEntry, text: string): string | null {
   if (entry.text === text) return null;
@@ -217,6 +221,12 @@ export function codeProblem(path: string, before: string, after: string): string
       const raw = after.slice(found.start, found.end);
       // Svelte reads braces inside a quoted attribute as code.
       if (/\.svelte$/i.test(path) && e.kind === 'markup-attr' && /[{}]/.test(raw) && raw !== before.slice(e.start, e.end)) return more;
+      // The editor never adds a line or a link to a stretch of Markdown, and a line can turn the next one into something else.
+      if (e.kind === 'md-text') {
+        const was = before.slice(e.start, e.end);
+        if (breaks(raw) > breaks(was) || (!e.attr && e.quote !== '`' && (links(raw) > links(was) || (/(?<!\\)<[!?]/.test(raw) && !/(?<!\\)<[!?]/.test(was))))) return more;
+        if (e.quote === '`' && breaks(raw) && /<[a-z!/?]/i.test(raw) && !/<[a-z!/?]/i.test(was)) return more;
+      }
       const problem = wordingProblem(e, found.text);
       if (problem) return problem;
       at = found.end;

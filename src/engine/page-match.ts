@@ -481,7 +481,9 @@ function means(e: SourceEntry, m: RegExpExecArray, beside: string): boolean {
   // Money is a price, and a price is not "5 min read".
   if (around.length && !named(around) && !(priced && money && around.every((w) => PRICED.test(w)))) return false;
   if (money && !priced && !named(around)) return false;
-  if (e.twin && !(money && priced) && !named(around)) return false;
+  if (e.twin && (e.twin === 'price' || !(money && priced)) && !named(around)) return false;
+  // "Deposit $20" is not a fee of 20, unless the page calls it one.
+  if (names.some((n) => /^(?:fee|rate|salari)$/.test(n)) && !named(around) && !named(beside.match(/\p{L}{2,}/gu) ?? [])) return false;
   // { value: 63, label: 'National parks' } is there to be shown.
   if (names.some((x) => /^(?:value|number|stat)$/.test(x))) return true;
   const n = Number(e.text);
@@ -540,7 +542,7 @@ function pairNumbers(page: PlacedText[], results: MatchResult[], entries: Source
   const of = page.map((p, i): Rec | 'stop' | null => {
     const id = results[i].entry;
     // "$29 per month" and "128 reviews" are numbers. "Week pass (7 days)" and "3 Day pass" can be names.
-    const named = (number[i] ? (p.text.match(/\p{L}{2,}/gu) ?? []).filter((w) => !PRICED.test(w) && !fields.has(stem(w))) : [p.text]).some((t) => LETTERS.test(t));
+    const named = (p.text.match(/\p{L}+/gu) ?? []).some((w) => !PRICED.test(w) && !MONEY.test(w) && !(number[i] && fields.has(stem(w)))) || (!number[i] && /\p{N}/u.test(p.text));
     if (id === null) return say(i) && (results[i].candidates.length || named) ? 'stop' : null;
     if (!say(i) || entries[id].kind === 'number') return null;
     const all = recordsIn(entries, entries[id].file);
@@ -556,17 +558,40 @@ function pairNumbers(page: PlacedText[], results: MatchResult[], entries: Source
     // "Sold out" in the markup is part of a card. Anything out of the data can be the name of another one.
     return /^(?:jsx|markup)-/.test(entries[id].kind) || isPiece(entries[id]) ? null : 'stop';
   });
-  const near = (i: number, by: 1 | -1) => {
-    for (let n = 1; n <= 12 && page[i + n * by]; n++) if (of[i + n * by]) return of[i + n * by];
-    return null;
+  const valueOf = (i: number) => Number(number[i]![2].replace(/,/g, ''));
+  const holds = (r: Rec, value: number) => r.ids.some((id) => Number(entries[id].text) === value);
+  /** The sign of a currency is in the same piece, or in one of its own just before: "$", "45". */
+  const signed = (i: number) => MONEY.test(page[i].text) || (!!page[i - 1] && !/\d/.test(page[i - 1].text) && page[i - 1].text.trim().length <= 4 && MONEY.test(page[i - 1].text));
+  /** A number with nothing said about it. It can be a size, which is a name too. */
+  const bare = (i: number) => !!number[i] && !/\p{L}/u.test(page[i].text) && !signed(i);
+  const money = (i: number) => !!number[i] && signed(i);
+  const near = (i: number, by: 1 | -1): Rec | 'stop' | null => {
+    let first: Rec | undefined;
+    let size = false;
+    const sizes: number[] = [];
+    for (let n = 1; n <= (first ? 40 : 12) && page[i + n * by]; n++) {
+      const at = i + n * by;
+      const r = of[at];
+      if (!first) {
+        if (r === 'stop') return 'stop';
+        if (r) {
+          if (sizes.some((v) => !holds(r, v))) return 'stop';
+          first = r;
+          size = /^\s*\d+\s*$/.test(page[at].text);
+        } else if (bare(at)) sizes.push(valueOf(at));
+      } else if (number[at] && !bare(at)) break;
+      // Several names and then one price, as when people pick a size, or then all their prices, as in a table.
+      else if (r === 'stop' ? page[at].text.trim().length <= 4 : (size && bare(at)) || (r && r !== first && (holds(r, valueOf(i)) || money(i - by) || money(i + by)))) return 'stop';
+      else if (r === 'stop') break;
+    }
+    return first ?? null;
   };
   const fits = (i: number, r: Rec | 'stop' | null): number | undefined => {
     if (!r || r === 'stop') return undefined;
-    const m = number[i]!;
-    const value = Number(m[2].replace(/,/g, ''));
+    const value = valueOf(i);
     const same = r.ids.filter((id) => Number(entries[id].text) === value && usable(id));
     const beside = [page[i - 1], page[i + 1]].map((b) => (b && b.kind === 'text' && b.text.length <= 30 ? b.text : '')).join(' ');
-    return same.length === 1 && means(entries[same[0]], m, beside) ? same[0] : undefined;
+    return same.length === 1 && means(entries[same[0]], number[i]!, beside) ? same[0] : undefined;
   };
   type Token = { i: number; before: Rec | 'stop' | null; after: Rec | 'stop' | null; first?: number; second?: number };
   // Cards that follow each other: every number between two names is beside both.
@@ -582,10 +607,13 @@ function pairNumbers(page: PlacedText[], results: MatchResult[], entries: Source
     else rows.push([t]);
     last = t;
   });
+  // How the prices of the whole page are laid out, where only one reading fits.
+  const votes = { first: 0, second: 0 };
+  for (const t of rows.flat()) if (money(t.i) && (t.first === undefined) !== (t.second === undefined)) votes[t.first === undefined ? 'second' : 'first']++;
   const out = new Map<number, [number, RegExpExecArray]>();
   for (const row of rows) {
     // A stray number, as in "Cart 6", says nothing about how the cards are laid out. An amount of money does.
-    const telling = row.find((t) => t.first !== undefined || t.second !== undefined || MONEY.test(page[t.i].text) || MONEY.test(page[t.i - 1]?.text ?? ''));
+    const telling = row.find((t) => t.first !== undefined || t.second !== undefined || money(t.i));
     if (!telling) continue;
     const start = telling.before;
     const end = row[row.length - 1].after;
@@ -596,6 +624,7 @@ function pairNumbers(page: PlacedText[], results: MatchResult[], entries: Source
       // Number first: nothing stands before the first number, and the row ends with a name.
       : !start && end && end !== 'stop' && !only('first') ? 'second' : null;
     if (!way) continue;
+    if (money(telling.i) && votes[way] <= votes[way === 'first' ? 'second' : 'first'] && votes.first + votes.second) continue;
     // Two cards that cost the same, and one of the row shows no number: it can be either's.
     const found = row.filter((t) => t[way] !== undefined && !(way === 'first' && end && both(t)));
     for (const t of found) if (free(t.i) && found.filter((o) => o[way] === t[way]).length === 1) out.set(t.i, [t[way]!, number[t.i]!]);
