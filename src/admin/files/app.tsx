@@ -213,4 +213,7 @@ function App() {
     </main>}
   </>;
 }
-render(<App />, document.getElementById('app')!);
+// The fonts are inside the file, so they're ready almost at once. Waiting for them keeps the heading from wrapping twice.
+const start = () => render(<App />, document.getElementById('app')!);
+const fonts = document.fonts && Promise.all(['700 1em Grenze', '1em Inter'].map(f => document.fonts.load(f, 'Edit')));
+Promise.race([fonts, new Promise(r => setTimeout(r, 800))]).then(start, start);
