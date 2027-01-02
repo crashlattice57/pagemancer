@@ -715,3 +715,22 @@ test('on made-up shops of every shape, a price is right or left alone', () => {
   }
   assert.ok(right > 1500, 'found ' + right);
 });
+
+test('a price is still found after something else on the page was edited', () => {
+  const { entries } = buildIndex([
+    file('src/t.ts', "export const t = [{ name: 'Day pass', price: 26.75, note: 'Good for one car' }, { name: 'Season pass', price: 1300, note: 'Good for twelve months' }];"),
+    file('src/a.tsx', 'export const A = () => <h1>Wide skies</h1>;'),
+  ]);
+  const at = (text: string) => entries.findIndex((e) => e.text === text);
+  const first = page([...'Wide skies'.replace(' ', '')], 'Day pass', '$26.75', 'Good for one car', 'Season pass', '$1,300', 'Good for twelve months');
+  const price = first.findIndex((p) => p.text === '$26.75');
+  assert.equal(matchWords(first, entries).results[price].entry, at('26.75'));
+  // The editor now follows the heading, kept in letters, and the other price.
+  const again = first.map((p, i): PlacedText => {
+    if (i === 0) return { ...p, settled: true, known: at('Wide skies') };
+    if (i < 9) return { ...p, text: '\u0000', settled: true };
+    return i === price ? p : { ...p, text: p.text === '$1,300' ? '$1300' : p.text, settled: true };
+  });
+  assert.equal(matchWords(again, entries).results[price].entry, at('26.75'));
+  assert.equal(matchWords(again.map((p) => ({ ...p, known: undefined })), entries).results[price].entry, null);
+});

@@ -14,6 +14,8 @@ export interface PlacedText extends PageText {
   run?: number;
   /** Words this editor already put there itself, or a part it is following. Left as they are. */
   settled?: boolean;
+  /** The entry of a part this editor is following. What stands beside it is read with that in mind. */
+  known?: number;
 }
 
 export type Segment = string | number;
@@ -284,7 +286,7 @@ export function matchWords(page: PlacedText[], entries: SourceEntry[], options?:
     const held = new Set([...now.joined.values()].flat());
     const open = page.map((p, i) => !p.settled && now.results[i].entry === null && !now.results[i].candidates.length && !held.has(i) && !now.owner.has(i));
     if (!open.includes(true)) break;
-    const then = matchOnce(page.map((p, i) => (open[i] ? p : { ...p, settled: true })), old, options);
+    const then = matchOnce(page.map((p, i) => ({ ...p, known: undefined, settled: p.settled || !open[i] })), old, options);
     open.forEach((mine, i) => {
       const r = then.results[i];
       if (mine && then.owner.has(i)) now.owner.add(i);
@@ -540,7 +542,7 @@ function pairNumbers(page: PlacedText[], results: MatchResult[], entries: Source
   const fields = fieldWords(entries);
   /** The record a piece is from. 'stop' is something that can be the name of a card the files don't hold. Null says nothing either way. */
   const of = page.map((p, i): Rec | 'stop' | null => {
-    const id = results[i].entry;
+    const id = p.known ?? results[i].entry;
     // "$29 per month" and "128 reviews" are numbers. "Week pass (7 days)" and "3 Day pass" can be names.
     const named = (p.text.match(/\p{L}+/gu) ?? []).some((w) => !PRICED.test(w) && !MONEY.test(w) && !(number[i] && fields.has(stem(w)))) || (!number[i] && /\p{N}/u.test(p.text));
     // The letters of an animated heading are one text, and the first of them stands for it.

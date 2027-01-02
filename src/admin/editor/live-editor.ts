@@ -635,10 +635,12 @@ export class LiveEditor {
         const gone = hit.entry === null && !hit.candidates.length;
         return { text: (gone && this.host.alias(was.original)) || was.original, kind: 'text', settled: true };
       }
-      const text = olds[i] ? olds[i]!.original : f.shown;
+      const old = olds[i];
+      // A price keeps its currency sign, which says it is a price to the numbers beside it.
+      const text = old ? (old.number !== undefined ? old.lead + old.original + old.trail : old.original) : f.shown;
       const settled = !!olds[i] || pinned.has(i) || !!f.meta || before;
       if (f.meta === 'description') return { text, kind: 'attr', attr: 'description', settled };
-      return f.attr ? { text, kind: 'attr', attr: f.attr, settled } : { text, kind: 'text', run: f.run, settled };
+      return f.attr ? { text, kind: 'attr', attr: f.attr, settled } : { text, kind: 'text', run: f.run, settled, known: pinned.has(i) ? this.host.entryFor!(pinned.get(i)!.file, pinned.get(i)!.ord) : undefined };
     });
     const opts = { preferFiles: this.host.preferFiles(), excludeFiles: this.host.excludeFiles?.(), posts: this.host.posts?.(), wordsOnly: this.host.wordsOnly?.() };
     const match = matchWords(page, entries, opts, before ? undefined : (text) => this.host.alias(text), before ? undefined : this.host.renamed?.());
