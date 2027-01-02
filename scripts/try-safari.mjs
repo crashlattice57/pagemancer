@@ -34,16 +34,15 @@ async function until(what, why, within = 45_000) {
 }
 
 // ---- The browser, spoken to directly ----
-// Safari's driver answers on the IPv6 address only.
-const driver = process.env.PAGEMANCER_DRIVER || 'http://localhost:4799';
-let safari;
+let driver = process.env.PAGEMANCER_DRIVER;
+let port = 4799;
 async function startDriver() {
-  if (process.env.PAGEMANCER_DRIVER) return;
-  safari = spawn('safaridriver', ['-p', '4799'], { stdio: 'inherit' });
-  running.push(safari);
-  await until(() => fetch(driver + '/status').then(() => true, () => false), "Safari's driver did not start", 60_000);
+  running.push(spawn('safaridriver', ['-p', String(port)], { stdio: 'inherit' }));
+  // Safari's driver answers on the IPv6 address only.
+  driver = 'http://localhost:' + port++;
+  await until(() => fetch(driver + '/status').then(() => true, () => false), "Safari's driver did not start", 90_000);
 }
-await startDriver();
+if (!driver) await startDriver();
 let session = '';
 async function ask(method, path, body) {
   const res = await fetch(driver + (session ? '/session/' + session : '') + path, {
@@ -55,11 +54,11 @@ async function ask(method, path, body) {
 }
 const run = (script, ...args) => ask('POST', '/execute/sync', { script, args });
 
-async function open() {
+async function open(left = 3) {
   const caps = process.env.PAGEMANCER_CAPABILITIES ? JSON.parse(process.env.PAGEMANCER_CAPABILITIES)
     : phone ? { browserName: 'Safari', platformName: 'iOS', 'safari:useSimulator': true, 'safari:deviceType': 'iPhone', ...(process.env.PAGEMANCER_SIMULATOR ? { 'safari:deviceUDID': process.env.PAGEMANCER_SIMULATOR } : {}) }
     : { browserName: 'safari' };
-  for (let left = 3; ; await sleep(5000)) {
+  for (; ; await sleep(5000)) {
     try {
       const made = await ask('POST', '/session', { capabilities: { alwaysMatch: caps } });
       session = made.sessionId;
@@ -77,13 +76,11 @@ async function open() {
 async function reopen() {
   await Promise.race([ask('DELETE', '').catch(() => {}), sleep(5000)]);
   session = '';
-  if (safari) {
-    safari.kill('SIGKILL');
-    try { execFileSync('xcrun', ['simctl', 'terminate', process.env.PAGEMANCER_SIMULATOR || 'booted', 'com.apple.mobilesafari']); } catch { /* it is not running */ }
-    await sleep(3000);
-    await startDriver();
-  }
-  await open();
+  if (process.env.PAGEMANCER_DRIVER) return open();
+  try { execFileSync('xcrun', ['simctl', 'terminate', process.env.PAGEMANCER_SIMULATOR || 'booted', 'com.apple.mobilesafari']); } catch { /* it is not running */ }
+  await sleep(3000);
+  // The same driver if it takes a new session, and another one beside it if it does not.
+  await open(1).catch(async () => { await startDriver(); await open(); });
 }
 
 let shot = 0;
@@ -258,9 +255,8 @@ async function fingers() {
     return until(() => told, 'The page sent nothing back', 30_000);
   };
   const back = async () => {
-    await reopen();
     await ask('POST', '/url', { url: 'http://localhost:4781/pagemancer' });
-    await find('input[type=password]');
+    await until(() => run('return document.readyState === "complete"'), 'The admin never opened');
     await run(`fetch('/pagemancer/api/login', { method: 'POST', credentials: 'same-origin', headers: { 'x-site-admin': '1', 'content-type': 'application/json' }, body: JSON.stringify({ email: arguments[0], password: 'the-first-one-1' }) }).then((r) => { window.__in = r.status; }, String)`, signsInAs);
     assert.equal(await until(() => run('return window.__in'), 'No answer to signing in'), 200);
     await run('location.hash = "/live/%2F"; location.reload()').catch(() => {});
@@ -269,15 +265,6 @@ async function fingers() {
     await sleep(3500);
   };
   try {
-    await back();
-    const at = await find('h1', '', { inside: true });
-    await run(tell + 'const page = document.querySelector("iframe.ed-frame"); const from = page.contentWindow.scrollY; const end = Date.now() + 8000; const look = setInterval(() => { const by = page.contentWindow.scrollY - from; if (!by && Date.now() < end) return; clearInterval(look); setTimeout(() => tell({ by, opened: !!document.querySelector(".live-pop") }), 1200); }, 100)');
-    const swipe = await moved([to(at.x, at.y + 160), DOWN, to(at.x, at.y + 20, 250), UP]);
-    screen('swipe');
-    assert.ok(swipe.by > 20, 'the swipe did not scroll the page');
-    assert.equal(swipe.opened, false, 'a swipe opened something');
-    step(`a swipe scrolls the page (by ${Math.round(swipe.by)}) and opens nothing`);
-
     await back();
     await tap('.ed-bar button', '^Design');
     await sleep(1500);
@@ -293,6 +280,16 @@ async function fingers() {
     assert.ok(turned.followed, 'The page did not follow the dial');
     assert.ok(turned.reset, 'Reset did not put the look back');
     step('a dial moved by a finger changes the page, and Reset puts it back');
+
+    await reopen();
+    await back();
+    const at = await find('h1', '', { inside: true });
+    await run(tell + 'const page = document.querySelector("iframe.ed-frame"); const from = page.contentWindow.scrollY; const end = Date.now() + 8000; const look = setInterval(() => { const by = page.contentWindow.scrollY - from; if (!by && Date.now() < end) return; clearInterval(look); setTimeout(() => tell({ by, opened: !!document.querySelector(".live-pop") }), 1200); }, 100)');
+    const swipe = await moved([to(at.x, at.y + 160), DOWN, to(at.x, at.y + 20, 250), UP]);
+    screen('swipe');
+    assert.ok(swipe.by > 20, 'the swipe did not scroll the page');
+    assert.equal(swipe.opened, false, 'a swipe opened something');
+    step(`a swipe scrolls the page (by ${Math.round(swipe.by)}) and opens nothing`);
   } finally {
     ear.close();
   }
