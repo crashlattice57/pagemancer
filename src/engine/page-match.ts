@@ -568,6 +568,8 @@ function pairNumbers(page: PlacedText[], results: MatchResult[], entries: Source
   const near = (i: number, by: 1 | -1): Rec | 'stop' | null => {
     let first: Rec | undefined;
     let size = false;
+    let short = 0;
+    let name = 0;
     const sizes: number[] = [];
     for (let n = 1; n <= (first ? 40 : 12) && page[i + n * by]; n++) {
       const at = i + n * by;
@@ -577,12 +579,18 @@ function pairNumbers(page: PlacedText[], results: MatchResult[], entries: Source
         if (r) {
           if (sizes.some((v) => !holds(r, v))) return 'stop';
           first = r;
+          name = page[at].text.trim().length;
           size = /^\s*\d+\s*$/.test(page[at].text);
         } else if (bare(at)) sizes.push(valueOf(at));
       } else if (number[at] && !bare(at)) break;
       // Several names and then one price, as when people pick a size, or then all their prices, as in a table.
-      else if (r === 'stop' ? page[at].text.trim().length <= 4 : (size && bare(at)) || (r && r !== first && (holds(r, valueOf(i)) || money(i - by) || money(i + by)))) return 'stop';
-      else if (r === 'stop') break;
+      else if ((size && bare(at)) || (r && r !== 'stop' && r !== first && (holds(r, valueOf(i)) || money(i - by) || money(i + by)))) return 'stop';
+      else if (r === 'stop') {
+        // "S", "M", "L": names too short to be looked up. One short word above a card is only a word.
+        const long = page[at].text.trim().length;
+        if (long > 4) break;
+        if (long === 1 || name <= 4 || ++short > 1) return 'stop';
+      }
     }
     return first ?? null;
   };

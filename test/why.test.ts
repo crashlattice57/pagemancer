@@ -663,6 +663,8 @@ test('sizes, pickers and tables: a price is never taken for the one of something
   const only = (got: (number | null)[], right: number[]) => got.forEach((g, i) => assert.ok(g === null || g === right[i], JSON.stringify({ got, right })));
   for (const sizes of [['S', 'M', 'L', 'XL'], ['6', '8', '10', '12'], ['A', 'B', 'C', 'Deluxe'], ['小', '中', '大', '特大']]) only(priced(list('size', sizes.map((n) => [n, 25])), ['Our prices', ...sizes.flatMap((n) => [n, '$25'])]), [1, 2, 3, 4]);
   only(priced("export const t = { name: 'Park shirt', price: 22, sizes: [{ size: 'S', price: 22 }, { size: 'M', price: 24 }] };", ['Park shirt', 'S', '$22', 'M', '$24']), [2, 3]);
+  // A short word above the cards is not one of them.
+  assert.deepEqual(priced(list('name', [['Day pass', 26.75], ['Season pass', 1300]]), ['Zion', 'Day pass', '$26.75', 'Season pass', '$1,300']), [1, 2]);
   // One price after all the names: whichever is picked.
   assert.deepEqual(priced(list('name', [['Small', 25], ['Medium', 25], ['Large', 25]]), ['Small', 'Medium', 'Large', '$25']), [null]);
   assert.deepEqual(priced(list('name', [['Adult', 12], ['Senior', 8], ['Student', 8]]), ['Adult', 'Senior', 'Student', '$8']), [null]);
