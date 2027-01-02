@@ -274,12 +274,13 @@ async function fingers() {
         const followed = look() !== was;
         if (!followed && Date.now() < end) return;
         clearInterval(wait);
+        if (!followed) return tell({ followed });
         setTimeout(() => { document.querySelector('button.dz-reset').click(); setTimeout(() => tell({ followed, reset: look() === was }), 1500); }, 2500);
       }, 100)`);
     const turned = await moved(along(dial));
     assert.ok(turned.followed, 'The page did not follow the dial');
     assert.ok(turned.reset, 'Reset did not put the look back');
-    step('a dial moved by a finger changes the page, and Reset puts it back');
+    step('a finger that lands beside the dot of a dial moves it, the page follows, and Reset puts it back');
 
     await reopen();
     await back();

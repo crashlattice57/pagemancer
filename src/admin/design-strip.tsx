@@ -7,6 +7,7 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { DesignSession, PageDial } from './design-session.ts';
 import { TABS, colorDial, rangeFor, type ColorDial, type DialTab } from './dials.ts';
+import { needsSliding, slideFromAnywhere } from './slide.ts';
 import { Btn, Icon } from './ui.tsx';
 
 const GUIDE = 'https://pagemancer.com/docs/for-coding-agents/';
@@ -42,6 +43,8 @@ export function DesignStrip({ session, holding, onClose }: { session: DesignSess
   const [typed, setTyped] = useState<{ id: string; text: string; error: string } | null>(null);
   const held = useRef<Held | null>(null);
   const row = useRef<HTMLDivElement>(null);
+  const strip = useRef<HTMLElement>(null);
+  useEffect(() => (strip.current && needsSliding() ? slideFromAnywhere(strip.current) : undefined), []);
   const [more, setMore] = useState({ left: false, right: false });
 
   const dials = session.dials;
@@ -164,7 +167,7 @@ export function DesignStrip({ session, holding, onClose }: { session: DesignSess
           : 'Tap anything on the page to see its dials';
 
   return (
-    <section class={`dz ${open ? 'open' : ''} ${body ? 'plain' : ''}`} aria-label="Design">
+    <section ref={strip} class={`dz ${open ? 'open' : ''} ${body ? 'plain' : ''}`} aria-label="Design">
       {body ? <b class="dz-title">Design</b> : (
         <div class="dz-tabs" role="tablist" aria-label="Kinds of dials">
           {tabs.map((t) => (
